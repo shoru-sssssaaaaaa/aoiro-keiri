@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent, useRef } from 'react'
 import { Link } from 'react-router-dom'
-import { api, ApiError, today, yen, type Account, type JournalEntry, type TaxCategory } from '../api'
+import { api, ApiError, today, yen, type Account, type JournalEntry, type ReceiptSuggestion, type TaxCategory } from '../api'
+import { prepareForAi } from '../receiptImage'
 import AmountInput from '../components/AmountInput'
 import Icon from '../components/Icon'
 import { useToast } from '../components/Toast'
@@ -28,6 +29,12 @@ const yesterday = () => {
   d.setDate(d.getDate() - 1)
   return d.toLocaleDateString('sv-SE')
 }
+
+type AiState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'done'; filled: string[]; notes: string[] }
+  | { status: 'error'; message: string }
 
 interface PartnerHint {
   accountId: number
@@ -57,6 +64,10 @@ export default function TransactionForm() {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   // 仕訳は登録済みでレシートだけ失敗したとき、その仕訳に再送信する
+  const [aiEnabled, setAiEnabled] = useState(false)
+  const [ai, setAi] = useState<AiState>({ status: 'idle' })
+  const aiRequest = useRef(0)
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const [pendingReceipt, setPendingReceipt] = useState<{ entryId: number; date: string; amount: number; partner: string }>()
 
   useEffect(() => {
@@ -67,6 +78,7 @@ export default function TransactionForm() {
         setTaxes(t)
       })
       .catch((e) => setError(e.message))
+    api.aiStatus().then((s) => setAiEnabled(s.enabled)).catch(() => setAiEnabled(false))
     // 履歴は候補表示のためだけなので、読めなくても登録はできるようにする
     Promise.all([api.journalEntries(y).catch(() => []), api.journalEntries(y - 1).catch(() => [])])
       .then(([cur, prev]) => setHistory([...prev, ...cur].filter((e) => e.kind === 'NORMAL')))
@@ -143,6 +155,50 @@ export default function TransactionForm() {
     }
   }
 
+  // 読み取り結果を空欄（と未変更の日付・既定の科目）に入れる。入力済みの値は上書きしない
+  const applySuggestion = (sg: ReceiptSuggestion) => {
+    const filled: string[] = []
+    if (sg.totalAmount && !amount) { setAmount(String(sg.totalAmount)); filled.push('金額') }
+    if (sg.transactionDate && date === today()) { setDate(sg.transactionDate); filled.push('日付') }
+    if (sg.partner && !partner) { setPartner(sg.partner); filled.push('取引先') }
+    const account = sg.accountCode ? accounts.find((a) => a.code === sg.accountCode && a.active) : undefined
+    if (account) {
+      chooseAccount(account.id)
+      filled.push('科目')
+    }
+    // 8%だけのレシート（食料品など）は軽減税率の税区分にする
+    if (sg.amount8 && !sg.amount10 && taxes.some((t) => t.code === 'PURCH8')) { setTaxCode('PURCH8'); filled.push('税区分') }
+    if (sg.invoiceNo && !invoiceNo) {
+      setInvoiceNo(sg.invoiceNo)
+      hintedInvoice.current = sg.invoiceNo
+      filled.push('登録番号')
+    }
+    if (sg.description && !description) { setDescription(sg.description); filled.push('摘要') }
+    if (filled.some((f) => f === '登録番号' || f === '摘要' || f === '税区分')) setDetailsOpen(true)
+    setAi({ status: 'done', filled, notes: sg.notes })
+  }
+
+  const analyze = async (target: File) => {
+    const id = ++aiRequest.current
+    setAi({ status: 'loading' })
+    try {
+      const { blob, name } = await prepareForAi(target)
+      const sg = await api.receiptSuggestion(blob, name)
+      if (id !== aiRequest.current) return
+      applySuggestion(sg)
+    } catch (err) {
+      if (id !== aiRequest.current) return
+      setAi({ status: 'error', message: err instanceof Error ? errorText(err) : String(err) })
+    }
+  }
+
+  const chooseFile = (f: File | null) => {
+    setFile(f)
+    aiRequest.current++
+    setAi({ status: 'idle' })
+    if (f && aiEnabled && kind === 'expense') void analyze(f)
+  }
+
   const resetForm = () => {
     setAmount('')
     setPartner('')
@@ -150,6 +206,9 @@ export default function TransactionForm() {
     hintedInvoice.current = ''
     setDescription('')
     setFile(null)
+    aiRequest.current++
+    setAi({ status: 'idle' })
+    setDetailsOpen(false)
     setPendingReceipt(undefined)
     setError('')
   }
@@ -252,15 +311,36 @@ export default function TransactionForm() {
           {file ? (
             <div className="capture-preview">
               {previewUrl ? <img src={previewUrl} alt="レシートのプレビュー" /> : <div className="pdf"><Icon name="doc" size={32} /><div>{file.name}</div></div>}
-              <button type="button" className="remove" aria-label="ファイルを外す" onClick={() => setFile(null)}><Icon name="close" size={18} /></button>
+              <button type="button" className="remove" aria-label="ファイルを外す" onClick={() => chooseFile(null)}><Icon name="close" size={18} /></button>
             </div>
           ) : (
             <label className="capture">
               <Icon name="camera" size={34} />
               <strong>{kind === 'expense' ? 'レシートを撮影' : '請求書を添付'}</strong>
               <span className="hint" style={{ margin: 0 }}>タップして撮影、またはファイルを選択（画像・PDF）</span>
-              <input type="file" accept="image/*,application/pdf" capture="environment" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+              <input type="file" accept="image/*,application/pdf" capture="environment" onChange={(e) => chooseFile(e.target.files?.[0] ?? null)} />
             </label>
+          )}
+          {ai.status === 'loading' && (
+            <div className="ai-banner loading" role="status"><span className="spinner" aria-hidden="true" />AIがレシートを読み取っています…</div>
+          )}
+          {ai.status === 'done' && (
+            <div className="ai-banner" role="status">
+              <Icon name="sparkle" size={18} />
+              <div>
+                {ai.filled.length > 0
+                  ? <><strong>AIが{ai.filled.join('・')}を入力しました。</strong>内容を確かめてから登録してください。</>
+                  : <strong>読み取れた項目はすでに入力済みでした。</strong>}
+                {ai.notes.map((n) => <div key={n} className="hint" style={{ margin: '0.25rem 0 0' }}>{n}</div>)}
+              </div>
+            </div>
+          )}
+          {ai.status === 'error' && file && (
+            <div className="ai-banner error" role="status">
+              <Icon name="alert" size={18} />
+              <div>{ai.message}</div>
+              <button type="button" className="chip" onClick={() => void analyze(file)}>もう一度読み取る</button>
+            </div>
           )}
           <p className="hint" style={{ marginBottom: 0 }}>証憑は電子帳簿保存法に沿って、取引日・金額・取引先で検索できる形で保存されます。</p>
         </div>
@@ -308,7 +388,7 @@ export default function TransactionForm() {
             <datalist id="partners">{partnersForKind.map((p) => <option key={p} value={p} />)}</datalist>
           </label>
 
-          <details className="more">
+          <details className="more" open={detailsOpen} onToggle={(e) => setDetailsOpen(e.currentTarget.open)}>
             <summary>登録番号・税区分・摘要</summary>
             <div className="form-stack">
               <label>

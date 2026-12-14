@@ -7,6 +7,11 @@ import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.utils.io.*
 import jp.aoiro.keiri.Services
+import jp.aoiro.keiri.ai.AccountChoice
+import jp.aoiro.keiri.ai.AiUnavailableException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.ZoneId
 import jp.aoiro.keiri.db.*
 import jp.aoiro.keiri.domain.ConsumptionTaxMethod
 import jp.aoiro.keiri.domain.JournalEntryInput
@@ -24,6 +29,9 @@ data class BusinessRatioRequest(val businessRatio: Double?)
 data class AttachRequest(val entryId: Long)
 
 @Serializable
+data class AiStatus(val enabled: Boolean, val model: String? = null)
+
+@Serializable
 data class OpeningRequest(val balances: List<OpeningBalance>)
 
 @Serializable
@@ -33,6 +41,9 @@ data class ImportRequest(val rows: List<ImportRow>)
 data class KeysRequest(val keys: List<String>)
 
 private const val MAX_RECEIPT_BYTES = 20L * 1024 * 1024
+private const val MAX_AI_BYTES = 20L * 1024 * 1024
+// Claude API の画像1枚あたりの上限
+private const val MAX_AI_IMAGE_BYTES = 5 * 1024 * 1024
 
 fun Route.apiRoutes(s: Services) {
     get("/accounts") { call.respond(s.accounts.list()) }
@@ -63,6 +74,33 @@ fun Route.apiRoutes(s: Services) {
         get("/{id}/history") { call.respond(s.journals.history(call.longParam("id"))) }
     }
 
+    route("/ai") {
+        get("/status") { call.respond(AiStatus(s.receiptAnalyzer != null, s.receiptAnalyzer?.model)) }
+        // multipart: file。読み取り結果を返すだけで、証憑の保存や仕訳の登録はしない
+        post("/receipt-suggestion") {
+            val analyzer = s.receiptAnalyzer ?: throw AiUnavailableException("AI読み取りは無効です（ANTHROPIC_API_KEY が未設定）")
+            var contentType = ""
+            var bytes: ByteArray? = null
+            call.receiveMultipart(formFieldLimit = MAX_AI_BYTES).forEachPart { part ->
+                if (part is PartData.FileItem) {
+                    contentType = part.contentType?.withoutParameters()?.toString() ?: ""
+                    bytes = part.provider().toByteArray()
+                }
+                part.dispose()
+            }
+            val data = bytes ?: throw IllegalArgumentException("ファイルがありません")
+            if (contentType != "application/pdf" && data.size > MAX_AI_IMAGE_BYTES) {
+                throw IllegalArgumentException("画像が大きすぎます（5MBまで）")
+            }
+            val accounts = s.accounts.list()
+                .filter { it.active && it.category == "EXPENSE" && it.code != "511" }
+                .map { AccountChoice(it.code, it.name) }
+            val suggestion = withContext(Dispatchers.IO) {
+                analyzer.analyze(data, contentType, accounts, LocalDate.now(ZoneId.of("Asia/Tokyo")))
+            }
+            call.respond(suggestion)
+        }
+    }
     route("/receipts") {
         get {
             val q = call.request.queryParameters

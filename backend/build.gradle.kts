@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "jp.aoiro.keiri"
-version = "1.0.0"
+version = "1.1.0"
 
 repositories { mavenCentral() }
 
@@ -24,6 +24,7 @@ dependencies {
     implementation("org.flywaydb:flyway-core:11.15.0")
     implementation("org.flywaydb:flyway-database-postgresql:11.15.0")
     implementation("ch.qos.logback:logback-classic:1.5.20")
+    implementation("com.anthropic:anthropic-java:3.21.0")
 
     testImplementation(kotlin("test"))
     testImplementation("io.ktor:ktor-server-test-host-jvm:$ktorVersion")

@@ -1,5 +1,10 @@
 package jp.aoiro.keiri
 
+import jp.aoiro.keiri.ai.AiFailedException
+import jp.aoiro.keiri.ai.AiUnavailableException
+import jp.aoiro.keiri.ai.ClaudeReceiptAnalyzer
+import jp.aoiro.keiri.ai.ReceiptAnalyzer
+
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import io.ktor.server.application.*
@@ -25,7 +30,7 @@ import java.security.MessageDigest
 @Serializable
 data class ErrorResponse(val errors: List<String>)
 
-class Services(db: Database, storage: FileStorage) {
+class Services(db: Database, storage: FileStorage, val receiptAnalyzer: ReceiptAnalyzer? = null) {
     val accounts = AccountRepository(db)
     val journals = JournalRepository(db)
     val receipts = ReceiptRepository(db, storage)
@@ -49,8 +54,16 @@ fun main() {
         username = env["APP_USERNAME"] ?: error("APP_USERNAME を設定してください"),
         password = env["APP_PASSWORD"] ?: error("APP_PASSWORD を設定してください"),
     )
+    // ANTHROPIC_API_KEY があるときだけ、レシートのAI読み取りを有効にする
+    val analyzer = env["ANTHROPIC_API_KEY"]?.takeIf { it.isNotBlank() }?.let {
+        ClaudeReceiptAnalyzer(
+            apiKey = it,
+            model = env["AI_MODEL"]?.takeIf { m -> m.isNotBlank() } ?: ClaudeReceiptAnalyzer.DEFAULT_MODEL,
+            baseUrl = env["ANTHROPIC_BASE_URL"]?.takeIf { u -> u.isNotBlank() },
+        )
+    }
     embeddedServer(Netty, port = env["PORT"]?.toInt() ?: 8080, host = "0.0.0.0") {
-        module(Services(db, storage), config)
+        module(Services(db, storage, analyzer), config)
     }.start(wait = true)
 }
 
@@ -78,6 +91,11 @@ fun Application.module(services: Services, config: AppConfig) {
                     call.respond(HttpStatusCode.InternalServerError, ErrorResponse(listOf("サーバーエラーが発生しました")))
                 }
             }
+        }
+        exception<AiUnavailableException> { call, e -> call.respond(HttpStatusCode.ServiceUnavailable, ErrorResponse(listOf(e.message!!))) }
+        exception<AiFailedException> { call, e ->
+            call.application.environment.log.warn("AI receipt analysis failed: ${e.message}", e.cause)
+            call.respond(HttpStatusCode.BadGateway, ErrorResponse(listOf(e.message!!)))
         }
         exception<ConflictException> { call, e -> call.respond(HttpStatusCode.Conflict, ErrorResponse(listOf(e.message!!))) }
         exception<NotFoundException> { call, e -> call.respond(HttpStatusCode.NotFound, ErrorResponse(listOf(e.message!!))) }

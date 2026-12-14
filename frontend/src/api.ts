@@ -222,7 +222,25 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
+export interface ReceiptSuggestion {
+  transactionDate: string | null
+  totalAmount: number | null
+  partner: string | null
+  invoiceNo: string | null
+  amount10: number | null
+  amount8: number | null
+  accountCode: string | null
+  description: string | null
+  notes: string[]
+}
+
 export const api = {
+  aiStatus: () => request<{ enabled: boolean; model: string | null }>('/ai/status'),
+  receiptSuggestion: (file: Blob, name: string) => {
+    const form = new FormData()
+    form.append('file', file, name)
+    return request<ReceiptSuggestion>('/ai/receipt-suggestion', { method: 'POST', body: form })
+  },
   accounts: () => request<Account[]>('/accounts'),
   setBusinessRatio: (id: number, businessRatio: number | null) =>
     request<void>(`/accounts/${id}/business-ratio`, json('PUT', { businessRatio })),

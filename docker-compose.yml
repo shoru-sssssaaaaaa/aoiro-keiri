@@ -20,6 +20,8 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-keiri}
       APP_USERNAME: ${APP_USERNAME:?APP_USERNAME を .env に設定してください}
       APP_PASSWORD: ${APP_PASSWORD:?APP_PASSWORD を .env に設定してください}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
     volumes:
       - receipts:/data/receipts
     depends_on:
