@@ -6,6 +6,13 @@ import io.ktor.http.*
 import io.ktor.server.testing.*
 import jp.aoiro.keiri.AppConfig
 import jp.aoiro.keiri.Services
+import jp.aoiro.keiri.ai.AccountChoice
+import jp.aoiro.keiri.ai.RawReceipt
+import jp.aoiro.keiri.ai.ReceiptAnalyzer
+import jp.aoiro.keiri.ai.ReceiptSuggestion
+import jp.aoiro.keiri.ai.ReceiptSuggestionNormalizer
+import io.ktor.client.request.forms.*
+import java.time.LocalDate
 import jp.aoiro.keiri.db.Database
 import jp.aoiro.keiri.db.LocalFileStorage
 import jp.aoiro.keiri.module
@@ -33,11 +40,11 @@ class ApiIntegrationTest {
         Flyway.configure().dataSource(url, user, password).cleanDisabled(false).load().clean()
     }
 
-    private fun app(block: suspend ApplicationTestBuilder.() -> Unit) {
+    private fun app(analyzer: ReceiptAnalyzer? = null, block: suspend ApplicationTestBuilder.() -> Unit) {
         val db = Database.connect(url, user, password)
         try {
             testApplication {
-                application { module(Services(db, LocalFileStorage(Files.createTempDirectory("receipts"))), AppConfig("u", "p")) }
+                application { module(Services(db, LocalFileStorage(Files.createTempDirectory("receipts")), analyzer), AppConfig("u", "p")) }
                 block()
             }
         } finally {
@@ -131,5 +138,46 @@ class ApiIntegrationTest {
         val again = send(HttpMethod.Post, "/api/import/entries", rows, HttpStatusCode.OK)!!
         assertEquals(0, again.long("created"))
         assertEquals(1, again.long("skipped"))
+    }
+
+    /** AI 読み取り: キー未設定なら 503、設定時は経費科目の一覧を渡して結果を返す */
+    @Test
+    fun aiReceiptSuggestion() {
+        app {
+            assertEquals(false, get("/api/ai/status").jsonObject.getValue("enabled").jsonPrimitive.boolean)
+            val res = client.submitFormWithBinaryData("/api/ai/receipt-suggestion", formData {
+                append("file", byteArrayOf(1, 2, 3), Headers.build {
+                    append(HttpHeaders.ContentType, "image/jpeg")
+                    append(HttpHeaders.ContentDisposition, "filename=r.jpg")
+                })
+            }) { header(HttpHeaders.Authorization, auth) }
+            assertEquals(HttpStatusCode.ServiceUnavailable, res.status)
+        }
+        var seen: List<AccountChoice> = emptyList()
+        val fake = object : ReceiptAnalyzer {
+            override val model = "fake"
+            override fun analyze(bytes: ByteArray, contentType: String, accounts: List<AccountChoice>, today: LocalDate): ReceiptSuggestion {
+                seen = accounts
+                return ReceiptSuggestionNormalizer.normalize(
+                    RawReceipt(transaction_date = "2026-11-18", total_amount = 2420, partner = "カフェ", account_code = "521"),
+                    accounts, today,
+                )
+            }
+        }
+        app(fake) {
+            assertEquals(true, get("/api/ai/status").jsonObject.getValue("enabled").jsonPrimitive.boolean)
+            val res = client.submitFormWithBinaryData("/api/ai/receipt-suggestion", formData {
+                append("file", byteArrayOf(1, 2, 3), Headers.build {
+                    append(HttpHeaders.ContentType, "image/jpeg")
+                    append(HttpHeaders.ContentDisposition, "filename=r.jpg")
+                })
+            }) { header(HttpHeaders.Authorization, auth) }
+            assertEquals(HttpStatusCode.OK, res.status)
+            val body = Json.parseToJsonElement(res.bodyAsText()).jsonObject
+            assertEquals(2420, body.getValue("totalAmount").jsonPrimitive.long)
+            assertEquals("521", body.getValue("accountCode").jsonPrimitive.content)
+            // 減価償却費と収益科目は候補に入れない
+            assertEquals(false, seen.any { it.code == "511" || it.code == "401" })
+        }
     }
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent, useRef } from 'react'
 import { Link } from 'react-router-dom'
-import { api, ApiError, today, yen, type Account, type JournalEntry, type TaxCategory } from '../api'
+import { api, ApiError, today, yen, type Account, type JournalEntry, type ReceiptSuggestion, type TaxCategory } from '../api'
+import { prepareForAi } from '../receiptImage'
 import AmountInput from '../components/AmountInput'
 import Icon from '../components/Icon'
 import { useToast } from '../components/Toast'
@@ -29,6 +30,12 @@ const yesterday = () => {
   return d.toLocaleDateString('sv-SE')
 }
 
+type AiState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'done'; filled: string[]; notes: string[] }
+  | { status: 'error'; message: string }
+
 interface PartnerHint {
   accountId: number
   taxCode: string
@@ -51,12 +58,18 @@ export default function TransactionForm() {
   const [partner, setPartner] = useState('')
   const [invoiceNo, setInvoiceNo] = useState('')
   const hintedInvoice = useRef('')
+  // 利用者が自分で選んだ欄（AIの提案で上書きしない）
+  const touched = useRef({ date: false, account: false, tax: false })
   const [description, setDescription] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string>()
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   // 仕訳は登録済みでレシートだけ失敗したとき、その仕訳に再送信する
+  const [aiEnabled, setAiEnabled] = useState(false)
+  const [ai, setAi] = useState<AiState>({ status: 'idle' })
+  const aiRequest = useRef(0)
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const [pendingReceipt, setPendingReceipt] = useState<{ entryId: number; date: string; amount: number; partner: string }>()
 
   useEffect(() => {
@@ -67,6 +80,7 @@ export default function TransactionForm() {
         setTaxes(t)
       })
       .catch((e) => setError(e.message))
+    api.aiStatus().then((s) => setAiEnabled(s.enabled)).catch(() => setAiEnabled(false))
     // 履歴は候補表示のためだけなので、読めなくても登録はできるようにする
     Promise.all([api.journalEntries(y).catch(() => []), api.journalEntries(y - 1).catch(() => [])])
       .then(([cur, prev]) => setHistory([...prev, ...cur].filter((e) => e.kind === 'NORMAL')))
@@ -117,6 +131,10 @@ export default function TransactionForm() {
     const first = frequent[0] ?? targetAccounts[0]
     setAccountId(first?.id)
     setTaxCode(first?.defaultTaxCode ?? 'OUT')
+    touched.current = { ...touched.current, account: false, tax: false }
+    // 読み取り中に区分を変えたら、その結果は使わない
+    aiRequest.current++
+    setAi({ status: 'idle' })
     if (kind === 'income') setPaymentCode('102')
     else setPaymentCode(localStorage.getItem(LAST_PAYMENT_KEY) ?? '290')
     // frequent は履歴の読み込みで変わるが、そのたびに選択を上書きしない
@@ -124,6 +142,8 @@ export default function TransactionForm() {
   }, [kind, targetAccounts])
 
   const chooseAccount = (id: number) => {
+    touched.current.account = true
+    touched.current.tax = false
     setAccountId(id)
     setTaxCode(accounts.find((a) => a.id === id)?.defaultTaxCode ?? 'OUT')
   }
@@ -138,18 +158,74 @@ export default function TransactionForm() {
       hintedInvoice.current = matched?.invoiceNo ?? ''
     }
     if (matched) {
+      touched.current.account = true
       setAccountId(matched.accountId)
       setTaxCode(matched.taxCode)
     }
   }
 
+  // 読み取り結果を空欄と、自分で選んでいない日付・科目・税区分に入れる。入力済みの値は上書きしない
+  const applySuggestion = (sg: ReceiptSuggestion) => {
+    if (kind !== 'expense') return
+    const filled: string[] = []
+    if (sg.totalAmount && !amount) { setAmount(String(sg.totalAmount)); filled.push('金額') }
+    if (sg.transactionDate && !touched.current.date) { setDate(sg.transactionDate); filled.push('日付') }
+    if (sg.partner && !partner) { setPartner(sg.partner); filled.push('取引先') }
+    const account = sg.accountCode ? targetAccounts.find((a) => a.code === sg.accountCode) : undefined
+    if (account && !touched.current.account) {
+      setAccountId(account.id)
+      if (!touched.current.tax) setTaxCode(account.defaultTaxCode ?? 'OUT')
+      filled.push('科目')
+    }
+    // 8%だけのレシート（食料品など）は軽減税率の税区分にする
+    if (sg.amount8 && !sg.amount10 && !touched.current.tax && taxes.some((t) => t.code === 'PURCH8')) { setTaxCode('PURCH8'); filled.push('税区分') }
+    if (sg.invoiceNo && !invoiceNo) {
+      setInvoiceNo(sg.invoiceNo)
+      hintedInvoice.current = sg.invoiceNo
+      filled.push('登録番号')
+    }
+    if (sg.description && !description) { setDescription(sg.description); filled.push('摘要') }
+    if (filled.some((f) => f === '登録番号' || f === '摘要' || f === '税区分')) setDetailsOpen(true)
+    setAi({ status: 'done', filled, notes: sg.notes })
+  }
+  // 読み取りは数秒かかるので、結果は届いた時点の入力内容に対して当てはめる
+  const applyLatest = useRef(applySuggestion)
+  useEffect(() => { applyLatest.current = applySuggestion })
+
+  const analyze = async (target: File) => {
+    const id = ++aiRequest.current
+    setAi({ status: 'loading' })
+    try {
+      const { blob, name } = await prepareForAi(target)
+      const sg = await api.receiptSuggestion(blob, name)
+      if (id !== aiRequest.current) return
+      applyLatest.current(sg)
+    } catch (err) {
+      if (id !== aiRequest.current) return
+      setAi({ status: 'error', message: err instanceof ApiError ? errorText(err) : err instanceof Error ? err.message : String(err) })
+    }
+  }
+
+  const chooseFile = (f: File | null) => {
+    setFile(f)
+    aiRequest.current++
+    setAi({ status: 'idle' })
+    // 証憑だけ再送信する場面では仕訳は登録済みなので読み取らない
+    if (f && aiEnabled && kind === 'expense' && !pendingReceipt) void analyze(f)
+  }
+
   const resetForm = () => {
     setAmount('')
+    setDate(today())
+    touched.current = { date: false, account: false, tax: false }
     setPartner('')
     setInvoiceNo('')
     hintedInvoice.current = ''
     setDescription('')
     setFile(null)
+    aiRequest.current++
+    setAi({ status: 'idle' })
+    setDetailsOpen(false)
     setPendingReceipt(undefined)
     setError('')
   }
@@ -252,15 +328,36 @@ export default function TransactionForm() {
           {file ? (
             <div className="capture-preview">
               {previewUrl ? <img src={previewUrl} alt="レシートのプレビュー" /> : <div className="pdf"><Icon name="doc" size={32} /><div>{file.name}</div></div>}
-              <button type="button" className="remove" aria-label="ファイルを外す" onClick={() => setFile(null)}><Icon name="close" size={18} /></button>
+              <button type="button" className="remove" aria-label="ファイルを外す" onClick={() => chooseFile(null)}><Icon name="close" size={18} /></button>
             </div>
           ) : (
             <label className="capture">
               <Icon name="camera" size={34} />
               <strong>{kind === 'expense' ? 'レシートを撮影' : '請求書を添付'}</strong>
               <span className="hint" style={{ margin: 0 }}>タップして撮影、またはファイルを選択（画像・PDF）</span>
-              <input type="file" accept="image/*,application/pdf" capture="environment" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+              <input type="file" accept="image/*,application/pdf" capture="environment" onChange={(e) => chooseFile(e.target.files?.[0] ?? null)} />
             </label>
+          )}
+          {ai.status === 'loading' && (
+            <div className="ai-banner loading" role="status"><span className="spinner" aria-hidden="true" />AIがレシートを読み取っています…</div>
+          )}
+          {ai.status === 'done' && (
+            <div className="ai-banner" role="status">
+              <Icon name="sparkle" size={18} />
+              <div>
+                {ai.filled.length > 0
+                  ? <><strong>AIが{ai.filled.join('・')}を入力しました。</strong>内容を確かめてから登録してください。</>
+                  : <strong>読み取れた項目はすでに入力済みでした。</strong>}
+                {ai.notes.map((n) => <div key={n} className="hint" style={{ margin: '0.25rem 0 0' }}>{n}</div>)}
+              </div>
+            </div>
+          )}
+          {ai.status === 'error' && file && kind === 'expense' && !pendingReceipt && (
+            <div className="ai-banner error" role="status">
+              <Icon name="alert" size={18} />
+              <div>{ai.message}</div>
+              <button type="button" className="chip" onClick={() => void analyze(file)}>もう一度読み取る</button>
+            </div>
           )}
           <p className="hint" style={{ marginBottom: 0 }}>証憑は電子帳簿保存法に沿って、取引日・金額・取引先で検索できる形で保存されます。</p>
         </div>
@@ -275,9 +372,9 @@ export default function TransactionForm() {
           <div>
             <div className="field-label"><span>日付</span></div>
             <div className="row">
-              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required style={{ flex: 1, minWidth: 160 }} />
-              <button type="button" className={`chip ${date === today() ? 'active' : ''}`} onClick={() => setDate(today())}>今日</button>
-              <button type="button" className={`chip ${date === yesterday() ? 'active' : ''}`} onClick={() => setDate(yesterday())}>昨日</button>
+              <input type="date" value={date} onChange={(e) => { touched.current.date = true; setDate(e.target.value) }} required style={{ flex: 1, minWidth: 160 }} />
+              <button type="button" className={`chip ${date === today() ? 'active' : ''}`} onClick={() => { touched.current.date = true; setDate(today()) }}>今日</button>
+              <button type="button" className={`chip ${date === yesterday() ? 'active' : ''}`} onClick={() => { touched.current.date = true; setDate(yesterday()) }}>昨日</button>
             </div>
           </div>
 
@@ -308,7 +405,7 @@ export default function TransactionForm() {
             <datalist id="partners">{partnersForKind.map((p) => <option key={p} value={p} />)}</datalist>
           </label>
 
-          <details className="more">
+          <details className="more" open={detailsOpen} onToggle={(e) => setDetailsOpen(e.currentTarget.open)}>
             <summary>登録番号・税区分・摘要</summary>
             <div className="form-stack">
               <label>
@@ -318,7 +415,7 @@ export default function TransactionForm() {
               </label>
               <label>
                 税区分
-                <select value={taxCode} onChange={(e) => setTaxCode(e.target.value)}>
+                <select value={taxCode} onChange={(e) => { touched.current.tax = true; setTaxCode(e.target.value) }}>
                   {taxes.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
                 </select>
               </label>
