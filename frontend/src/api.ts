@@ -118,6 +118,51 @@ export interface DepreciationRow {
   result: { year: number; openingBookValue: number; depreciation: number; deductible: number; closingBookValue: number }
 }
 
+export interface OpeningBalance {
+  accountId: number
+  amount: number
+}
+
+export interface StatementLine {
+  label: string
+  amount: number
+}
+
+export interface BalanceSheetRow {
+  accountId: number
+  name: string
+  opening: number
+  closing: number
+}
+
+export interface BlueReturnStatement {
+  year: number
+  sales: number
+  purchases: number
+  grossProfit: number
+  expenses: StatementLine[]
+  totalExpenses: number
+  miscIncome: number
+  incomeBeforeBlueDeduction: number
+  blueDeductionMaximum: number
+  blueDeduction: number
+  income: number
+  monthly: { month: number; sales: number; purchases: number }[]
+  depreciation: DepreciationRow[]
+  rent: { partner: string; total: number; deductible: number }[]
+  balanceSheet: {
+    assets: BalanceSheetRow[]
+    liabilities: BalanceSheetRow[]
+    capitalOpening: number
+    capitalClosing: number
+    incomeBeforeBlueDeduction: number
+    totalAssetsOpening: number
+    totalAssetsClosing: number
+    totalLiabilitiesAndCapitalOpening: number
+    totalLiabilitiesAndCapitalClosing: number
+  }
+}
+
 export class ApiError extends Error {
   status: number
   errors: string[]
@@ -179,6 +224,14 @@ export const api = {
     request<ConsumptionTaxResult>(`/reports/consumption-tax?year=${year}${method ? `&method=${method}` : ''}`),
   householdPreview: (year: number) => request<HouseholdAdjustment[]>(`/closing/${year}/household`),
   createHousehold: (year: number) => request<JournalEntry>(`/closing/${year}/household`, { method: 'POST' }),
+
+  blueReturn: (year: number, deduction: number) =>
+    request<BlueReturnStatement>(`/reports/blue-return?year=${year}&deduction=${deduction}`),
+  openingBalances: (year: number) => request<OpeningBalance[]>(`/opening/${year}`),
+  carryForward: (year: number) => request<OpeningBalance[]>(`/opening/${year}/carry-forward`),
+  saveOpening: (year: number, balances: OpeningBalance[]) =>
+    request<JournalEntry | undefined>(`/opening/${year}`, json('PUT', { balances })),
+  createDepreciation: (year: number) => request<JournalEntry>(`/closing/${year}/depreciation`, { method: 'POST' }),
 
   fixedAssets: () => request<FixedAsset[]>('/fixed-assets'),
   createFixedAsset: (input: Omit<FixedAsset, 'id' | 'disposedOn'>) =>

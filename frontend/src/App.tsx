@@ -4,6 +4,7 @@ import JournalList from './pages/JournalList'
 import Receipts from './pages/Receipts'
 import Reports from './pages/Reports'
 import Closing from './pages/Closing'
+import BlueReturn from './pages/BlueReturn'
 
 export default function App() {
   return (
@@ -16,6 +17,7 @@ export default function App() {
           <NavLink to="/receipts">証憑</NavLink>
           <NavLink to="/reports">集計</NavLink>
           <NavLink to="/closing">決算</NavLink>
+          <NavLink to="/statement">決算書</NavLink>
         </nav>
       </header>
       <main>
@@ -25,6 +27,7 @@ export default function App() {
           <Route path="/receipts" element={<Receipts />} />
           <Route path="/reports" element={<Reports />} />
           <Route path="/closing" element={<Closing />} />
+          <Route path="/statement" element={<BlueReturn />} />
         </Routes>
       </main>
     </>

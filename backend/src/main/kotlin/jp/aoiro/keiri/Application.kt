@@ -31,6 +31,7 @@ class Services(db: Database, storage: FileStorage) {
     val receipts = ReceiptRepository(db, storage)
     val reports = ReportRepository(db)
     val fixedAssets = FixedAssetRepository(db)
+    val statements = StatementRepository(db, reports, fixedAssets, journals)
 }
 
 data class AppConfig(val username: String, val password: String)
