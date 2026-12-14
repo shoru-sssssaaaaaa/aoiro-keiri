@@ -86,26 +86,48 @@ export default function Closing() {
 
   return (
     <section>
-      <div className="toolbar"><YearSelect year={year} onChange={setYear} /></div>
-      {message && <p className="info">{message}</p>}
+      <div className="page-head">
+        <div>
+          <h2>決算</h2>
+          <p>年始の期首残高と、年末の家事按分・減価償却の仕訳を作ります</p>
+        </div>
+        <div style={{ minWidth: 220 }}><YearSelect year={year} onChange={setYear} /></div>
+      </div>
+      {message && <div className="notice info">{message}</div>}
 
       <OpeningBalances year={year} accounts={accounts} onSaved={load} />
 
       <div className="card">
         <h2>家事按分</h2>
         <p className="hint">事業で使う割合を科目ごとに設定すると、年末に私用分を事業主貸へ振り替える仕訳を作れます。</p>
-        <table>
-          <thead><tr><th>科目</th><th>事業割合 %</th></tr></thead>
-          <tbody>
-            {accounts.filter((a) => a.category === 'EXPENSE' && a.code !== '511').map((a) => (
-              <tr key={a.id}>
-                <td>{a.name}</td>
-                <td><input className="ratio" type="number" min={0} max={100} defaultValue={a.businessRatio ?? ''} placeholder="100"
-                  onBlur={(e) => e.target.value !== String(a.businessRatio ?? '') && saveRatio(a, e.target.value)} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {(() => {
+          // 自宅兼事務所でよく按分する科目を先に、ほかは折りたたむ
+          const COMMON = ['516', '503', '505', '523', '504']
+          const candidates = accounts.filter((a) => a.category === 'EXPENSE' && a.code !== '511')
+          const row = (a: Account) => (
+            <tr key={a.id}>
+              <td>{a.name}{a.businessRatio !== null && a.businessRatio < 100 && <span className="badge accent">按分中</span>}</td>
+              <td className="num">
+                <input className="ratio" type="number" inputMode="numeric" min={0} max={100} defaultValue={a.businessRatio ?? ''} placeholder="100"
+                  onBlur={(e) => e.target.value !== String(a.businessRatio ?? '') && saveRatio(a, e.target.value)} /> %
+              </td>
+            </tr>
+          )
+          const common = candidates.filter((a) => COMMON.includes(a.code) || (a.businessRatio !== null && a.businessRatio < 100))
+          const others = candidates.filter((a) => !common.includes(a))
+          return (
+            <>
+              <table>
+                <thead><tr><th>科目</th><th className="num">事業で使う割合</th></tr></thead>
+                <tbody>{common.map(row)}</tbody>
+              </table>
+              <details className="more" style={{ marginTop: '0.5rem' }}>
+                <summary>ほかの科目（{others.length}）</summary>
+                <table><tbody>{others.map(row)}</tbody></table>
+              </details>
+            </>
+          )
+        })()}
         {household.length > 0 && (
           <>
             <h3>{year}年の振替予定</h3>

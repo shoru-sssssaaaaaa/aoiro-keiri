@@ -33,14 +33,21 @@ export default function BlueReturn() {
 
   return (
     <section className="statement">
-      <div className="toolbar no-print">
+      <div className="page-head no-print">
+        <div>
+          <h2>青色申告決算書</h2>
+          <p>確定申告書等作成コーナーに転記する数字です。印刷して PDF 保存もできます</p>
+        </div>
+      </div>
+      <div className="card toolbar no-print">
         <YearSelect year={year} onChange={setYear} />
-        <label className="inline">
+        <label>
           青色申告特別控除
           <select value={effectiveDeduction} onChange={(e) => setDeduction(Number(e.target.value))}>
             {options.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
           </select>
         </label>
+        <span className="spacer" />
         <button onClick={() => window.print()}>印刷・PDF保存</button>
       </div>
       {error && <p className="error">{error}</p>}

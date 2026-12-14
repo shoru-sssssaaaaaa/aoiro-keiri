@@ -1,0 +1,159 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { api, yen, type Account, type ConsumptionTaxResult, type JournalEntry } from '../api'
+import Icon from '../components/Icon'
+import MonthlyChart from '../components/MonthlyChart'
+import EmptyState from '../components/EmptyState'
+import { currentTaxYear, filingDeadlines } from '../deadlines'
+
+interface Todo {
+  done: boolean
+  title: string
+  detail: string
+  to: string
+}
+
+const isExpenseEntry = (e: JournalEntry, category: (id: number) => string | undefined) =>
+  e.kind === 'NORMAL' && e.lines.some((l) => l.side === 'D' && category(l.accountId) === 'EXPENSE')
+
+/** ホーム: 今年の数字、月別の推移、やること、申告期限、最近の取引 */
+export default function Home() {
+  const year = currentTaxYear()
+  const [accounts, setAccounts] = useState<Account[]>([])
+  const [entries, setEntries] = useState<JournalEntry[]>()
+  const [tax, setTax] = useState<ConsumptionTaxResult>()
+  const [assetCount, setAssetCount] = useState(0)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([api.accounts(), api.journalEntries(year), api.consumptionTax(year, year >= 2027 ? 'SPECIAL_30' : 'SPECIAL_20'), api.fixedAssets()])
+      .then(([a, e, t, f]) => {
+        if (cancelled) return
+        setAccounts(a)
+        setEntries(e)
+        setTax(t)
+        setAssetCount(f.length)
+      })
+      .catch((err) => !cancelled && setError(err.message))
+    return () => { cancelled = true }
+  }, [year])
+
+  const category = useMemo(() => {
+    const map = new Map(accounts.map((a) => [a.id, a.category]))
+    return (id: number) => map.get(id)
+  }, [accounts])
+
+  const stats = useMemo(() => {
+    const monthly = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, sales: 0, expenses: 0 }))
+    for (const e of entries ?? []) {
+      if (e.kind === 'OPENING') continue
+      const m = monthly[Number(e.entryDate.slice(5, 7)) - 1]
+      for (const l of e.lines) {
+        const c = category(l.accountId)
+        if (c === 'REVENUE') m.sales += l.side === 'C' ? l.amount : -l.amount
+        if (c === 'EXPENSE') m.expenses += l.side === 'D' ? l.amount : -l.amount
+      }
+    }
+    const sales = monthly.reduce((s, m) => s + m.sales, 0)
+    const expenses = monthly.reduce((s, m) => s + m.expenses, 0)
+    const missingReceipts = (entries ?? []).filter((e) => isExpenseEntry(e, category) && e.receiptIds.length === 0).length
+    const kinds = new Set((entries ?? []).map((e) => e.kind))
+    const recent = [...(entries ?? [])].filter((e) => e.kind === 'NORMAL').sort((a, b) => b.entryDate.localeCompare(a.entryDate) || b.id - a.id).slice(0, 6)
+    return { monthly, sales, expenses, missingReceipts, kinds, recent }
+  }, [entries, category])
+
+  const usesHousehold = accounts.some((a) => a.businessRatio !== null && a.businessRatio < 100)
+  const todos: Todo[] = [
+    { done: stats.kinds.has('OPENING'), title: `${year}年の期首残高`, detail: stats.kinds.has('OPENING') ? '設定済み' : '1月1日時点の預金などを入力（前年から繰越もできます）', to: '/closing' },
+    { done: stats.missingReceipts === 0, title: 'レシート・請求書の添付', detail: stats.missingReceipts ? `証憑のない経費が ${stats.missingReceipts} 件あります` : 'すべての経費に証憑があります', to: '/journal?filter=no-receipt' },
+    ...(assetCount > 0 ? [{ done: stats.kinds.has('DEPRECIATION'), title: '減価償却の仕訳', detail: stats.kinds.has('DEPRECIATION') ? '作成済み' : '年末に固定資産の償却費を計上', to: '/closing' }] : []),
+    ...(usesHousehold ? [{ done: stats.kinds.has('HOUSEHOLD'), title: '家事按分の仕訳', detail: stats.kinds.has('HOUSEHOLD') ? '作成済み' : '年末に私用分を事業主貸へ振替', to: '/closing' }] : []),
+  ]
+  const deadlines = filingDeadlines(year)
+  const income = stats.sales - stats.expenses
+
+  if (error) return <div className="notice error"><Icon name="alert" />{error}</div>
+
+  return (
+    <section>
+      <div className="page-head">
+        <div>
+          <h2>{year}年分の状況</h2>
+          <p>令和{year - 2018}年分の確定申告に向けた記帳の進み具合です</p>
+        </div>
+        <div className="row">
+          <Link className="button secondary" to="/import"><Icon name="upload" size={18} />明細取込</Link>
+          <Link className="button" to="/new"><Icon name="plus" size={18} />取引を登録</Link>
+        </div>
+      </div>
+
+      <div className="kpis">
+        <div className="kpi"><div className="kpi-label">売上（収入）</div><div className="kpi-value">{yen(stats.sales)}</div><div className="kpi-sub">税込</div></div>
+        <div className="kpi"><div className="kpi-label">経費</div><div className="kpi-value">{yen(stats.expenses)}</div><div className="kpi-sub">家事按分・減価償却を含む</div></div>
+        <div className="kpi"><div className="kpi-label">所得の見込み</div><div className="kpi-value">{yen(income)}</div><div className="kpi-sub">青色申告特別控除前</div></div>
+        <div className="kpi"><div className="kpi-label">消費税の見込み</div><div className="kpi-value">{yen(tax?.totalPayable ?? 0)}</div><div className="kpi-sub">{year >= 2027 ? '3割特例' : '2割特例'}で計算</div></div>
+      </div>
+
+      <div className="home-grid">
+        <div>
+          <div className="card">
+            <div className="card-head"><h2>月別の売上と経費</h2></div>
+            {entries && entries.length === 0 ? (
+              <EmptyState icon="chart" title="まだ取引がありません">
+                取引を登録すると、ここに月ごとの推移が表示されます。
+                <div className="row"><Link className="button" to="/new">最初の取引を登録</Link></div>
+              </EmptyState>
+            ) : (
+              <MonthlyChart data={stats.monthly} />
+            )}
+          </div>
+          <div className="card">
+            <div className="card-head"><h2>最近の取引</h2><Link to="/journal">すべて見る</Link></div>
+            <div className="recent">
+              {stats.recent.length === 0 && <p className="hint">取引はまだありません。</p>}
+              {stats.recent.map((e) => {
+                const debit = e.lines.filter((l) => l.side === 'D')
+                const isIncome = e.lines.some((l) => l.side === 'C' && category(l.accountId) === 'REVENUE')
+                return (
+                  <Link key={e.id} to={`/journal/${e.id}`}>
+                    <span>
+                      {e.partner || e.description || debit.map((l) => l.accountName).join('、')}
+                      <small>{e.entryDate.replaceAll('-', '/')} ・ {isIncome ? '売上' : debit.map((l) => l.accountName).join('、')}{e.receiptIds.length > 0 && ' ・ 証憑あり'}</small>
+                    </span>
+                    <strong className={isIncome ? 'ok' : ''}>{isIncome ? '+' : ''}{yen(debit.reduce((s, l) => s + l.amount, 0))}</strong>
+                  </Link>
+                )
+              })}
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div className="card">
+            <div className="card-head"><h2>やること</h2></div>
+            <ul className="todo">
+              {todos.map((t) => (
+                <li key={t.title}>
+                  <span className={`todo-icon ${t.done ? 'good' : 'warn'}`}><Icon name={t.done ? 'check' : 'alert'} size={16} /></span>
+                  <span className="todo-body">{t.title}<small>{t.detail}</small></span>
+                  {!t.done && <Link to={t.to} aria-label={`${t.title}へ`}><Icon name="arrow" /></Link>}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="card">
+            <div className="card-head"><h2>申告の期限</h2><Icon name="calendar" /></div>
+            {deadlines.map((d) => (
+              <div key={d.label} className="deadline">
+                <span>{d.label}<br /><small className="hint">{d.date.toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })}</small></span>
+                <strong className={d.daysLeft <= 30 ? 'error' : ''}>{d.daysLeft >= 0 ? `あと ${d.daysLeft} 日` : '期限切れ'}</strong>
+              </div>
+            ))}
+            <Link className="button secondary block" style={{ marginTop: '0.75rem' }} to="/statement"><Icon name="doc" size={18} />決算書を見る</Link>
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}

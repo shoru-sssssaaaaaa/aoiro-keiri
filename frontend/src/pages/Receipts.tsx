@@ -1,41 +1,78 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { api, yen, type Receipt } from '../api'
+import AmountInput from '../components/AmountInput'
+import EmptyState from '../components/EmptyState'
+import Icon from '../components/Icon'
+import { useToast } from '../components/Toast'
+
+const EMPTY = { dateFrom: '', dateTo: '', amountMin: '', amountMax: '', partner: '' }
 
 /** 電子帳簿保存法の検索要件（取引年月日・金額・取引先）に沿った証憑検索 */
 export default function Receipts() {
-  const [q, setQ] = useState({ dateFrom: '', dateTo: '', amountMin: '', amountMax: '', partner: '' })
-  const [items, setItems] = useState<Receipt[]>([])
-  const [error, setError] = useState('')
+  const toast = useToast()
+  const [q, setQ] = useState(EMPTY)
+  const [items, setItems] = useState<Receipt[]>()
 
-  const search = (e?: FormEvent) => {
-    e?.preventDefault()
-    api.searchReceipts(q).then(setItems).catch((err) => setError(err.message))
+  const search = useCallback((cond: typeof EMPTY) => {
+    api.searchReceipts(cond).then(setItems).catch((err) => toast('error', err.message))
+  }, [toast])
+
+  useEffect(() => search(EMPTY), [search])
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    search(q)
   }
-  useEffect(() => search(), [])
-
-  const set = (k: keyof typeof q) => (e: React.ChangeEvent<HTMLInputElement>) => setQ({ ...q, [k]: e.target.value })
+  const set = (k: keyof typeof q) => (v: string) => setQ({ ...q, [k]: v })
+  const filtering = Object.values(q).some((v) => v !== '')
 
   return (
     <section>
-      <form className="card search" onSubmit={search}>
-        <label>日付（から）<input type="date" value={q.dateFrom} onChange={set('dateFrom')} /></label>
-        <label>日付（まで）<input type="date" value={q.dateTo} onChange={set('dateTo')} /></label>
-        <label>金額（以上）<input type="number" value={q.amountMin} onChange={set('amountMin')} /></label>
-        <label>金額（以下）<input type="number" value={q.amountMax} onChange={set('amountMax')} /></label>
-        <label>取引先<input value={q.partner} onChange={set('partner')} /></label>
-        <button type="submit">検索</button>
-      </form>
-      {error && <p className="error">{error}</p>}
-      <div className="grid">
-        {items.map((r) => (
-          <a key={r.id} className="receipt" href={api.receiptFileUrl(r.id)} target="_blank" rel="noreferrer">
-            {r.contentType.startsWith('image/') ? <img src={api.receiptFileUrl(r.id)} alt={r.originalFilename} loading="lazy" /> : <div className="pdf">PDF</div>}
-            <div>{r.transactionDate ?? '日付なし'}</div>
-            <div>{r.amount != null ? yen(r.amount) : ''}</div>
-            <div>{r.partner}</div>
-          </a>
-        ))}
+      <div className="page-head">
+        <div>
+          <h2>証憑</h2>
+          <p>保存したレシート・請求書を、取引日・金額・取引先で探せます</p>
+        </div>
+        <Link className="button" to="/new"><Icon name="camera" size={18} />レシートを撮影</Link>
       </div>
+
+      <form className="card" onSubmit={submit}>
+        <div className="search">
+          <label>取引日（から）<input type="date" value={q.dateFrom} onChange={(e) => set('dateFrom')(e.target.value)} /></label>
+          <label>取引日（まで）<input type="date" value={q.dateTo} onChange={(e) => set('dateTo')(e.target.value)} /></label>
+          <label>金額（以上）<AmountInput value={q.amountMin} onChange={set('amountMin')} placeholder="" /></label>
+          <label>金額（以下）<AmountInput value={q.amountMax} onChange={set('amountMax')} placeholder="" /></label>
+          <label>取引先<input value={q.partner} onChange={(e) => set('partner')(e.target.value)} /></label>
+        </div>
+        <div className="row" style={{ marginTop: '0.75rem' }}>
+          <button type="submit"><Icon name="search" size={18} />検索</button>
+          {filtering && <button type="button" className="secondary" onClick={() => { setQ(EMPTY); search(EMPTY) }}>クリア</button>}
+          {items && <span className="hint" style={{ margin: 0 }}>{items.length} 件{items.length === 500 ? '（最大500件まで表示）' : ''}</span>}
+        </div>
+      </form>
+
+      {items && items.length === 0 ? (
+        <div className="card">
+          <EmptyState icon="receipt" title={filtering ? '条件に合う証憑はありません' : 'まだ証憑がありません'}>
+            {filtering ? '条件を変えて検索してください。' : '取引登録の画面でレシートを撮影すると、ここに保存されます。'}
+          </EmptyState>
+        </div>
+      ) : (
+        <div className="grid">
+          {items?.map((r) => (
+            <a key={r.id} className="receipt" href={api.receiptFileUrl(r.id)} target="_blank" rel="noreferrer">
+              {r.contentType.startsWith('image/')
+                ? <img src={api.receiptFileUrl(r.id)} alt={`${r.partner ?? ''} ${r.transactionDate ?? ''} のレシート`} loading="lazy" />
+                : <div className="pdf"><Icon name="doc" size={32} /></div>}
+              <div className="meta">
+                <strong>{r.amount != null ? yen(r.amount) : '金額なし'}</strong>
+                <span>{r.transactionDate?.replaceAll('-', '/') ?? '日付なし'}{r.partner ? ` ・ ${r.partner}` : ''}</span>
+              </div>
+            </a>
+          ))}
+        </div>
+      )}
     </section>
   )
 }

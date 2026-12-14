@@ -1,41 +1,110 @@
-import { NavLink, Route, Routes } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
+import Icon, { type IconName } from './components/Icon'
+import { ToastProvider } from './components/Toast'
+import Home from './pages/Home'
 import TransactionForm from './pages/TransactionForm'
 import JournalList from './pages/JournalList'
+import JournalEditor from './pages/JournalEditor'
+import Import from './pages/Import'
 import Receipts from './pages/Receipts'
 import Reports from './pages/Reports'
 import Closing from './pages/Closing'
 import BlueReturn from './pages/BlueReturn'
-import JournalEditor from './pages/JournalEditor'
-import Import from './pages/Import'
+
+const NAV: { to: string; label: string; icon: IconName; group: string }[] = [
+  { to: '/', label: 'ホーム', icon: 'home', group: '日々の記帳' },
+  { to: '/new', label: '取引登録', icon: 'plus', group: '日々の記帳' },
+  { to: '/journal', label: '仕訳帳', icon: 'list', group: '日々の記帳' },
+  { to: '/import', label: '明細取込', icon: 'upload', group: '日々の記帳' },
+  { to: '/receipts', label: '証憑', icon: 'receipt', group: '日々の記帳' },
+  { to: '/reports', label: '集計', icon: 'chart', group: '決算・申告' },
+  { to: '/closing', label: '決算', icon: 'calc', group: '決算・申告' },
+  { to: '/statement', label: '決算書', icon: 'doc', group: '決算・申告' },
+]
+
+const TITLES: Record<string, string> = Object.fromEntries(NAV.map((n) => [n.to, n.label]))
+
+function SideNav({ onNavigate }: { onNavigate?: () => void }) {
+  const groups = [...new Set(NAV.map((n) => n.group))]
+  return (
+    <nav className="side-nav">
+      {groups.map((g) => (
+        <div key={g} className="nav-group">
+          <div className="nav-group-label">{g}</div>
+          {NAV.filter((n) => n.group === g).map((n) => (
+            <NavLink key={n.to} to={n.to} end={n.to === '/'} onClick={onNavigate}>
+              <Icon name={n.icon} />
+              <span>{n.label}</span>
+            </NavLink>
+          ))}
+        </div>
+      ))}
+    </nav>
+  )
+}
 
 export default function App() {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const location = useLocation()
+  const title = location.pathname.startsWith('/journal/') ? '仕訳' : TITLES[location.pathname] ?? '青色経理'
+
+  useEffect(() => {
+    document.title = `${title} | 青色経理`
+  }, [title])
+
   return (
-    <>
-      <header>
-        <h1>青色経理</h1>
-        <nav>
-          <NavLink to="/" end>取引登録</NavLink>
-          <NavLink to="/journal">仕訳帳</NavLink>
-          <NavLink to="/import">明細取込</NavLink>
-          <NavLink to="/receipts">証憑</NavLink>
-          <NavLink to="/reports">集計</NavLink>
-          <NavLink to="/closing">決算</NavLink>
-          <NavLink to="/statement">決算書</NavLink>
+    <ToastProvider>
+      <div className="shell">
+        <aside className="sidebar">
+          <div className="brand">
+            <span className="brand-mark">青</span>
+            <span>青色経理</span>
+          </div>
+          <SideNav />
+        </aside>
+
+        <header className="topbar">
+          <span className="brand-mark small">青</span>
+          <h1>{title}</h1>
+        </header>
+
+        <main className="content">
+          <Routes>
+            <Route path="/" element={<Home />} />
+            <Route path="/new" element={<TransactionForm />} />
+            <Route path="/journal" element={<JournalList />} />
+            <Route path="/journal/new" element={<JournalEditor />} />
+            <Route path="/journal/:id" element={<JournalEditor />} />
+            <Route path="/import" element={<Import />} />
+            <Route path="/receipts" element={<Receipts />} />
+            <Route path="/reports" element={<Reports />} />
+            <Route path="/closing" element={<Closing />} />
+            <Route path="/statement" element={<BlueReturn />} />
+          </Routes>
+        </main>
+
+        {/* スマホ: よく使う画面を親指の届く下部に。登録は中央の大きいボタン */}
+        <nav className="bottom-nav">
+          <NavLink to="/" end><Icon name="home" /><span>ホーム</span></NavLink>
+          <NavLink to="/journal"><Icon name="list" /><span>仕訳帳</span></NavLink>
+          <NavLink to="/new" className="fab" aria-label="取引登録"><Icon name="camera" size={26} /></NavLink>
+          <NavLink to="/receipts"><Icon name="receipt" /><span>証憑</span></NavLink>
+          <button type="button" onClick={() => setMenuOpen(true)}><Icon name="menu" /><span>メニュー</span></button>
         </nav>
-      </header>
-      <main>
-        <Routes>
-          <Route path="/" element={<TransactionForm />} />
-          <Route path="/journal" element={<JournalList />} />
-          <Route path="/journal/new" element={<JournalEditor />} />
-          <Route path="/journal/:id" element={<JournalEditor />} />
-          <Route path="/import" element={<Import />} />
-          <Route path="/receipts" element={<Receipts />} />
-          <Route path="/reports" element={<Reports />} />
-          <Route path="/closing" element={<Closing />} />
-          <Route path="/statement" element={<BlueReturn />} />
-        </Routes>
-      </main>
-    </>
+
+        {menuOpen && (
+          <div className="sheet-backdrop" onClick={() => setMenuOpen(false)}>
+            <div className="sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="sheet-head">
+                <strong>メニュー</strong>
+                <button className="icon-button" aria-label="閉じる" onClick={() => setMenuOpen(false)}><Icon name="close" /></button>
+              </div>
+              <SideNav onNavigate={() => setMenuOpen(false)} />
+            </div>
+          </div>
+        )}
+      </div>
+    </ToastProvider>
   )
 }
