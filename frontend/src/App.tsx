@@ -1,0 +1,32 @@
+import { NavLink, Route, Routes } from 'react-router-dom'
+import TransactionForm from './pages/TransactionForm'
+import JournalList from './pages/JournalList'
+import Receipts from './pages/Receipts'
+import Reports from './pages/Reports'
+import Closing from './pages/Closing'
+
+export default function App() {
+  return (
+    <>
+      <header>
+        <h1>青色経理</h1>
+        <nav>
+          <NavLink to="/" end>取引登録</NavLink>
+          <NavLink to="/journal">仕訳帳</NavLink>
+          <NavLink to="/receipts">証憑</NavLink>
+          <NavLink to="/reports">集計</NavLink>
+          <NavLink to="/closing">決算</NavLink>
+        </nav>
+      </header>
+      <main>
+        <Routes>
+          <Route path="/" element={<TransactionForm />} />
+          <Route path="/journal" element={<JournalList />} />
+          <Route path="/receipts" element={<Receipts />} />
+          <Route path="/reports" element={<Reports />} />
+          <Route path="/closing" element={<Closing />} />
+        </Routes>
+      </main>
+    </>
+  )
+}
