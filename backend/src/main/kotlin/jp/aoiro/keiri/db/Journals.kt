@@ -62,7 +62,7 @@ class JournalRepository(private val db: Database) {
         val id = insertReturningId(
             """insert into journal_entries (entry_date, description, partner, partner_invoice_no, kind)
                values (?, ?, ?, ?, ?)""",
-            Date.valueOf(input.entryDate), input.description, input.partner?.ifBlank { null },
+            Date.valueOf(parseDate(input.entryDate)), input.description, input.partner?.ifBlank { null },
             input.partnerInvoiceNo?.ifBlank { null }, input.kind,
         )
         insertLines(id, input.lines)
@@ -79,7 +79,7 @@ class JournalRepository(private val db: Database) {
                    set entry_date = ?, description = ?, partner = ?, partner_invoice_no = ?, kind = ?,
                        version = version + 1, updated_at = now()
                    where id = ? and version = ? and deleted_at is null""",
-                Date.valueOf(input.entryDate), input.description, input.partner?.ifBlank { null },
+                Date.valueOf(parseDate(input.entryDate)), input.description, input.partner?.ifBlank { null },
                 input.partnerInvoiceNo?.ifBlank { null }, input.kind, id, expectedVersion,
             )
             if (updated == 0) throw ConflictException("仕訳が見つからないか、他の操作で更新されています")

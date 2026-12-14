@@ -3,6 +3,8 @@ import { api, ApiError, today, yen, type Account, type TaxCategory } from '../ap
 
 type Kind = 'expense' | 'income'
 
+const MAX_FILE_BYTES = 20 * 1024 * 1024
+
 // 支払・入金に使う科目コード
 const PAYMENT_CODES = ['101', '102', '290', '202', '103']
 
@@ -22,6 +24,20 @@ export default function TransactionForm() {
   const [file, setFile] = useState<File | null>(null)
   const [message, setMessage] = useState<{ ok: boolean; text: string }>()
   const [saving, setSaving] = useState(false)
+  // 仕訳は登録済みでレシートだけ失敗したとき、その仕訳に再送信する
+  const [pendingReceipt, setPendingReceipt] = useState<{ entryId: number; date: string; amount: number; partner: string }>()
+  const [fileInputKey, setFileInputKey] = useState(0)
+  const [previewUrl, setPreviewUrl] = useState<string>()
+
+  useEffect(() => {
+    if (!file || !file.type.startsWith('image/')) {
+      setPreviewUrl(undefined)
+      return
+    }
+    const url = URL.createObjectURL(file)
+    setPreviewUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file])
 
   useEffect(() => {
     Promise.all([api.accounts(), api.taxCategories()])
@@ -55,8 +71,39 @@ export default function TransactionForm() {
     setTaxCode(accounts.find((a) => a.id === id)?.defaultTaxCode ?? 'OUT')
   }
 
+  const resetForm = () => {
+    setAmount('')
+    setPartner('')
+    setInvoiceNo('')
+    setDescription('')
+    setFile(null)
+    setFileInputKey((k) => k + 1)
+    setPendingReceipt(undefined)
+  }
+
+  const errorText = (err: unknown) => (err instanceof ApiError ? err.errors.join('\n') : String(err))
+
+  const retryReceipt = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!pendingReceipt || !file) return
+    setSaving(true)
+    try {
+      await api.uploadReceipt(file, { ...pendingReceipt })
+      setMessage({ ok: true, text: `レシートを添付しました（${pendingReceipt.date} ${yen(pendingReceipt.amount)}）` })
+      resetForm()
+    } catch (err) {
+      setMessage({ ok: false, text: `レシートの送信に失敗しました。別のファイルを選んで再送信できます。\n${errorText(err)}` })
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const submit = async (e: FormEvent) => {
     e.preventDefault()
+    if (file && file.size > MAX_FILE_BYTES) {
+      setMessage({ ok: false, text: 'ファイルが大きすぎます（20MBまで）' })
+      return
+    }
     const value = Number(amount)
     if (!accountId || !paymentId || !Number.isInteger(value) || value <= 0) {
       setMessage({ ok: false, text: '金額と科目を入力してください' })
@@ -83,23 +130,28 @@ export default function TransactionForm() {
         lines,
       })
       if (file) {
-        await api.uploadReceipt(file, { entryId: entry.id, transactionDate: date, amount: value, partner })
+        try {
+          await api.uploadReceipt(file, { entryId: entry.id, transactionDate: date, amount: value, partner })
+        } catch (err) {
+          setPendingReceipt({ entryId: entry.id, date, amount: value, partner })
+          setMessage({
+            ok: false,
+            text: `取引は登録しました（${date} ${yen(value)}）が、レシートの送信に失敗しました。ファイルを選び直して「レシートだけ再送信」を押してください。\n${errorText(err)}`,
+          })
+          return
+        }
       }
       setMessage({ ok: true, text: `登録しました（${date} ${yen(value)}${file ? '、証憑あり' : ''}）` })
-      setAmount('')
-      setPartner('')
-      setInvoiceNo('')
-      setDescription('')
-      setFile(null)
+      resetForm()
     } catch (err) {
-      setMessage({ ok: false, text: err instanceof ApiError ? err.errors.join('\n') : String(err) })
+      setMessage({ ok: false, text: errorText(err) })
     } finally {
       setSaving(false)
     }
   }
 
   return (
-    <form className="card" onSubmit={submit}>
+    <form className="card" onSubmit={pendingReceipt ? retryReceipt : submit}>
       <div className="tabs">
         <button type="button" className={kind === 'expense' ? 'active' : ''} onClick={() => setKind('expense')}>経費</button>
         <button type="button" className={kind === 'income' ? 'active' : ''} onClick={() => setKind('income')}>売上・収入</button>
@@ -107,10 +159,10 @@ export default function TransactionForm() {
 
       <label>
         レシート・請求書
-        <input type="file" accept="image/*,application/pdf" capture="environment"
+        <input key={fileInputKey} type="file" accept="image/*,application/pdf" capture="environment"
           onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
       </label>
-      {file && file.type.startsWith('image/') && <img className="preview" src={URL.createObjectURL(file)} alt="プレビュー" />}
+      {previewUrl && <img className="preview" src={previewUrl} alt="プレビュー" />}
 
       <label>日付<input type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></label>
       <label>金額（税込）<input type="number" inputMode="numeric" min={1} value={amount} onChange={(e) => setAmount(e.target.value)} required /></label>
@@ -138,7 +190,14 @@ export default function TransactionForm() {
       <label>登録番号（インボイス）<input value={invoiceNo} placeholder="T1234567890123" onChange={(e) => setInvoiceNo(e.target.value)} /></label>
       <label>摘要<input value={description} onChange={(e) => setDescription(e.target.value)} /></label>
 
-      <button type="submit" disabled={saving}>{saving ? '登録中…' : '登録'}</button>
+      {pendingReceipt ? (
+        <div className="row">
+          <button type="submit" disabled={saving || !file}>{saving ? '送信中…' : 'レシートだけ再送信'}</button>
+          <button type="button" className="secondary" onClick={resetForm}>レシートなしで終える</button>
+        </div>
+      ) : (
+        <button type="submit" disabled={saving}>{saving ? '登録中…' : '登録'}</button>
+      )}
       {message && <p className={message.ok ? 'ok' : 'error'}>{message.text}</p>}
     </form>
   )

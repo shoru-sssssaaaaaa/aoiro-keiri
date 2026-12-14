@@ -39,3 +39,5 @@ tr.total td { font-weight: 600; border-top: 1px solid #d0d7de; }
 .error { color: #cf222e; white-space: pre-line; }
 .info { color: #0550ae; white-space: pre-line; }
 .hint { font-size: 0.85rem; color: #57606a; }
+.row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+button.secondary { background: #eef1f4; color: #1f2328; }

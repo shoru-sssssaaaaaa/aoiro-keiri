@@ -28,6 +28,11 @@ data class ProfitAndLoss(
     val incomeBeforeBlueDeduction: Long,
 )
 
+private const val HOUSEHOLD_LOCK_KEY = 4_810_001
+
+internal fun formatPercent(value: Double): String =
+    java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+
 class ReportRepository(private val db: Database) {
     fun trialBalance(year: Int): List<TrialBalanceRow> = db.read {
         query(
@@ -112,6 +117,8 @@ class ReportRepository(private val db: Database) {
         val adjustments = householdPreview(year)
         require(adjustments.isNotEmpty()) { "按分対象の経費がありません（科目の事業割合を設定してください）" }
         return db.tx {
+            // 同時実行（ボタンの連打など）で二重に作られないよう、年ごとにロックしてから確認する
+            query("select pg_advisory_xact_lock(?, ?)", HOUSEHOLD_LOCK_KEY, year) { }
             val exists = query(
                 "select count(*) from journal_entries where kind = 'HOUSEHOLD' and deleted_at is null and entry_date between ? and ?",
                 Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
@@ -119,7 +126,7 @@ class ReportRepository(private val db: Database) {
             if (exists > 0) throw ConflictException("$year 年の家事按分仕訳は作成済みです。削除してから作り直してください")
             val ownerDrawId = query("select id from accounts where code = '190'") { it.getInt(1) }.single()
             val lines = listOf(JournalLineInput(Side.D, ownerDrawId, adjustments.sumOf { it.privatePortion })) +
-                adjustments.map { JournalLineInput(Side.C, it.accountId, it.privatePortion, memo = "家事分 ${100 - it.businessRatio}%") }
+                adjustments.map { JournalLineInput(Side.C, it.accountId, it.privatePortion, memo = "家事分 ${formatPercent(100 - it.businessRatio)}%") }
             journals.createIn(this, JournalEntryInput("$year-12-31", "家事按分", kind = "HOUSEHOLD", lines = lines))
         }
     }

@@ -15,6 +15,7 @@ export default function Closing() {
   const [household, setHousehold] = useState<HouseholdAdjustment[]>([])
   const [dep, setDep] = useState<DepreciationRow[]>([])
   const [message, setMessage] = useState('')
+  const [creating, setCreating] = useState(false)
 
   const load = useCallback(() => {
     Promise.all([api.accounts(), api.householdPreview(year), api.depreciation(year)])
@@ -34,11 +35,16 @@ export default function Closing() {
   }
 
   const createHousehold = async () => {
+    setCreating(true)
     try {
       await api.createHousehold(year)
       setMessage(`${year}年12月31日付で家事按分の仕訳を作成しました`)
       load()
-    } catch (e) { fail(e) }
+    } catch (e) {
+      fail(e)
+    } finally {
+      setCreating(false)
+    }
   }
 
   const [asset, setAsset] = useState({ name: '', accountId: 0, acquiredOn: today(), serviceStart: today(), cost: '', usefulLife: '4', method: 'STRAIGHT_LINE' as FixedAsset['method'], businessRatio: '100' })
@@ -94,7 +100,7 @@ export default function Closing() {
                 ))}
               </tbody>
             </table>
-            <button onClick={createHousehold}>家事按分の仕訳を作成</button>
+            <button onClick={createHousehold} disabled={creating}>{creating ? '作成中…' : '家事按分の仕訳を作成'}</button>
           </>
         )}
       </div>

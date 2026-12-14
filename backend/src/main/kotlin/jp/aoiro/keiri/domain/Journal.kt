@@ -1,6 +1,8 @@
 package jp.aoiro.keiri.domain
 
 import kotlinx.serialization.Serializable
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
 
 @Serializable
 enum class Side { D, C }
@@ -26,16 +28,25 @@ data class JournalEntryInput(
     val lines: List<JournalLineInput>,
 )
 
+/** 厳密な ISO 日付として解釈する（2026-02-30 などはエラー） */
+fun parseDateOrNull(value: String): LocalDate? = try {
+    LocalDate.parse(value)
+} catch (_: DateTimeParseException) {
+    null
+}
+
+fun parseDate(value: String, label: String = "日付"): LocalDate =
+    parseDateOrNull(value) ?: throw ValidationException(listOf("${label}が正しくありません（yyyy-MM-dd）: $value"))
+
 class ValidationException(val errors: List<String>) : RuntimeException(errors.joinToString("; "))
 
 object JournalValidator {
     private val invoiceNoPattern = Regex("^T[0-9]{13}$")
-    private val datePattern = Regex("^\\d{4}-\\d{2}-\\d{2}$")
     private val kinds = setOf("NORMAL", "OPENING", "HOUSEHOLD", "DEPRECIATION")
 
     fun validate(input: JournalEntryInput): List<String> {
         val errors = mutableListOf<String>()
-        if (!datePattern.matches(input.entryDate)) errors += "日付は yyyy-MM-dd 形式で入力してください"
+        if (parseDateOrNull(input.entryDate) == null) errors += "日付が正しくありません（yyyy-MM-dd）: ${input.entryDate}"
         if (input.kind !in kinds) errors += "仕訳種別が不正です: ${input.kind}"
         val invoiceNo = input.partnerInvoiceNo
         if (!invoiceNo.isNullOrBlank() && !invoiceNoPattern.matches(invoiceNo)) {

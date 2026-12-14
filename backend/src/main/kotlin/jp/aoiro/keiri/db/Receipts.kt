@@ -14,6 +14,9 @@ import java.util.UUID
 interface FileStorage {
     fun put(key: String, bytes: ByteArray)
     fun get(key: String): ByteArray?
+
+    /** DB 登録に失敗したときの後始末専用。登録済みの証憑には使わない */
+    fun discard(key: String)
 }
 
 class LocalFileStorage(root: Path) : FileStorage {
@@ -29,6 +32,10 @@ class LocalFileStorage(root: Path) : FileStorage {
     }
 
     override fun get(key: String): ByteArray? = resolve(key).takeIf { Files.exists(it) }?.let { Files.readAllBytes(it) }
+
+    override fun discard(key: String) {
+        Files.deleteIfExists(resolve(key))
+    }
 
     private fun resolve(key: String): Path {
         val p = root.resolve(key).normalize()
@@ -65,7 +72,7 @@ data class ReceiptSearch(
  * 削除 API は用意しない。
  */
 class ReceiptRepository(private val db: Database, private val storage: FileStorage) {
-    private val allowedTypes = setOf("image/jpeg", "image/png", "image/heic", "image/webp", "application/pdf")
+    private val allowedTypes = setOf("image/jpeg", "image/png", "image/heic", "image/heif", "image/webp", "application/pdf")
 
     fun upload(
         filename: String,
@@ -81,14 +88,23 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
         val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         val today = LocalDate.now()
         val key = "%04d/%02d/%s".format(today.year, today.monthValue, UUID.randomUUID())
+        if (entryId != null) {
+            val exists = db.read { query("select 1 from journal_entries where id = ?", entryId) { true }.isNotEmpty() }
+            if (!exists) throw NotFoundException("ひも付ける仕訳がありません")
+        }
         storage.put(key, bytes)
-        val id = db.tx {
-            insertReturningId(
-                """insert into receipts (entry_id, original_filename, content_type, storage_key, sha256, size_bytes,
-                   transaction_date, amount, partner) values (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                entryId, filename, contentType, key, sha, bytes.size.toLong(),
-                transactionDate?.let { Date.valueOf(it) }, amount, partner?.ifBlank { null },
-            )
+        val id = try {
+            db.tx {
+                insertReturningId(
+                    """insert into receipts (entry_id, original_filename, content_type, storage_key, sha256, size_bytes,
+                       transaction_date, amount, partner) values (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    entryId, filename, contentType, key, sha, bytes.size.toLong(),
+                    transactionDate?.let { Date.valueOf(it) }, amount, partner?.ifBlank { null },
+                )
+            }
+        } catch (e: Exception) {
+            storage.discard(key)
+            throw e
         }
         return get(id)!!
     }
@@ -114,11 +130,13 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
         s.dateTo?.let { where += "transaction_date <= ?"; params += Date.valueOf(it) }
         s.amountMin?.let { where += "amount >= ?"; params += it }
         s.amountMax?.let { where += "amount <= ?"; params += it }
-        s.partner?.takeIf { it.isNotBlank() }?.let { where += "partner ilike ?"; params += "%$it%" }
+        s.partner?.takeIf { it.isNotBlank() }?.let { where += "partner ilike ? escape '\\'"; params += "%${escapeLike(it)}%" }
         val sql = "select * from receipts" + (if (where.isEmpty()) "" else " where " + where.joinToString(" and ")) +
             " order by transaction_date desc nulls last, id desc limit 500"
         query(sql, *params.toTypedArray(), map = ::map)
     }
+
+    private fun escapeLike(s: String) = s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
     private fun map(rs: ResultSet) = Receipt(
         id = rs.getLong("id"),

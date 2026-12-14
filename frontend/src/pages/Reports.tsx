@@ -6,12 +6,17 @@ const CATEGORY_LABEL: Record<string, string> = {
   ASSET: '資産', LIABILITY: '負債', EQUITY: '資本', REVENUE: '収益', EXPENSE: '費用',
 }
 
+const defaultTaxMethod = (year: number) => (year >= 2027 ? 'SPECIAL_30' : 'SPECIAL_20')
+
 export default function Reports() {
   const [year, setYear] = useState(() => new Date().getFullYear())
   const [pl, setPl] = useState<ProfitAndLoss>()
   const [tb, setTb] = useState<TrialBalanceRow[]>([])
   const [tax, setTax] = useState<ConsumptionTaxResult>()
-  const [taxMethod, setTaxMethod] = useState(year >= 2027 ? 'SPECIAL_30' : 'SPECIAL_20')
+  // 選んだ年に合う特例を初期値にする（令和8年分まで2割、令和9・10年分は3割）
+  const [taxMethodChoice, setTaxMethodChoice] = useState<{ year: number; method: string }>()
+  const taxMethod = taxMethodChoice?.year === year ? taxMethodChoice.method : defaultTaxMethod(year)
+  const setTaxMethod = (method: string) => setTaxMethodChoice({ year, method })
   const [error, setError] = useState('')
 
   useEffect(() => {

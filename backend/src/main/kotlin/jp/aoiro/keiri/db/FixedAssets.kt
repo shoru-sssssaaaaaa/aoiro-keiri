@@ -61,11 +61,14 @@ class FixedAssetRepository(private val db: Database) {
         require(input.businessRatio in 0..100) { "事業割合は 0〜100% で指定してください" }
         if (input.method == DepreciationMethod.SMALL_AMOUNT) require(input.cost < 300_000) { "少額減価償却資産の特例は30万円未満が対象です" }
         if (input.method == DepreciationMethod.LUMP_SUM_3Y) require(input.cost < 200_000) { "一括償却資産は20万円未満が対象です" }
+        val acquiredOn = parseDate(input.acquiredOn, "取得日")
+        val serviceStart = parseDate(input.serviceStart, "使用開始日")
+        require(!serviceStart.isBefore(acquiredOn)) { "使用開始日は取得日以降にしてください" }
         val id = db.tx {
             insertReturningId(
                 """insert into fixed_assets (name, account_id, acquired_on, service_start, cost, useful_life, method, business_ratio, memo)
                    values (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                input.name, input.accountId, Date.valueOf(input.acquiredOn), Date.valueOf(input.serviceStart),
+                input.name, input.accountId, Date.valueOf(acquiredOn), Date.valueOf(serviceStart),
                 input.cost, input.usefulLife, input.method.name, input.businessRatio.toBigDecimal(), input.memo,
             )
         }
