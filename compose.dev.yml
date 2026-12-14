@@ -1,0 +1,8 @@
+# 開発用: DB のポートを自分の PC に公開し、テスト用データベース keiri_test も作る
+#   docker compose -f docker-compose.yml -f compose.dev.yml up -d db
+services:
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - ./backend/dev/create-test-db.sql:/docker-entrypoint-initdb.d/create-test-db.sql:ro

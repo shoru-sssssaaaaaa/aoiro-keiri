@@ -10,6 +10,7 @@ import jp.aoiro.keiri.db.Database
 import jp.aoiro.keiri.db.LocalFileStorage
 import jp.aoiro.keiri.module
 import kotlinx.serialization.json.*
+import com.zaxxer.hikari.HikariDataSource
 import org.flywaydb.core.Flyway
 import java.nio.file.Files
 import java.util.Base64
@@ -32,10 +33,16 @@ class ApiIntegrationTest {
         Flyway.configure().dataSource(url, user, password).cleanDisabled(false).load().clean()
     }
 
-    private fun app(block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
+    private fun app(block: suspend ApplicationTestBuilder.() -> Unit) {
         val db = Database.connect(url, user, password)
-        application { module(Services(db, LocalFileStorage(Files.createTempDirectory("receipts"))), AppConfig("u", "p")) }
-        block()
+        try {
+            testApplication {
+                application { module(Services(db, LocalFileStorage(Files.createTempDirectory("receipts"))), AppConfig("u", "p")) }
+                block()
+            }
+        } finally {
+            (db.dataSource as HikariDataSource).close()
+        }
     }
 
     private suspend fun ApplicationTestBuilder.get(path: String): JsonElement {

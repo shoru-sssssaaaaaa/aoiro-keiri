@@ -9,9 +9,10 @@ backend/data/
 frontend/node_modules/
 frontend/dist/
 
-# Env / data
+# Env / data（帳簿のバックアップは絶対にコミットしない）
 .env
 data/
+backups/
 
 # IDE
 .idea/

@@ -13,17 +13,20 @@ cp .env.example .env   # APP_USERNAME / APP_PASSWORD を必ず変更
 docker compose up -d --build
 ```
 
-ブラウザで http://localhost:8000 を開き、`.env` のユーザー名とパスワードでログインします（Basic 認証）。
+同じ PC のブラウザで http://localhost:8000 を開き、`.env` のユーザー名とパスワードでログインします（Basic 認証）。
 
 ### 開発時
 
 ```sh
-docker compose up -d db
+docker compose -f docker-compose.yml -f compose.dev.yml up -d db   # DB を localhost:5432 に公開し keiri_test も作る
 cd backend && APP_USERNAME=dev APP_PASSWORD=dev DB_URL=jdbc:postgresql://localhost:5432/keiri ./gradlew run
 cd frontend && npm install && npm run dev   # http://localhost:5173 （/api は 8080 へプロキシ）
 ```
 
-テスト: `cd backend && ./gradlew test`（PostgreSQL の `keiri_test` データベースを使う通しテストを含む。`TEST_DB_URL` で変更可）、`cd frontend && npm test`
+テスト:
+- `cd backend && ./gradlew test`（DB 不要の単体テスト）
+- `cd backend && ./gradlew integrationTest`（上の開発用 DB の `keiri_test` を使う API の通しテスト。`TEST_DB_URL` で変更可）
+- `cd frontend && npm test`
 
 ## できること（v1.0）
 

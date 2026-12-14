@@ -33,4 +33,18 @@ kotlin { jvmToolchain(21) }
 
 application { mainClass.set("jp.aoiro.keiri.ApplicationKt") }
 
-tasks.test { useJUnitPlatform() }
+tasks.test {
+    useJUnitPlatform()
+    // PostgreSQL が必要な通しテストは integrationTest で実行する
+    exclude("jp/aoiro/keiri/integration/**")
+}
+
+val integrationTest by tasks.registering(Test::class) {
+    description = "PostgreSQL（TEST_DB_URL、既定 localhost:5432/keiri_test）を使う API の通しテスト"
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform()
+    include("jp/aoiro/keiri/integration/**")
+    shouldRunAfter(tasks.test)
+}
