@@ -1,0 +1,38 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: keiri
+      POSTGRES_USER: keiri
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-keiri}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keiri -d keiri"]
+      interval: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/keiri
+      DB_USER: keiri
+      DB_PASSWORD: ${DB_PASSWORD:-keiri}
+      APP_USERNAME: ${APP_USERNAME:?APP_USERNAME を .env に設定してください}
+      APP_PASSWORD: ${APP_PASSWORD:?APP_PASSWORD を .env に設定してください}
+    volumes:
+      - receipts:/data/receipts
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8000:80"
+    depends_on:
+      - backend
+
+volumes:
+  db-data:
+  receipts:
