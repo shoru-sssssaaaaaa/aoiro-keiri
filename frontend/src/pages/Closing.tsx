@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, ApiError, today, yen, type Account, type DepreciationRow, type FixedAsset, type HouseholdAdjustment } from '../api'
 import YearSelect from './YearSelect'
+import OpeningBalances from './OpeningBalances'
 
 const METHOD_LABEL: Record<FixedAsset['method'], string> = {
   STRAIGHT_LINE: '定額法',
@@ -16,6 +17,20 @@ export default function Closing() {
   const [dep, setDep] = useState<DepreciationRow[]>([])
   const [message, setMessage] = useState('')
   const [creating, setCreating] = useState(false)
+  const [creatingDep, setCreatingDep] = useState(false)
+
+  const createDepreciation = async () => {
+    setCreatingDep(true)
+    try {
+      await api.createDepreciation(year)
+      setMessage(`${year}年12月31日付で減価償却費の仕訳を作成しました`)
+      load()
+    } catch (e) {
+      fail(e)
+    } finally {
+      setCreatingDep(false)
+    }
+  }
 
   const load = useCallback(() => {
     Promise.all([api.accounts(), api.householdPreview(year), api.depreciation(year)])
@@ -74,13 +89,15 @@ export default function Closing() {
       <div className="toolbar"><YearSelect year={year} onChange={setYear} /></div>
       {message && <p className="info">{message}</p>}
 
+      <OpeningBalances year={year} accounts={accounts} onSaved={load} />
+
       <div className="card">
         <h2>家事按分</h2>
         <p className="hint">事業で使う割合を科目ごとに設定すると、年末に私用分を事業主貸へ振り替える仕訳を作れます。</p>
         <table>
           <thead><tr><th>科目</th><th>事業割合 %</th></tr></thead>
           <tbody>
-            {accounts.filter((a) => a.category === 'EXPENSE').map((a) => (
+            {accounts.filter((a) => a.category === 'EXPENSE' && a.code !== '511').map((a) => (
               <tr key={a.id}>
                 <td>{a.name}</td>
                 <td><input className="ratio" type="number" min={0} max={100} defaultValue={a.businessRatio ?? ''} placeholder="100"
@@ -118,6 +135,10 @@ export default function Closing() {
             ))}
           </tbody>
         </table>
+        {dep.some((d) => d.result.depreciation > 0) && (
+          <button onClick={createDepreciation} disabled={creatingDep}>{creatingDep ? '作成中…' : '減価償却費の仕訳を作成'}</button>
+        )}
+        <p className="hint">固定資産を買ったときは、取引登録ではなく仕訳で「工具器具備品 / 支払方法」と記帳してから、ここで資産を登録してください。</p>
         <form className="search" onSubmit={addAsset}>
           <label>資産名<input value={asset.name} onChange={(e) => setAsset({ ...asset, name: e.target.value })} required /></label>
           <label>科目

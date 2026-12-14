@@ -41,3 +41,15 @@ tr.total td { font-weight: 600; border-top: 1px solid #d0d7de; }
 .hint { font-size: 0.85rem; color: #57606a; }
 .row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 button.secondary { background: #eef1f4; color: #1f2328; }
+.indent { padding-left: 1.5rem; }
+.bs { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; }
+.print-title { font-size: 1rem; }
+.card h3 { font-size: 0.95rem; margin: 0.75rem 0 0.5rem; }
+@media print {
+  header, .no-print { display: none !important; }
+  body, :root { background: #fff; }
+  main { max-width: none; padding: 0; }
+  .card { border: none; padding: 0; }
+  .page { break-after: page; }
+}
+.amount { width: 9rem; text-align: right; }

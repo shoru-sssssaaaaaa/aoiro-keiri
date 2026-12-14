@@ -10,6 +10,7 @@ import jp.aoiro.keiri.Services
 import jp.aoiro.keiri.db.*
 import jp.aoiro.keiri.domain.ConsumptionTaxMethod
 import jp.aoiro.keiri.domain.JournalEntryInput
+import jp.aoiro.keiri.domain.OpeningBalance
 import kotlinx.serialization.Serializable
 import java.time.LocalDate
 
@@ -21,6 +22,9 @@ data class BusinessRatioRequest(val businessRatio: Double?)
 
 @Serializable
 data class AttachRequest(val entryId: Long)
+
+@Serializable
+data class OpeningRequest(val balances: List<OpeningBalance>)
 
 private const val MAX_RECEIPT_BYTES = 20L * 1024 * 1024
 
@@ -123,6 +127,24 @@ fun Route.apiRoutes(s: Services) {
                 ?: s.reports.setting("consumption_tax_method") ?: "SPECIAL_20"
             call.respond(s.reports.consumptionTax(call.year(), ConsumptionTaxMethod.valueOf(method)))
         }
+    }
+
+    get("/reports/blue-return") {
+        val maximum = call.request.queryParameters["deduction"]?.toLong() ?: 650_000
+        call.respond(s.statements.blueReturn(call.year(), maximum))
+    }
+
+    route("/opening/{year}") {
+        get { call.respond(s.statements.openingBalances(call.intParam("year"))) }
+        get("/carry-forward") { call.respond(s.statements.carryForward(call.intParam("year"))) }
+        put {
+            val entry = s.statements.saveOpening(call.intParam("year"), call.receive<OpeningRequest>().balances)
+            if (entry == null) call.respond(HttpStatusCode.NoContent) else call.respond(entry)
+        }
+    }
+
+    post("/closing/{year}/depreciation") {
+        call.respond(HttpStatusCode.Created, s.statements.createDepreciationEntry(call.intParam("year")))
     }
 
     route("/closing/{year}/household") {

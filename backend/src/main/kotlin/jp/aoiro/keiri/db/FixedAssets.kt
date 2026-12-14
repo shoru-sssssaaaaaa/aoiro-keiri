@@ -33,6 +33,13 @@ data class FixedAsset(
     val memo: String?,
 )
 
+/** その年に事業で使っていた（償却表に載せる）資産か */
+fun FixedAsset.inServiceDuring(year: Int): Boolean {
+    val start = LocalDate.parse(serviceStart).year
+    val disposed = disposedOn?.let { LocalDate.parse(it).year }
+    return start <= year && (disposed == null || disposed >= year)
+}
+
 @Serializable
 data class DepreciationRow(val asset: FixedAsset, val result: DepreciationForYear)
 

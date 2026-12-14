@@ -92,7 +92,9 @@ class JournalRepository(private val db: Database) {
     }
 
     /** 論理削除。履歴は残る */
-    fun delete(id: Long, expectedVersion: Int) = db.tx {
+    fun delete(id: Long, expectedVersion: Int) = db.tx { deleteIn(this, id, expectedVersion) }
+
+    fun deleteIn(conn: Connection, id: Long, expectedVersion: Int) = with(conn) {
         val updated = update(
             "update journal_entries set deleted_at = now(), version = version + 1 where id = ? and version = ? and deleted_at is null",
             id, expectedVersion,
