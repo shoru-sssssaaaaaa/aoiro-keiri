@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { api, ApiError, today, yen, type Account, type JournalEntry, type TaxCategory } from '../api'
 import AmountInput from '../components/AmountInput'
@@ -50,6 +50,7 @@ export default function TransactionForm() {
   const [taxCode, setTaxCode] = useState('')
   const [partner, setPartner] = useState('')
   const [invoiceNo, setInvoiceNo] = useState('')
+  const hintedInvoice = useRef('')
   const [description, setDescription] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string>()
@@ -60,13 +61,15 @@ export default function TransactionForm() {
 
   useEffect(() => {
     const y = new Date().getFullYear()
-    Promise.all([api.accounts(), api.taxCategories(), api.journalEntries(y), api.journalEntries(y - 1)])
-      .then(([a, t, cur, prev]) => {
+    Promise.all([api.accounts(), api.taxCategories()])
+      .then(([a, t]) => {
         setAccounts(a)
         setTaxes(t)
-        setHistory([...prev, ...cur].filter((e) => e.kind === 'NORMAL'))
       })
       .catch((e) => setError(e.message))
+    // 履歴は候補表示のためだけなので、読めなくても登録はできるようにする
+    Promise.all([api.journalEntries(y).catch(() => []), api.journalEntries(y - 1).catch(() => [])])
+      .then(([cur, prev]) => setHistory([...prev, ...cur].filter((e) => e.kind === 'NORMAL')))
   }, [])
 
   useEffect(() => {
@@ -128,10 +131,15 @@ export default function TransactionForm() {
   const onPartner = (value: string) => {
     setPartner(value)
     const hint = partnerHints.get(value)
-    if (hint && hint.kind === kind) {
-      setAccountId(hint.accountId)
-      setTaxCode(hint.taxCode)
-      if (hint.invoiceNo) setInvoiceNo(hint.invoiceNo)
+    const matched = hint && hint.kind === kind ? hint : undefined
+    // 前の取引先の候補で入った登録番号は、取引先が変わったら入れ替える（手入力したものは残す）
+    if (invoiceNo === hintedInvoice.current || matched?.invoiceNo) {
+      setInvoiceNo(matched?.invoiceNo ?? '')
+      hintedInvoice.current = matched?.invoiceNo ?? ''
+    }
+    if (matched) {
+      setAccountId(matched.accountId)
+      setTaxCode(matched.taxCode)
     }
   }
 
@@ -139,6 +147,7 @@ export default function TransactionForm() {
     setAmount('')
     setPartner('')
     setInvoiceNo('')
+    hintedInvoice.current = ''
     setDescription('')
     setFile(null)
     setPendingReceipt(undefined)
@@ -211,7 +220,10 @@ export default function TransactionForm() {
       toast('success', `${name} ${yen(amountValue)} を登録しました${file ? '（証憑あり）' : ''}`, {
         label: '取り消す',
         run: () => api.deleteEntry(entry.id, entry.version)
-          .then(() => toast('info', '登録を取り消しました（削除の履歴は残ります）'))
+          .then(() => {
+            setHistory((h) => h.filter((x) => x.id !== entry.id))
+            toast('info', file ? '登録を取り消しました（レシートは電子帳簿保存のため証憑一覧に残ります）' : '登録を取り消しました（削除の履歴は残ります）')
+          })
           .catch((err) => toast('error', errorText(err))),
       })
       resetForm()

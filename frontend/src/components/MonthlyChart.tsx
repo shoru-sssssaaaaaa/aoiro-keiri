@@ -88,6 +88,7 @@ export default function MonthlyChart({ data }: { data: MonthlyPoint[] }) {
             <div className="tooltip" style={{
               left: `${((PAD.left + slot * hover + slot / 2) / W) * 100}%`,
               top: `${(y(Math.max(hovered.sales, hovered.expenses)) / H) * 100}%`,
+              transform: `translate(${hover < 2 ? '-15%' : hover > 9 ? '-85%' : '-50%'}, calc(-100% - 6px))`,
             }}>
               <strong>{hovered.month}月</strong>
               <div><span>売上</span><span>{yen(hovered.sales)}</span></div>

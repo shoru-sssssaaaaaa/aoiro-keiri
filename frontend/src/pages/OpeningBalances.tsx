@@ -38,7 +38,7 @@ export default function OpeningBalances({ year, accounts, onSaved }: { year: num
 
   const ready = loadedYear === year && targets.length > 0
 
-  const amountOf = (id: number) => Number(values[id] || 0)
+  const amountOf = (id: number) => (Number(values[id]) || 0)
   const capital = targets.reduce((s, a) => s + (a.category === 'ASSET' ? amountOf(a.id) : -amountOf(a.id)), 0)
 
   const carry = async () => {
@@ -82,7 +82,7 @@ export default function OpeningBalances({ year, accounts, onSaved }: { year: num
               <td>{a.name}</td>
               <td className="num">
                 <div className="amount-cell">
-                  <AmountInput value={values[a.id] ?? ''} onChange={(v) => setValues({ ...values, [a.id]: v })} />
+                  <AmountInput allowNegative value={values[a.id] ?? ''} onChange={(v) => setValues({ ...values, [a.id]: v })} />
                 </div>
               </td>
             </tr>

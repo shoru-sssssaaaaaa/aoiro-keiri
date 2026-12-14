@@ -328,9 +328,10 @@ details.more[open] summary { margin-bottom: 0.6rem; }
 @media print {
   .sidebar, .topbar, .bottom-nav, .no-print, .toasts { display: none !important; }
   .shell { padding: 0 !important; }
-  :root { --bg: #fff; --surface: #fff; color-scheme: light; }
+  :root { --bg: #fff; --surface: #fff; --surface-2: #f6f7f9; --text: #1b1f24; --text-2: #5b6472; --text-3: #8b94a3; --border: #e4e7ec; --accent: #1e5fd8; color-scheme: light; }
   .content { max-width: none; padding: 0; }
   .card { border: none; padding: 0; box-shadow: none; }
   .page { break-after: page; }
 }
-.card { overflow-x: auto; }
+.card:not(.chart-card) { overflow-x: auto; }
+@media print { .card { overflow: visible !important; } }

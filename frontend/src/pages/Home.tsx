@@ -65,10 +65,10 @@ export default function Home() {
 
   const usesHousehold = accounts.some((a) => a.businessRatio !== null && a.businessRatio < 100)
   const todos: Todo[] = [
-    { done: stats.kinds.has('OPENING'), title: `${year}年の期首残高`, detail: stats.kinds.has('OPENING') ? '設定済み' : '1月1日時点の預金などを入力（前年から繰越もできます）', to: '/closing' },
-    { done: stats.missingReceipts === 0, title: 'レシート・請求書の添付', detail: stats.missingReceipts ? `証憑のない経費が ${stats.missingReceipts} 件あります` : 'すべての経費に証憑があります', to: '/journal?filter=no-receipt' },
-    ...(assetCount > 0 ? [{ done: stats.kinds.has('DEPRECIATION'), title: '減価償却の仕訳', detail: stats.kinds.has('DEPRECIATION') ? '作成済み' : '年末に固定資産の償却費を計上', to: '/closing' }] : []),
-    ...(usesHousehold ? [{ done: stats.kinds.has('HOUSEHOLD'), title: '家事按分の仕訳', detail: stats.kinds.has('HOUSEHOLD') ? '作成済み' : '年末に私用分を事業主貸へ振替', to: '/closing' }] : []),
+    { done: stats.kinds.has('OPENING'), title: `${year}年の期首残高`, detail: stats.kinds.has('OPENING') ? '設定済み' : '1月1日時点の預金などを入力（前年から繰越もできます）', to: `/closing?year=${year}` },
+    { done: stats.missingReceipts === 0, title: 'レシート・請求書の添付', detail: stats.missingReceipts ? `証憑のない経費が ${stats.missingReceipts} 件あります` : 'すべての経費に証憑があります', to: `/journal?filter=no-receipt&year=${year}` },
+    ...(assetCount > 0 ? [{ done: stats.kinds.has('DEPRECIATION'), title: '減価償却の仕訳', detail: stats.kinds.has('DEPRECIATION') ? '作成済み' : '年末に固定資産の償却費を計上', to: `/closing?year=${year}` }] : []),
+    ...(usesHousehold ? [{ done: stats.kinds.has('HOUSEHOLD'), title: '家事按分の仕訳', detail: stats.kinds.has('HOUSEHOLD') ? '作成済み' : '年末に私用分を事業主貸へ振替', to: `/closing?year=${year}` }] : []),
   ]
   const deadlines = filingDeadlines(year)
   const income = stats.sales - stats.expenses
@@ -97,7 +97,7 @@ export default function Home() {
 
       <div className="home-grid">
         <div>
-          <div className="card">
+          <div className="card chart-card">
             <div className="card-head"><h2>月別の売上と経費</h2></div>
             {entries && entries.length === 0 ? (
               <EmptyState icon="chart" title="まだ取引がありません">

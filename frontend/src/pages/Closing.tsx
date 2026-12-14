@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { api, ApiError, today, yen, type Account, type DepreciationRow, type FixedAsset, type HouseholdAdjustment } from '../api'
 import YearSelect from './YearSelect'
 import OpeningBalances from './OpeningBalances'
@@ -11,7 +12,8 @@ const METHOD_LABEL: Record<FixedAsset['method'], string> = {
 
 /** 年末の決算作業: 家事按分と減価償却 */
 export default function Closing() {
-  const [year, setYear] = useState(() => new Date().getFullYear())
+  const [params] = useSearchParams()
+  const [year, setYear] = useState(() => Number(params.get('year')) || new Date().getFullYear())
   const [accounts, setAccounts] = useState<Account[]>([])
   const [household, setHousehold] = useState<HouseholdAdjustment[]>([])
   const [dep, setDep] = useState<DepreciationRow[]>([])

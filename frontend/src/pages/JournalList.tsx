@@ -11,21 +11,21 @@ const KIND_LABEL: Record<string, string> = { OPENING: '期首残高', HOUSEHOLD:
 export default function JournalList() {
   const toast = useToast()
   const [params, setParams] = useSearchParams()
-  const [year, setYear] = useState(() => new Date().getFullYear())
   const [entries, setEntries] = useState<JournalEntry[]>()
-  const [accounts, setAccounts] = useState<Account[]>([])
+  const [accounts, setAccounts] = useState<Account[]>()
   const [query, setQuery] = useState('')
   const [month, setMonth] = useState('')
   const [accountId, setAccountId] = useState('')
   const noReceipt = params.get('filter') === 'no-receipt'
+  const [year, setYear] = useState(() => Number(params.get('year')) || new Date().getFullYear())
 
   const load = useCallback(() => {
     api.journalEntries(year).then(setEntries).catch((e) => toast('error', e.message))
   }, [year, toast])
   useEffect(load, [load])
-  useEffect(() => { api.accounts().then(setAccounts).catch(() => {}) }, [])
+  useEffect(() => { api.accounts().then(setAccounts).catch((e) => toast('error', `科目を読み込めませんでした: ${e.message}`)) }, [toast])
 
-  const category = useCallback((id: number) => accounts.find((a) => a.id === id)?.category, [accounts])
+  const category = useCallback((id: number) => accounts?.find((a) => a.id === id)?.category, [accounts])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -108,12 +108,12 @@ export default function JournalList() {
             科目
             <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
               <option value="">すべて</option>
-              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              {(accounts ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
           </label>
         </div>
         <div className="row" style={{ marginTop: '0.75rem' }}>
-          <button type="button" className={`chip ${noReceipt ? 'active' : ''}`} onClick={() => setParams(noReceipt ? {} : { filter: 'no-receipt' })}>
+          <button type="button" className={`chip ${noReceipt ? 'active' : ''}`} onClick={() => setParams(noReceipt ? {} : { filter: 'no-receipt', year: String(year) })}>
             <Icon name="clip" size={16} />証憑のない経費だけ
           </button>
           {filtering && <button type="button" className="chip" onClick={clearFilters}>条件をクリア</button>}
@@ -126,7 +126,7 @@ export default function JournalList() {
         <span>経費 <strong>{yen(totals.expense)}</strong></span>
       </div>
 
-      {entries && filtered.length === 0 ? (
+      {entries && accounts && filtered.length === 0 ? (
         <div className="card">
           <EmptyState icon={filtering ? 'search' : 'list'} title={filtering ? '条件に合う仕訳はありません' : `${year}年の仕訳はまだありません`}>
             {filtering ? '検索条件を変えてみてください。' : 'レシートを撮って登録するか、銀行・カードの明細を取り込みましょう。'}
