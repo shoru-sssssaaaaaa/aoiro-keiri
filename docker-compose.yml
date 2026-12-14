@@ -29,7 +29,8 @@ services:
   frontend:
     build: ./frontend
     ports:
-      - "8000:80"
+      # 既定は自分の PC からだけ接続できる。VPN（Tailscale など）経由で使うときは .env の BIND_ADDRESS を変える
+      - "${BIND_ADDRESS:-127.0.0.1}:8000:80"
     depends_on:
       - backend
 
