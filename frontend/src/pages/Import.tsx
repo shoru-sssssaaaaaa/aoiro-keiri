@@ -26,6 +26,7 @@ interface Row {
   remember: boolean
   key: string
   imported: boolean
+  deleted: boolean
 }
 
 const SOURCE_CODES = ['102', '202', '101', '290'] // 普通預金・未払金（カード）・現金・事業主借
@@ -43,6 +44,8 @@ export default function Import() {
   const [table, setTable] = useState<string[][]>([])
   const [mapping, setMapping] = useState<Mapping>(defaultMapping)
   const [rows, setRows] = useState<Row[]>([])
+  // プレビューを作ったときの取込元（取込キーと仕訳の取込元を必ず一致させる）
+  const [previewSourceId, setPreviewSourceId] = useState<number>()
   const [message, setMessage] = useState<{ ok: boolean; text: string }>()
   const [busy, setBusy] = useState(false)
 
@@ -62,9 +65,21 @@ export default function Import() {
   // 取込元ごとに前回の列の対応を覚えておく
   useEffect(() => {
     if (!sourceId) return
-    const saved = localStorage.getItem(mappingKey(sourceId))
-    setMapping(saved ? { ...defaultMapping, ...JSON.parse(saved) } : defaultMapping)
+    let saved: Partial<Mapping> = {}
+    try {
+      saved = JSON.parse(localStorage.getItem(mappingKey(sourceId)) ?? '{}')
+    } catch {
+      localStorage.removeItem(mappingKey(sourceId))
+    }
+    setMapping({ ...defaultMapping, ...saved })
   }, [sourceId])
+
+  const changeSource = (id: number) => {
+    setSourceId(id)
+    setRows([])
+    setPreviewSourceId(undefined)
+    setMessage(undefined)
+  }
 
   const sources = useMemo(
     () => SOURCE_CODES.map((c) => accounts.find((a) => a.code === c)).filter((a): a is Account => !!a),
@@ -91,9 +106,16 @@ export default function Import() {
 
   const buildPreview = async () => {
     if (!sourceId) return
+    const used = mapping.amountMode === 'split'
+      ? [mapping.date, mapping.description, mapping.outCol, mapping.inCol]
+      : [mapping.date, mapping.description, mapping.amountCol]
+    if (used.some((c) => c >= columns.length)) {
+      setMessage({ ok: false, text: 'このファイルにない列が選ばれています。列の対応を選び直してください' })
+      return
+    }
     localStorage.setItem(mappingKey(sourceId), JSON.stringify(mapping))
     const body = mapping.hasHeader ? table.slice(1) : table
-    const parsed: Omit<Row, 'key' | 'imported'>[] = []
+    const parsed: Omit<Row, 'key' | 'imported' | 'deleted'>[] = []
     const problems: string[] = []
     body.forEach((cells, i) => {
       const line = i + (mapping.hasHeader ? 2 : 1)
@@ -104,9 +126,17 @@ export default function Import() {
       }
       let signed: number | null
       if (mapping.amountMode === 'split') {
-        const out = parseAmount(cells[mapping.outCol] ?? '') ?? 0
-        const inn = parseAmount(cells[mapping.inCol] ?? '') ?? 0
-        signed = inn - out
+        const outCell = (cells[mapping.outCol] ?? '').trim()
+        const inCell = (cells[mapping.inCol] ?? '').trim()
+        const out = parseAmount(outCell)
+        const inn = parseAmount(inCell)
+        // 空欄と「-」だけのセルは 0。それ以外で読めない金額は黙って 0 にせず問題として出す
+        const blank = (s: string) => s === '' || /^[-－−]$/.test(s)
+        if ((out === null && !blank(outCell)) || (inn === null && !blank(inCell))) {
+          problems.push(`${line}行目: 金額を読めません（${outCell || inCell}）`)
+          return
+        }
+        signed = (inn ?? 0) - (out ?? 0)
       } else {
         const v = parseAmount(cells[mapping.amountCol] ?? '')
         signed = v === null ? null : mapping.amountMode === 'signedMinusOut' ? v : -v
@@ -132,8 +162,15 @@ export default function Import() {
     })
     const keys = importKeys(sourceId, parsed.map((r) => ({ date: r.date, amount: r.direction === 'OUT' ? -r.amount : r.amount, description: r.description })))
     try {
-      const existing = new Set(await api.existingImportKeys(keys))
-      setRows(parsed.map((r, i) => ({ ...r, key: keys[i], imported: existing.has(keys[i]), include: !existing.has(keys[i]) })))
+      const existing = new Map((await api.existingImportKeys(keys)).map((k) => [k.key, k.deleted]))
+      setRows(parsed.map((r, i) => ({
+        ...r,
+        key: keys[i],
+        imported: existing.has(keys[i]),
+        deleted: existing.get(keys[i]) === true,
+        include: !existing.has(keys[i]),
+      })))
+      setPreviewSourceId(sourceId)
       setMessage(problems.length ? { ok: false, text: `読み飛ばした行があります:\n${problems.slice(0, 10).join('\n')}` } : undefined)
     } catch (e) {
       setMessage({ ok: false, text: errorText(e) })
@@ -142,16 +179,20 @@ export default function Import() {
 
   const setRow = (i: number, patch: Partial<Row>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
 
-  const onCounter = (i: number, id: number) => {
-    const a = accounts.find((x) => x.id === id)
-    setRow(i, { counterAccountId: id, taxCode: a?.defaultTaxCode ?? 'OUT' })
+  const onCounter = (i: number, value: string) => {
+    if (value === '') return setRow(i, { counterAccountId: '' })
+    const a = accounts.find((x) => x.id === Number(value))
+    setRow(i, { counterAccountId: Number(value), taxCode: a?.defaultTaxCode ?? 'OUT' })
   }
 
   const selected = rows.filter((r) => r.include && !r.imported)
 
   const runImport = async () => {
-    if (!sourceId) return
-    if (selected.some((r) => r.counterAccountId === '')) {
+    if (!previewSourceId || previewSourceId !== sourceId) {
+      setMessage({ ok: false, text: '取込元が変わりました。もう一度「明細を確認」を押してください' })
+      return
+    }
+    if (selected.some((r) => !r.counterAccountId)) {
       setMessage({ ok: false, text: '取り込む行すべてに相手科目を選んでください' })
       return
     }
@@ -164,7 +205,7 @@ export default function Import() {
           partner: r.partner || undefined,
           amount: r.amount,
           direction: r.direction,
-          sourceAccountId: sourceId,
+          sourceAccountId: previewSourceId,
           counterAccountId: Number(r.counterAccountId),
           taxCode: r.taxCode,
           importKey: r.key,
@@ -207,7 +248,7 @@ export default function Import() {
         <div className="search">
           <label>
             取込元
-            <select value={sourceId ?? ''} onChange={(e) => setSourceId(Number(e.target.value))}>
+            <select value={sourceId ?? ''} onChange={(e) => changeSource(Number(e.target.value))}>
               {sources.map((a) => <option key={a.id} value={a.id}>{a.code === '202' ? '未払金（クレジットカード）' : a.name}</option>)}
             </select>
           </label>
@@ -260,10 +301,10 @@ export default function Import() {
                 <tr key={r.key} className={r.imported ? 'muted' : ''}>
                   <td><input type="checkbox" checked={r.include} disabled={r.imported} onChange={(e) => setRow(i, { include: e.target.checked })} /></td>
                   <td>{r.date}</td>
-                  <td>{r.description}{r.imported && <span className="badge">取込済み</span>}</td>
+                  <td>{r.description}{r.imported && <span className="badge">{r.deleted ? '取込後に削除済み' : '取込済み'}</span>}</td>
                   <td className={`num ${r.direction === 'IN' ? 'ok' : ''}`}>{r.direction === 'IN' ? '+' : '−'}{yen(r.amount)}</td>
                   <td>
-                    <select value={r.counterAccountId} disabled={r.imported} onChange={(e) => onCounter(i, Number(e.target.value))}>
+                    <select value={r.counterAccountId} disabled={r.imported} onChange={(e) => onCounter(i, e.target.value)}>
                       <option value="">選択</option>
                       {accounts.filter((a) => a.active && a.id !== sourceId).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                     </select>

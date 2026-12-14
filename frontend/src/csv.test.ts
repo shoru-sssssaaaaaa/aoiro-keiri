@@ -12,6 +12,9 @@ describe('parseCsv', () => {
   it('BOM と空行を無視する', () => {
     expect(parseCsv('﻿a,b\n\n,\nc,d')).toEqual([['a', 'b'], ['c', 'd']])
   })
+  it('セル途中の " は文字として扱う', () => {
+    expect(parseCsv('a"b,c\nd,e')).toEqual([['a"b', 'c'], ['d', 'e']])
+  })
   it('"" はダブルクォート1つ', () => {
     expect(parseCsv('"say ""hi"""')).toEqual([['say "hi"']])
   })
@@ -25,7 +28,9 @@ describe('normalizeDate', () => {
     ['20260105', '2026-01-05'],
     ['R8.1.5', '2026-01-05'],
   ])('%s → %s', (input, expected) => expect(normalizeDate(input)).toBe(expected))
-  it('存在しない日付は null', () => {
+  it('時刻が続く日付は読む', () => expect(normalizeDate('2026/1/5 12:34')).toBe('2026-01-05'))
+  it('存在しない日付・桁あふれは null', () => {
+    expect(normalizeDate('2026/1/123')).toBeNull()
     expect(normalizeDate('2026/2/30')).toBeNull()
     expect(normalizeDate('abc')).toBeNull()
   })
@@ -39,6 +44,10 @@ describe('parseAmount', () => {
     ['-1,234', -1234],
     ['(500)', -500],
     ['▲500', -500],
+    ['１，２３４', 1234],
+    ['－500', -500],
+    ['−500', -500],
+    ['￥3,000', 3000],
   ])('%s → %d', (input, expected) => expect(parseAmount(input)).toBe(expected))
   it('空欄・小数・文字は null', () => {
     expect(parseAmount('')).toBeNull()

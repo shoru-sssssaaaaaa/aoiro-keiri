@@ -28,6 +28,9 @@ data class ImportRow(
 )
 
 @Serializable
+data class ExistingKey(val key: String, val deleted: Boolean)
+
+@Serializable
 data class ImportResult(val created: Int, val skipped: Int, val skippedKeys: List<String>)
 
 class ImportRepository(private val db: Database, private val journals: JournalRepository) {
@@ -56,12 +59,12 @@ class ImportRepository(private val db: Database, private val journals: JournalRe
         if (update("delete from import_rules where id = ?", id) == 0) throw NotFoundException("ルールがありません")
     }
 
-    /** 取込済みのキー（プレビューで重複を示すため） */
-    fun existingKeys(keys: List<String>): List<String> = if (keys.isEmpty()) emptyList() else db.read {
+    /** 取込済みのキー（プレビューで重複を示すため）。削除済みの仕訳のキーも含める */
+    fun existingKeys(keys: List<String>): List<ExistingKey> = if (keys.isEmpty()) emptyList() else db.read {
         query(
-            "select import_key from journal_entries where deleted_at is null and import_key = any(?)",
+            "select import_key, deleted_at is not null from journal_entries where import_key = any(?)",
             createArrayOf("text", keys.toTypedArray()),
-        ) { it.getString(1) }
+        ) { ExistingKey(it.getString(1), it.getBoolean(2)) }
     }
 
     /** 明細から仕訳を作る。取込済み（同じ importKey）の行は飛ばす。1件でも不正なら何も登録しない */
@@ -74,7 +77,7 @@ class ImportRepository(private val db: Database, private val journals: JournalRe
         if (errors.isNotEmpty()) throw ValidationException(errors)
         return db.tx {
             val existing = query(
-                "select import_key from journal_entries where deleted_at is null and import_key = any(?)",
+                "select import_key from journal_entries where import_key = any(?)",
                 createArrayOf("text", rows.map { it.importKey }.toTypedArray()),
             ) { it.getString(1) }.toSet()
             var created = 0

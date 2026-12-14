@@ -115,7 +115,7 @@ export default function JournalEditor() {
                   </select>
                 </td>
                 <td>
-                  <select value={l.accountId} onChange={(e) => onAccount(i, Number(e.target.value))}>
+                  <select value={l.accountId} onChange={(e) => (e.target.value === '' ? setLine(i, { accountId: '' }) : onAccount(i, Number(e.target.value)))}>
                     <option value="">選択</option>
                     {accounts.filter((a) => a.active).map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}
                   </select>

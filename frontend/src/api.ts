@@ -268,7 +268,8 @@ export const api = {
   saveImportRule: (rule: Omit<ImportRule, 'id' | 'partner'> & { partner?: string }) =>
     request<ImportRule>('/import/rules', json('POST', rule)),
   deleteImportRule: (id: number) => request<void>(`/import/rules/${id}`, { method: 'DELETE' }),
-  existingImportKeys: (keys: string[]) => request<string[]>('/import/existing-keys', json('POST', { keys })),
+  existingImportKeys: (keys: string[]) =>
+    request<{ key: string; deleted: boolean }[]>('/import/existing-keys', json('POST', { keys })),
   importEntries: (rows: ImportRow[]) =>
     request<{ created: number; skipped: number }>('/import/entries', json('POST', { rows })),
 

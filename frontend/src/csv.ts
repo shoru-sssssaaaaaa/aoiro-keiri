@@ -18,7 +18,8 @@ export function parseCsv(text: string): string[][] {
       } else {
         cell += c
       }
-    } else if (c === '"') {
+    } else if (c === '"' && cell === '') {
+      // クォートはセルの先頭でだけ意味を持つ（途中の " は文字として扱う）
       quoted = true
     } else if (c === ',') {
       row.push(cell)
@@ -53,13 +54,13 @@ export async function decodeCsvFile(file: File): Promise<string> {
 /** 2026/1/5、2026-01-05、2026年1月5日、20260105 などを yyyy-MM-dd に。和暦 R8.1.5 にも対応 */
 export function normalizeDate(value: string): string | null {
   const v = value.trim()
-  let m = v.match(/^(\d{4})[/\-.年](\d{1,2})[/\-.月](\d{1,2})日?/)
+  let m = v.match(/^(\d{4})[/\-.年](\d{1,2})[/\-.月](\d{1,2})(?!\d)日?/)
   if (!m) {
     const compact = v.match(/^(\d{4})(\d{2})(\d{2})$/)
     if (compact) m = compact
   }
   if (!m) {
-    const wareki = v.match(/^R(?:EIWA)?\s*(\d{1,2})[/\-.年](\d{1,2})[/\-.月](\d{1,2})/i)
+    const wareki = v.match(/^R(?:EIWA)?\s*(\d{1,2})[/\-.年](\d{1,2})[/\-.月](\d{1,2})(?!\d)/i)
     if (wareki) m = [wareki[0], String(2018 + Number(wareki[1])), wareki[2], wareki[3]] as RegExpMatchArray
   }
   if (!m) return null
@@ -71,7 +72,8 @@ export function normalizeDate(value: string): string | null {
 
 /** "1,234"、"¥1,234"、"1234円"、"-1,234"、"(1,234)" を整数に。空欄は null */
 export function parseAmount(value: string): number | null {
-  const v = value.trim().replace(/[¥￥,円\s]/g, '')
+  // 全角数字・全角記号を半角に、各種マイナス記号（− U+2212 など）を - にそろえる
+  const v = value.normalize('NFKC').trim().replace(/[¥\\,円\s]/g, '').replace(/[−‒–—ー]/g, '-')
   if (v === '') return null
   const negative = /^\(.*\)$/.test(v) || v.startsWith('-') || v.startsWith('▲')
   const digits = v.replace(/[()\-▲+]/g, '')
