@@ -32,7 +32,13 @@ export default function Reports() {
 
   return (
     <section>
-      <div className="toolbar"><YearSelect year={year} onChange={setYear} /></div>
+      <div className="page-head">
+        <div>
+          <h2>集計</h2>
+          <p>損益・消費税・試算表を年ごとに確認できます</p>
+        </div>
+        <div style={{ minWidth: 220 }}><YearSelect year={year} onChange={setYear} /></div>
+      </div>
       {error && <p className="error">{error}</p>}
 
       {pl && (

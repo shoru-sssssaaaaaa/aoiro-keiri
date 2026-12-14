@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import AmountInput from '../components/AmountInput'
 import { api, ApiError, yen, type Account } from '../api'
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('\n') : String(e))
@@ -37,7 +38,7 @@ export default function OpeningBalances({ year, accounts, onSaved }: { year: num
 
   const ready = loadedYear === year && targets.length > 0
 
-  const amountOf = (id: number) => Number(values[id] || 0)
+  const amountOf = (id: number) => (Number(values[id]) || 0)
   const capital = targets.reduce((s, a) => s + (a.category === 'ASSET' ? amountOf(a.id) : -amountOf(a.id)), 0)
 
   const carry = async () => {
@@ -80,8 +81,9 @@ export default function OpeningBalances({ year, accounts, onSaved }: { year: num
               <td>{a.category === 'ASSET' ? '資産' : '負債'}</td>
               <td>{a.name}</td>
               <td className="num">
-                <input className="amount" type="number" inputMode="numeric" value={values[a.id] ?? ''} placeholder="0"
-                  onChange={(e) => setValues({ ...values, [a.id]: e.target.value })} />
+                <div className="amount-cell">
+                  <AmountInput allowNegative value={values[a.id] ?? ''} onChange={(v) => setValues({ ...values, [a.id]: v })} />
+                </div>
               </td>
             </tr>
           ))}

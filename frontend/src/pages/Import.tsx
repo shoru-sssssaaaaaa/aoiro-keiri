@@ -242,9 +242,14 @@ export default function Import() {
 
   return (
     <section>
+      <div className="page-head">
+        <div>
+          <h2>明細取込</h2>
+          <p>銀行・カードの CSV（Shift_JIS も可）をまとめて仕訳にします。同じ明細を二度取り込んでも重複しません</p>
+        </div>
+      </div>
       <div className="card">
-        <h2>明細 CSV の取込</h2>
-        <p className="hint">銀行・クレジットカードのサイトからダウンロードした CSV を読み込みます（Shift_JIS も可）。同じ明細を二度取り込んでも重複しません。</p>
+        <h2>1. ファイルを選ぶ</h2>
         <div className="search">
           <label>
             取込元
@@ -258,7 +263,7 @@ export default function Import() {
 
       {table.length > 0 && (
         <div className="card">
-          <h2>列の対応</h2>
+          <h2>2. 列の対応</h2>
           <div className="search">
             <label className="inline"><input type="checkbox" checked={mapping.hasHeader} onChange={(e) => setMapping({ ...mapping, hasHeader: e.target.checked })} />1行目は見出し</label>
             <label>日付{colSelect(mapping.date, (v) => setMapping({ ...mapping, date: v }))}</label>
@@ -289,11 +294,11 @@ export default function Import() {
         </div>
       )}
 
-      {message && <p className={message.ok ? 'ok' : 'error'}>{message.text}</p>}
+      {message && <div className={`notice ${message.ok ? 'info' : 'error'}`}>{message.text}</div>}
 
       {rows.length > 0 && (
         <div className="card">
-          <h2>取り込む明細（{selected.length} / {rows.length} 件）</h2>
+          <h2>3. 取り込む明細（{selected.length} / {rows.length} 件）</h2>
           <table>
             <thead><tr><th></th><th>日付</th><th>摘要</th><th className="num">金額</th><th>相手科目</th><th>税区分</th><th>取引先</th><th>覚える</th></tr></thead>
             <tbody>

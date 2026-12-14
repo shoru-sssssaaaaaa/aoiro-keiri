@@ -1,33 +1,76 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { api, ApiError, today, yen, type Account, type TaxCategory } from '../api'
+import { useEffect, useMemo, useState, type FormEvent, useRef } from 'react'
+import { Link } from 'react-router-dom'
+import { api, ApiError, today, yen, type Account, type JournalEntry, type TaxCategory } from '../api'
+import AmountInput from '../components/AmountInput'
+import Icon from '../components/Icon'
+import { useToast } from '../components/Toast'
 
 type Kind = 'expense' | 'income'
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024
+const INVOICE_NO = /^T\d{13}$/
+// 支払・入金に使う科目（コードと短い表示名）
+const PAYMENTS: { code: string; label: string; hint: string }[] = [
+  { code: '290', label: '個人払い', hint: '事業主借' },
+  { code: '102', label: '事業口座', hint: '普通預金' },
+  { code: '202', label: 'カード', hint: '未払金' },
+  { code: '101', label: '現金', hint: '現金' },
+]
+const INCOME_PAYMENTS: { code: string; label: string; hint: string }[] = [
+  { code: '102', label: '口座に入金', hint: '普通預金' },
+  { code: '103', label: '後日入金', hint: '売掛金' },
+  { code: '101', label: '現金', hint: '現金' },
+]
+const LAST_PAYMENT_KEY = 'last-payment-code'
 
-// 支払・入金に使う科目コード
-const PAYMENT_CODES = ['101', '102', '290', '202', '103']
+const yesterday = () => {
+  const d = new Date()
+  d.setDate(d.getDate() - 1)
+  return d.toLocaleDateString('sv-SE')
+}
+
+interface PartnerHint {
+  accountId: number
+  taxCode: string
+  invoiceNo: string
+  kind: Kind
+}
 
 /** 経費・売上をかんたん入力して、そのままレシートを添付する画面 */
 export default function TransactionForm() {
+  const toast = useToast()
   const [accounts, setAccounts] = useState<Account[]>([])
   const [taxes, setTaxes] = useState<TaxCategory[]>([])
+  const [history, setHistory] = useState<JournalEntry[]>([])
   const [kind, setKind] = useState<Kind>('expense')
   const [date, setDate] = useState(today())
   const [amount, setAmount] = useState('')
   const [accountId, setAccountId] = useState<number>()
-  const [paymentId, setPaymentId] = useState<number>()
+  const [paymentCode, setPaymentCode] = useState(() => localStorage.getItem(LAST_PAYMENT_KEY) ?? '290')
   const [taxCode, setTaxCode] = useState('')
   const [partner, setPartner] = useState('')
   const [invoiceNo, setInvoiceNo] = useState('')
+  const hintedInvoice = useRef('')
   const [description, setDescription] = useState('')
   const [file, setFile] = useState<File | null>(null)
-  const [message, setMessage] = useState<{ ok: boolean; text: string }>()
+  const [previewUrl, setPreviewUrl] = useState<string>()
+  const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   // 仕訳は登録済みでレシートだけ失敗したとき、その仕訳に再送信する
   const [pendingReceipt, setPendingReceipt] = useState<{ entryId: number; date: string; amount: number; partner: string }>()
-  const [fileInputKey, setFileInputKey] = useState(0)
-  const [previewUrl, setPreviewUrl] = useState<string>()
+
+  useEffect(() => {
+    const y = new Date().getFullYear()
+    Promise.all([api.accounts(), api.taxCategories()])
+      .then(([a, t]) => {
+        setAccounts(a)
+        setTaxes(t)
+      })
+      .catch((e) => setError(e.message))
+    // 履歴は候補表示のためだけなので、読めなくても登録はできるようにする
+    Promise.all([api.journalEntries(y).catch(() => []), api.journalEntries(y - 1).catch(() => [])])
+      .then(([cur, prev]) => setHistory([...prev, ...cur].filter((e) => e.kind === 'NORMAL')))
+  }, [])
 
   useEffect(() => {
     if (!file || !file.type.startsWith('image/')) {
@@ -39,60 +82,94 @@ export default function TransactionForm() {
     return () => URL.revokeObjectURL(url)
   }, [file])
 
-  useEffect(() => {
-    Promise.all([api.accounts(), api.taxCategories()])
-      .then(([a, t]) => {
-        setAccounts(a)
-        setTaxes(t)
-      })
-      .catch((e) => setMessage({ ok: false, text: e.message }))
-  }, [])
+  const byCode = (code: string) => accounts.find((a) => a.code === code)
+  const category = kind === 'expense' ? 'EXPENSE' : 'REVENUE'
+  const targetAccounts = useMemo(() => accounts.filter((a) => a.active && a.category === category && a.code !== '511'), [accounts, category])
 
-  const targetAccounts = useMemo(
-    () => accounts.filter((a) => a.active && a.category === (kind === 'expense' ? 'EXPENSE' : 'REVENUE')),
-    [accounts, kind],
-  )
-  const paymentAccounts = useMemo(
-    () => PAYMENT_CODES.map((c) => accounts.find((a) => a.code === c)).filter((a): a is Account => !!a),
-    [accounts],
-  )
+  // よく使う科目（直近2年の利用回数順）
+  const frequent = useMemo(() => {
+    const counts = new Map<number, number>()
+    for (const e of history) for (const l of e.lines) counts.set(l.accountId, (counts.get(l.accountId) ?? 0) + 1)
+    const sorted = [...targetAccounts].sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0))
+    const used = sorted.filter((a) => counts.has(a.id))
+    return (used.length >= 3 ? used : sorted).slice(0, kind === 'expense' ? 6 : 2)
+  }, [history, targetAccounts, kind])
 
-  // 区分を切り替えたら科目・支払方法・税区分の初期値を入れ直す
+  // 取引先ごとの前回の内容（科目・税区分・登録番号）
+  const partnerHints = useMemo(() => {
+    const map = new Map<string, PartnerHint>()
+    const sorted = [...history].sort((a, b) => a.entryDate.localeCompare(b.entryDate))
+    for (const e of sorted) {
+      if (!e.partner) continue
+      const revenue = e.lines.find((l) => l.side === 'C' && accounts.find((a) => a.id === l.accountId)?.category === 'REVENUE')
+      const expense = e.lines.find((l) => l.side === 'D' && accounts.find((a) => a.id === l.accountId)?.category === 'EXPENSE')
+      const line = revenue ?? expense
+      if (!line) continue
+      map.set(e.partner, { accountId: line.accountId, taxCode: line.taxCode, invoiceNo: e.partnerInvoiceNo ?? '', kind: revenue ? 'income' : 'expense' })
+    }
+    return map
+  }, [history, accounts])
+
+  const partnersForKind = [...partnerHints.entries()].filter(([, h]) => h.kind === kind).map(([p]) => p)
+
+  // 区分を切り替えたら科目・税区分の初期値を入れ直す
   useEffect(() => {
-    const first = targetAccounts[0]
+    const first = frequent[0] ?? targetAccounts[0]
     setAccountId(first?.id)
     setTaxCode(first?.defaultTaxCode ?? 'OUT')
-    const defaultPayment = paymentAccounts.find((a) => a.code === (kind === 'expense' ? '290' : '102'))
-    setPaymentId(defaultPayment?.id)
-  }, [targetAccounts, paymentAccounts, kind])
+    if (kind === 'income') setPaymentCode('102')
+    else setPaymentCode(localStorage.getItem(LAST_PAYMENT_KEY) ?? '290')
+    // frequent は履歴の読み込みで変わるが、そのたびに選択を上書きしない
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind, targetAccounts])
 
-  const onAccountChange = (id: number) => {
+  const chooseAccount = (id: number) => {
     setAccountId(id)
     setTaxCode(accounts.find((a) => a.id === id)?.defaultTaxCode ?? 'OUT')
+  }
+
+  const onPartner = (value: string) => {
+    setPartner(value)
+    const hint = partnerHints.get(value)
+    const matched = hint && hint.kind === kind ? hint : undefined
+    // 前の取引先の候補で入った登録番号は、取引先が変わったら入れ替える（手入力したものは残す）
+    if (invoiceNo === hintedInvoice.current || matched?.invoiceNo) {
+      setInvoiceNo(matched?.invoiceNo ?? '')
+      hintedInvoice.current = matched?.invoiceNo ?? ''
+    }
+    if (matched) {
+      setAccountId(matched.accountId)
+      setTaxCode(matched.taxCode)
+    }
   }
 
   const resetForm = () => {
     setAmount('')
     setPartner('')
     setInvoiceNo('')
+    hintedInvoice.current = ''
     setDescription('')
     setFile(null)
-    setFileInputKey((k) => k + 1)
     setPendingReceipt(undefined)
+    setError('')
   }
 
   const errorText = (err: unknown) => (err instanceof ApiError ? err.errors.join('\n') : String(err))
+  const amountValue = Number(amount)
+  const invoiceInvalid = invoiceNo.trim() !== '' && !INVOICE_NO.test(invoiceNo.trim())
+  const taxRate = taxes.find((t) => t.code === taxCode)?.rate ?? 0
+  const includedTax = taxRate > 0 && amountValue > 0 ? Math.floor((amountValue * taxRate) / (100 + taxRate)) : 0
+  const payments = kind === 'expense' ? PAYMENTS : INCOME_PAYMENTS
 
-  const retryReceipt = async (e: FormEvent) => {
-    e.preventDefault()
+  const retryReceipt = async () => {
     if (!pendingReceipt || !file) return
     setSaving(true)
     try {
       await api.uploadReceipt(file, { ...pendingReceipt })
-      setMessage({ ok: true, text: `レシートを添付しました（${pendingReceipt.date} ${yen(pendingReceipt.amount)}）` })
+      toast('success', `レシートを添付しました（${yen(pendingReceipt.amount)}）`)
       resetForm()
     } catch (err) {
-      setMessage({ ok: false, text: `レシートの送信に失敗しました。別のファイルを選んで再送信できます。\n${errorText(err)}` })
+      setError(`レシートの送信に失敗しました。別のファイルを選んで再送信できます。\n${errorText(err)}`)
     } finally {
       setSaving(false)
     }
@@ -100,105 +177,168 @@ export default function TransactionForm() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (file && file.size > MAX_FILE_BYTES) {
-      setMessage({ ok: false, text: 'ファイルが大きすぎます（20MBまで）' })
+    if (pendingReceipt) return retryReceipt()
+    const payment = byCode(paymentCode)
+    if (!accountId || !payment || !Number.isInteger(amountValue) || amountValue <= 0) {
+      setError('金額と科目を入力してください')
       return
     }
-    const value = Number(amount)
-    if (!accountId || !paymentId || !Number.isInteger(value) || value <= 0) {
-      setMessage({ ok: false, text: '金額と科目を入力してください' })
+    if (invoiceInvalid) {
+      setError('登録番号は T と13桁の数字です')
+      return
+    }
+    if (file && file.size > MAX_FILE_BYTES) {
+      setError('ファイルが大きすぎます（20MBまで）')
       return
     }
     setSaving(true)
-    setMessage(undefined)
+    setError('')
     try {
       const lines =
         kind === 'expense'
           ? [
-              { side: 'D' as const, accountId, amount: value, taxCode },
-              { side: 'C' as const, accountId: paymentId, amount: value },
+              { side: 'D' as const, accountId, amount: amountValue, taxCode },
+              { side: 'C' as const, accountId: payment.id, amount: amountValue },
             ]
           : [
-              { side: 'D' as const, accountId: paymentId, amount: value },
-              { side: 'C' as const, accountId, amount: value, taxCode },
+              { side: 'D' as const, accountId: payment.id, amount: amountValue },
+              { side: 'C' as const, accountId, amount: amountValue, taxCode },
             ]
-      const entry = await api.createEntry({
-        entryDate: date,
-        description,
-        partner,
-        partnerInvoiceNo: invoiceNo.trim() || undefined,
-        lines,
-      })
+      const entry = await api.createEntry({ entryDate: date, description, partner, partnerInvoiceNo: invoiceNo.trim() || undefined, lines })
+      if (kind === 'expense') localStorage.setItem(LAST_PAYMENT_KEY, paymentCode)
+      setHistory((h) => [...h, entry])
       if (file) {
         try {
-          await api.uploadReceipt(file, { entryId: entry.id, transactionDate: date, amount: value, partner })
+          await api.uploadReceipt(file, { entryId: entry.id, transactionDate: date, amount: amountValue, partner })
         } catch (err) {
-          setPendingReceipt({ entryId: entry.id, date, amount: value, partner })
-          setMessage({
-            ok: false,
-            text: `取引は登録しました（${date} ${yen(value)}）が、レシートの送信に失敗しました。ファイルを選び直して「レシートだけ再送信」を押してください。\n${errorText(err)}`,
-          })
+          setPendingReceipt({ entryId: entry.id, date, amount: amountValue, partner })
+          setError(`取引は登録しましたが、レシートの送信に失敗しました。ファイルを選び直して「レシートだけ再送信」を押してください。\n${errorText(err)}`)
           return
         }
       }
-      setMessage({ ok: true, text: `登録しました（${date} ${yen(value)}${file ? '、証憑あり' : ''}）` })
+      const name = accounts.find((a) => a.id === accountId)?.name ?? ''
+      toast('success', `${name} ${yen(amountValue)} を登録しました${file ? '（証憑あり）' : ''}`, {
+        label: '取り消す',
+        run: () => api.deleteEntry(entry.id, entry.version)
+          .then(() => {
+            setHistory((h) => h.filter((x) => x.id !== entry.id))
+            toast('info', file ? '登録を取り消しました（レシートは電子帳簿保存のため証憑一覧に残ります）' : '登録を取り消しました（削除の履歴は残ります）')
+          })
+          .catch((err) => toast('error', errorText(err))),
+      })
       resetForm()
     } catch (err) {
-      setMessage({ ok: false, text: errorText(err) })
+      setError(errorText(err))
     } finally {
       setSaving(false)
     }
   }
 
   return (
-    <form className="card" onSubmit={pendingReceipt ? retryReceipt : submit}>
-      <div className="tabs">
-        <button type="button" className={kind === 'expense' ? 'active' : ''} onClick={() => setKind('expense')}>経費</button>
-        <button type="button" className={kind === 'income' ? 'active' : ''} onClick={() => setKind('income')}>売上・収入</button>
+    <form onSubmit={submit}>
+      <div className="page-head">
+        <div>
+          <h2>取引を登録</h2>
+          <p>レシートを撮って、金額と科目を選ぶだけで仕訳になります</p>
+        </div>
+        <div className="segmented" style={{ minWidth: 220 }}>
+          <button type="button" className={kind === 'expense' ? 'active' : ''} onClick={() => setKind('expense')}>経費</button>
+          <button type="button" className={kind === 'income' ? 'active' : ''} onClick={() => setKind('income')}>売上・収入</button>
+        </div>
       </div>
 
-      <label>
-        レシート・請求書
-        <input key={fileInputKey} type="file" accept="image/*,application/pdf" capture="environment"
-          onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-      </label>
-      {previewUrl && <img className="preview" src={previewUrl} alt="プレビュー" />}
-
-      <label>日付<input type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></label>
-      <label>金額（税込）<input type="number" inputMode="numeric" min={1} value={amount} onChange={(e) => setAmount(e.target.value)} required /></label>
-      <label>
-        科目
-        <select value={accountId ?? ''} onChange={(e) => onAccountChange(Number(e.target.value))}>
-          {targetAccounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-        </select>
-      </label>
-      <label>
-        {kind === 'expense' ? '支払方法' : '入金先'}
-        <select value={paymentId ?? ''} onChange={(e) => setPaymentId(Number(e.target.value))}>
-          {paymentAccounts.map((a) => (
-            <option key={a.id} value={a.id}>{a.code === '290' ? '事業主借（個人のお金で支払）' : a.name}</option>
-          ))}
-        </select>
-      </label>
-      <label>
-        税区分
-        <select value={taxCode} onChange={(e) => setTaxCode(e.target.value)}>
-          {taxes.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
-        </select>
-      </label>
-      <label>取引先<input value={partner} onChange={(e) => setPartner(e.target.value)} /></label>
-      <label>登録番号（インボイス）<input value={invoiceNo} placeholder="T1234567890123" onChange={(e) => setInvoiceNo(e.target.value)} /></label>
-      <label>摘要<input value={description} onChange={(e) => setDescription(e.target.value)} /></label>
-
-      {pendingReceipt ? (
-        <div className="row">
-          <button type="submit" disabled={saving || !file}>{saving ? '送信中…' : 'レシートだけ再送信'}</button>
-          <button type="button" className="secondary" onClick={resetForm}>レシートなしで終える</button>
+      <div className="entry-layout">
+        <div className="card">
+          {file ? (
+            <div className="capture-preview">
+              {previewUrl ? <img src={previewUrl} alt="レシートのプレビュー" /> : <div className="pdf"><Icon name="doc" size={32} /><div>{file.name}</div></div>}
+              <button type="button" className="remove" aria-label="ファイルを外す" onClick={() => setFile(null)}><Icon name="close" size={18} /></button>
+            </div>
+          ) : (
+            <label className="capture">
+              <Icon name="camera" size={34} />
+              <strong>{kind === 'expense' ? 'レシートを撮影' : '請求書を添付'}</strong>
+              <span className="hint" style={{ margin: 0 }}>タップして撮影、またはファイルを選択（画像・PDF）</span>
+              <input type="file" accept="image/*,application/pdf" capture="environment" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            </label>
+          )}
+          <p className="hint" style={{ marginBottom: 0 }}>証憑は電子帳簿保存法に沿って、取引日・金額・取引先で検索できる形で保存されます。</p>
         </div>
-      ) : (
-        <button type="submit" disabled={saving}>{saving ? '登録中…' : '登録'}</button>
-      )}
-      {message && <p className={message.ok ? 'ok' : 'error'}>{message.text}</p>}
+
+        <div className="card form-stack">
+          <div>
+            <div className="field-label"><span>金額（税込）</span></div>
+            <AmountInput large value={amount} onChange={setAmount} />
+            {includedTax > 0 && <div className="tax-hint">うち消費税 {yen(includedTax)}（{taxRate}%）</div>}
+          </div>
+
+          <div>
+            <div className="field-label"><span>日付</span></div>
+            <div className="row">
+              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required style={{ flex: 1, minWidth: 160 }} />
+              <button type="button" className={`chip ${date === today() ? 'active' : ''}`} onClick={() => setDate(today())}>今日</button>
+              <button type="button" className={`chip ${date === yesterday() ? 'active' : ''}`} onClick={() => setDate(yesterday())}>昨日</button>
+            </div>
+          </div>
+
+          <div>
+            <div className="field-label"><span>科目</span></div>
+            <div className="chips" style={{ marginBottom: '0.5rem' }}>
+              {frequent.map((a) => (
+                <button key={a.id} type="button" className={`chip ${accountId === a.id ? 'active' : ''}`} onClick={() => chooseAccount(a.id)}>{a.name}</button>
+              ))}
+            </div>
+            <select aria-label="科目" value={accountId ?? ''} onChange={(e) => chooseAccount(Number(e.target.value))}>
+              {targetAccounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </div>
+
+          <div>
+            <div className="field-label"><span>{kind === 'expense' ? '支払方法' : '入金'}</span><span>{payments.find((p) => p.code === paymentCode)?.hint}</span></div>
+            <div className="segmented">
+              {payments.map((p) => (
+                <button key={p.code} type="button" className={paymentCode === p.code ? 'active' : ''} onClick={() => setPaymentCode(p.code)}>{p.label}</button>
+              ))}
+            </div>
+          </div>
+
+          <label>
+            取引先
+            <input list="partners" value={partner} placeholder="例: カフェ・ミナト" onChange={(e) => onPartner(e.target.value)} />
+            <datalist id="partners">{partnersForKind.map((p) => <option key={p} value={p} />)}</datalist>
+          </label>
+
+          <details className="more">
+            <summary>登録番号・税区分・摘要</summary>
+            <div className="form-stack">
+              <label>
+                登録番号（インボイス）
+                <input value={invoiceNo} placeholder="T1234567890123" onChange={(e) => setInvoiceNo(e.target.value.normalize('NFKC').toUpperCase())} />
+                {invoiceInvalid && <span className="field-error">T と13桁の数字で入力してください</span>}
+              </label>
+              <label>
+                税区分
+                <select value={taxCode} onChange={(e) => setTaxCode(e.target.value)}>
+                  {taxes.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
+                </select>
+              </label>
+              <label>摘要<input value={description} placeholder="例: 打合せ" onChange={(e) => setDescription(e.target.value)} /></label>
+            </div>
+          </details>
+
+          {error && <div className="notice error"><Icon name="alert" size={18} />{error}</div>}
+
+          {pendingReceipt ? (
+            <div className="row">
+              <button type="submit" className="big" disabled={saving || !file} style={{ flex: 1 }}>{saving ? '送信中…' : 'レシートだけ再送信'}</button>
+              <button type="button" className="secondary big" onClick={resetForm}>レシートなしで終える</button>
+            </div>
+          ) : (
+            <button type="submit" className="big block" disabled={saving}>{saving ? '登録中…' : amountValue > 0 ? `${yen(amountValue)} を登録` : '登録'}</button>
+          )}
+          <p className="hint" style={{ textAlign: 'center', margin: 0 }}>複数行の仕訳は <Link to="/journal/new">仕訳の入力</Link> から</p>
+        </div>
+      </div>
     </form>
   )
 }
