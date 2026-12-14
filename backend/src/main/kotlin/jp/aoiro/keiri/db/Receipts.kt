@@ -1,0 +1,135 @@
+package jp.aoiro.keiri.db
+
+import kotlinx.serialization.Serializable
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.sql.Date
+import java.sql.ResultSet
+import java.time.LocalDate
+import java.util.UUID
+
+/** 証憑ファイルの保存先。本番は S3 互換ストレージ実装に差し替える想定 */
+interface FileStorage {
+    fun put(key: String, bytes: ByteArray)
+    fun get(key: String): ByteArray?
+}
+
+class LocalFileStorage(root: Path) : FileStorage {
+    private val root: Path = root.toAbsolutePath().normalize()
+
+    init { Files.createDirectories(this.root) }
+
+    override fun put(key: String, bytes: ByteArray) {
+        val path = resolve(key)
+        Files.createDirectories(path.parent)
+        // 上書きしない（保存後の改ざん防止）
+        Files.write(path, bytes, StandardOpenOption.CREATE_NEW)
+    }
+
+    override fun get(key: String): ByteArray? = resolve(key).takeIf { Files.exists(it) }?.let { Files.readAllBytes(it) }
+
+    private fun resolve(key: String): Path {
+        val p = root.resolve(key).normalize()
+        require(p.startsWith(root)) { "不正なキーです" }
+        return p
+    }
+}
+
+@Serializable
+data class Receipt(
+    val id: Long,
+    val entryId: Long?,
+    val originalFilename: String,
+    val contentType: String,
+    val sha256: String,
+    val sizeBytes: Long,
+    val transactionDate: String?,
+    val amount: Long?,
+    val partner: String?,
+    val uploadedAt: String,
+)
+
+data class ReceiptSearch(
+    val dateFrom: LocalDate? = null,
+    val dateTo: LocalDate? = null,
+    val amountMin: Long? = null,
+    val amountMax: Long? = null,
+    val partner: String? = null,
+)
+
+/**
+ * 証憑。電子帳簿保存法の電子取引データ保存要件のうち
+ * 「取引年月日・金額・取引先で検索できること」「削除・改変しないこと」を満たす作り。
+ * 削除 API は用意しない。
+ */
+class ReceiptRepository(private val db: Database, private val storage: FileStorage) {
+    private val allowedTypes = setOf("image/jpeg", "image/png", "image/heic", "image/webp", "application/pdf")
+
+    fun upload(
+        filename: String,
+        contentType: String,
+        bytes: ByteArray,
+        entryId: Long?,
+        transactionDate: LocalDate?,
+        amount: Long?,
+        partner: String?,
+    ): Receipt {
+        require(contentType in allowedTypes) { "対応していないファイル形式です: $contentType" }
+        require(bytes.isNotEmpty()) { "ファイルが空です" }
+        val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val today = LocalDate.now()
+        val key = "%04d/%02d/%s".format(today.year, today.monthValue, UUID.randomUUID())
+        storage.put(key, bytes)
+        val id = db.tx {
+            insertReturningId(
+                """insert into receipts (entry_id, original_filename, content_type, storage_key, sha256, size_bytes,
+                   transaction_date, amount, partner) values (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                entryId, filename, contentType, key, sha, bytes.size.toLong(),
+                transactionDate?.let { Date.valueOf(it) }, amount, partner?.ifBlank { null },
+            )
+        }
+        return get(id)!!
+    }
+
+    /** 仕訳へのひも付けのみ変更可能 */
+    fun attach(id: Long, entryId: Long) = db.tx {
+        if (update("update receipts set entry_id = ? where id = ?", entryId, id) == 0) throw NotFoundException("証憑がありません")
+    }
+
+    fun get(id: Long): Receipt? = db.read { query("select * from receipts where id = ?", id, map = ::map).singleOrNull() }
+
+    fun file(id: Long): Pair<Receipt, ByteArray>? {
+        val key = db.read { query("select storage_key from receipts where id = ?", id) { it.getString(1) }.singleOrNull() }
+            ?: return null
+        val bytes = storage.get(key) ?: return null
+        return get(id)!! to bytes
+    }
+
+    fun search(s: ReceiptSearch): List<Receipt> = db.read {
+        val where = mutableListOf<String>()
+        val params = mutableListOf<Any?>()
+        s.dateFrom?.let { where += "transaction_date >= ?"; params += Date.valueOf(it) }
+        s.dateTo?.let { where += "transaction_date <= ?"; params += Date.valueOf(it) }
+        s.amountMin?.let { where += "amount >= ?"; params += it }
+        s.amountMax?.let { where += "amount <= ?"; params += it }
+        s.partner?.takeIf { it.isNotBlank() }?.let { where += "partner ilike ?"; params += "%$it%" }
+        val sql = "select * from receipts" + (if (where.isEmpty()) "" else " where " + where.joinToString(" and ")) +
+            " order by transaction_date desc nulls last, id desc limit 500"
+        query(sql, *params.toTypedArray(), map = ::map)
+    }
+
+    private fun map(rs: ResultSet) = Receipt(
+        id = rs.getLong("id"),
+        entryId = rs.getLongOrNull("entry_id"),
+        originalFilename = rs.getString("original_filename"),
+        contentType = rs.getString("content_type"),
+        sha256 = rs.getString("sha256"),
+        sizeBytes = rs.getLong("size_bytes"),
+        transactionDate = rs.getDate("transaction_date")?.toString(),
+        amount = rs.getLongOrNull("amount"),
+        partner = rs.getString("partner"),
+        uploadedAt = rs.getTimestamp("uploaded_at").toInstant().toString(),
+    )
+}
