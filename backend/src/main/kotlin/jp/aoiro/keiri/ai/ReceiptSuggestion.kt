@@ -51,7 +51,8 @@ object ReceiptSuggestionNormalizer {
     private const val MAX_AMOUNT = 9_999_999_999L
 
     fun normalize(raw: RawReceipt, accounts: List<AccountChoice>, today: LocalDate): ReceiptSuggestion {
-        if (!raw.is_receipt) throw AiFailedException("レシートや領収書として読み取れませんでした")
+        // 利用者の写真の問題なので 400 で返す（AI の障害ではない）
+        if (!raw.is_receipt) throw IllegalArgumentException("レシートや領収書として読み取れませんでした")
         val notes = mutableListOf<String>()
         val date = raw.transaction_date?.trim()?.let { s ->
             runCatching { LocalDate.parse(s, ISO) }.getOrNull()

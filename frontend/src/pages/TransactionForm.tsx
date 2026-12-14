@@ -58,6 +58,8 @@ export default function TransactionForm() {
   const [partner, setPartner] = useState('')
   const [invoiceNo, setInvoiceNo] = useState('')
   const hintedInvoice = useRef('')
+  // 利用者が自分で選んだ欄（AIの提案で上書きしない）
+  const touched = useRef({ date: false, account: false, tax: false })
   const [description, setDescription] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string>()
@@ -129,6 +131,10 @@ export default function TransactionForm() {
     const first = frequent[0] ?? targetAccounts[0]
     setAccountId(first?.id)
     setTaxCode(first?.defaultTaxCode ?? 'OUT')
+    touched.current = { ...touched.current, account: false, tax: false }
+    // 読み取り中に区分を変えたら、その結果は使わない
+    aiRequest.current++
+    setAi({ status: 'idle' })
     if (kind === 'income') setPaymentCode('102')
     else setPaymentCode(localStorage.getItem(LAST_PAYMENT_KEY) ?? '290')
     // frequent は履歴の読み込みで変わるが、そのたびに選択を上書きしない
@@ -136,6 +142,8 @@ export default function TransactionForm() {
   }, [kind, targetAccounts])
 
   const chooseAccount = (id: number) => {
+    touched.current.account = true
+    touched.current.tax = false
     setAccountId(id)
     setTaxCode(accounts.find((a) => a.id === id)?.defaultTaxCode ?? 'OUT')
   }
@@ -150,24 +158,27 @@ export default function TransactionForm() {
       hintedInvoice.current = matched?.invoiceNo ?? ''
     }
     if (matched) {
+      touched.current.account = true
       setAccountId(matched.accountId)
       setTaxCode(matched.taxCode)
     }
   }
 
-  // 読み取り結果を空欄（と未変更の日付・既定の科目）に入れる。入力済みの値は上書きしない
+  // 読み取り結果を空欄と、自分で選んでいない日付・科目・税区分に入れる。入力済みの値は上書きしない
   const applySuggestion = (sg: ReceiptSuggestion) => {
+    if (kind !== 'expense') return
     const filled: string[] = []
     if (sg.totalAmount && !amount) { setAmount(String(sg.totalAmount)); filled.push('金額') }
-    if (sg.transactionDate && date === today()) { setDate(sg.transactionDate); filled.push('日付') }
+    if (sg.transactionDate && !touched.current.date) { setDate(sg.transactionDate); filled.push('日付') }
     if (sg.partner && !partner) { setPartner(sg.partner); filled.push('取引先') }
-    const account = sg.accountCode ? accounts.find((a) => a.code === sg.accountCode && a.active) : undefined
-    if (account) {
-      chooseAccount(account.id)
+    const account = sg.accountCode ? targetAccounts.find((a) => a.code === sg.accountCode) : undefined
+    if (account && !touched.current.account) {
+      setAccountId(account.id)
+      if (!touched.current.tax) setTaxCode(account.defaultTaxCode ?? 'OUT')
       filled.push('科目')
     }
     // 8%だけのレシート（食料品など）は軽減税率の税区分にする
-    if (sg.amount8 && !sg.amount10 && taxes.some((t) => t.code === 'PURCH8')) { setTaxCode('PURCH8'); filled.push('税区分') }
+    if (sg.amount8 && !sg.amount10 && !touched.current.tax && taxes.some((t) => t.code === 'PURCH8')) { setTaxCode('PURCH8'); filled.push('税区分') }
     if (sg.invoiceNo && !invoiceNo) {
       setInvoiceNo(sg.invoiceNo)
       hintedInvoice.current = sg.invoiceNo
@@ -177,6 +188,9 @@ export default function TransactionForm() {
     if (filled.some((f) => f === '登録番号' || f === '摘要' || f === '税区分')) setDetailsOpen(true)
     setAi({ status: 'done', filled, notes: sg.notes })
   }
+  // 読み取りは数秒かかるので、結果は届いた時点の入力内容に対して当てはめる
+  const applyLatest = useRef(applySuggestion)
+  useEffect(() => { applyLatest.current = applySuggestion })
 
   const analyze = async (target: File) => {
     const id = ++aiRequest.current
@@ -185,10 +199,10 @@ export default function TransactionForm() {
       const { blob, name } = await prepareForAi(target)
       const sg = await api.receiptSuggestion(blob, name)
       if (id !== aiRequest.current) return
-      applySuggestion(sg)
+      applyLatest.current(sg)
     } catch (err) {
       if (id !== aiRequest.current) return
-      setAi({ status: 'error', message: err instanceof Error ? errorText(err) : String(err) })
+      setAi({ status: 'error', message: err instanceof ApiError ? errorText(err) : err instanceof Error ? err.message : String(err) })
     }
   }
 
@@ -196,11 +210,14 @@ export default function TransactionForm() {
     setFile(f)
     aiRequest.current++
     setAi({ status: 'idle' })
-    if (f && aiEnabled && kind === 'expense') void analyze(f)
+    // 証憑だけ再送信する場面では仕訳は登録済みなので読み取らない
+    if (f && aiEnabled && kind === 'expense' && !pendingReceipt) void analyze(f)
   }
 
   const resetForm = () => {
     setAmount('')
+    setDate(today())
+    touched.current = { date: false, account: false, tax: false }
     setPartner('')
     setInvoiceNo('')
     hintedInvoice.current = ''
@@ -335,7 +352,7 @@ export default function TransactionForm() {
               </div>
             </div>
           )}
-          {ai.status === 'error' && file && (
+          {ai.status === 'error' && file && kind === 'expense' && !pendingReceipt && (
             <div className="ai-banner error" role="status">
               <Icon name="alert" size={18} />
               <div>{ai.message}</div>
@@ -355,9 +372,9 @@ export default function TransactionForm() {
           <div>
             <div className="field-label"><span>日付</span></div>
             <div className="row">
-              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required style={{ flex: 1, minWidth: 160 }} />
-              <button type="button" className={`chip ${date === today() ? 'active' : ''}`} onClick={() => setDate(today())}>今日</button>
-              <button type="button" className={`chip ${date === yesterday() ? 'active' : ''}`} onClick={() => setDate(yesterday())}>昨日</button>
+              <input type="date" value={date} onChange={(e) => { touched.current.date = true; setDate(e.target.value) }} required style={{ flex: 1, minWidth: 160 }} />
+              <button type="button" className={`chip ${date === today() ? 'active' : ''}`} onClick={() => { touched.current.date = true; setDate(today()) }}>今日</button>
+              <button type="button" className={`chip ${date === yesterday() ? 'active' : ''}`} onClick={() => { touched.current.date = true; setDate(yesterday()) }}>昨日</button>
             </div>
           </div>
 
@@ -398,7 +415,7 @@ export default function TransactionForm() {
               </label>
               <label>
                 税区分
-                <select value={taxCode} onChange={(e) => setTaxCode(e.target.value)}>
+                <select value={taxCode} onChange={(e) => { touched.current.tax = true; setTaxCode(e.target.value) }}>
                   {taxes.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
                 </select>
               </label>

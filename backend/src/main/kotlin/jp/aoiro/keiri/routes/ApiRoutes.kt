@@ -89,8 +89,9 @@ fun Route.apiRoutes(s: Services) {
                 part.dispose()
             }
             val data = bytes ?: throw IllegalArgumentException("ファイルがありません")
-            if (contentType != "application/pdf" && data.size > MAX_AI_IMAGE_BYTES) {
-                throw IllegalArgumentException("画像が大きすぎます（5MBまで）")
+            // 上限は Base64 にした後の大きさで判定する
+            if (contentType != "application/pdf" && (data.size + 2L) / 3 * 4 > MAX_AI_IMAGE_BYTES) {
+                throw IllegalArgumentException("画像が大きすぎます（約3.7MBまで）")
             }
             val accounts = s.accounts.list()
                 .filter { it.active && it.category == "EXPENSE" && it.code != "511" }

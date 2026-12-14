@@ -49,7 +49,7 @@ class ReceiptSuggestionNormalizerTest {
 
     @Test
     fun rejectsNonReceipt() {
-        assertFailsWith<AiFailedException> {
+        assertFailsWith<IllegalArgumentException> {
             ReceiptSuggestionNormalizer.normalize(RawReceipt(is_receipt = false), accounts, today)
         }
     }
