@@ -5,6 +5,7 @@ import Receipts from './pages/Receipts'
 import Reports from './pages/Reports'
 import Closing from './pages/Closing'
 import BlueReturn from './pages/BlueReturn'
+import JournalEditor from './pages/JournalEditor'
 
 export default function App() {
   return (
@@ -24,6 +25,8 @@ export default function App() {
         <Routes>
           <Route path="/" element={<TransactionForm />} />
           <Route path="/journal" element={<JournalList />} />
+          <Route path="/journal/new" element={<JournalEditor />} />
+          <Route path="/journal/:id" element={<JournalEditor />} />
           <Route path="/receipts" element={<Receipts />} />
           <Route path="/reports" element={<Reports />} />
           <Route path="/closing" element={<Closing />} />

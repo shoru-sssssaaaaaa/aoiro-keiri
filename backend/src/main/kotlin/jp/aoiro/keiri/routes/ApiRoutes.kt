@@ -26,6 +26,12 @@ data class AttachRequest(val entryId: Long)
 @Serializable
 data class OpeningRequest(val balances: List<OpeningBalance>)
 
+@Serializable
+data class ImportRequest(val rows: List<ImportRow>)
+
+@Serializable
+data class KeysRequest(val keys: List<String>)
+
 private const val MAX_RECEIPT_BYTES = 20L * 1024 * 1024
 
 fun Route.apiRoutes(s: Services) {
@@ -141,6 +147,17 @@ fun Route.apiRoutes(s: Services) {
             val entry = s.statements.saveOpening(call.intParam("year"), call.receive<OpeningRequest>().balances)
             if (entry == null) call.respond(HttpStatusCode.NoContent) else call.respond(entry)
         }
+    }
+
+    route("/import") {
+        get("/rules") { call.respond(s.imports.rules()) }
+        post("/rules") { call.respond(s.imports.saveRule(call.receive())) }
+        delete("/rules/{id}") {
+            s.imports.deleteRule(call.intParam("id"))
+            call.respond(HttpStatusCode.NoContent)
+        }
+        post("/existing-keys") { call.respond(s.imports.existingKeys(call.receive<KeysRequest>().keys)) }
+        post("/entries") { call.respond(s.imports.import(call.receive<ImportRequest>().rows)) }
     }
 
     post("/closing/{year}/depreciation") {
