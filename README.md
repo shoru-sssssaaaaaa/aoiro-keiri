@@ -23,9 +23,9 @@ cd backend && APP_USERNAME=dev APP_PASSWORD=dev DB_URL=jdbc:postgresql://localho
 cd frontend && npm install && npm run dev   # http://localhost:5173 （/api は 8080 へプロキシ）
 ```
 
-テスト: `cd backend && ./gradlew test`、`cd frontend && npm test`
+テスト: `cd backend && ./gradlew test`（PostgreSQL の `keiri_test` データベースを使う通しテストを含む。`TEST_DB_URL` で変更可）、`cd frontend && npm test`
 
-## できること（MVP）
+## できること（v1.0）
 
 | 画面 | 内容 |
 | --- | --- |
@@ -54,6 +54,12 @@ cd frontend && npm install && npm run dev   # http://localhost:5173 （/api は 
 3. 年末: 「決算」で減価償却費と家事按分の仕訳を作成
 4. 申告: 「決算書」と「集計」の消費税を作成コーナーへ転記して e-Tax 提出
 
-## 今後の予定
+## 運用
 
-- 証憑の S3 互換ストレージ対応、本番デプロイ手順
+置き場所（自宅＋VPN か VPS＋HTTPS）、バックアップ（`scripts/backup.sh`）、更新、1年の作業は [docs/operations.md](docs/operations.md) を見てください。変更履歴は [CHANGELOG.md](CHANGELOG.md)。
+
+## 今後の候補
+
+- 証憑の S3 互換ストレージ対応
+- 消費税の簡易課税・本則課税（2割・3割特例の終了後）
+- e-Tax 用データ（xtx）の出力

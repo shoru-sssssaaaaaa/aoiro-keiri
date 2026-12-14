@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "jp.aoiro.keiri"
-version = "0.1.0"
+version = "1.0.0"
 
 repositories { mavenCentral() }
 
