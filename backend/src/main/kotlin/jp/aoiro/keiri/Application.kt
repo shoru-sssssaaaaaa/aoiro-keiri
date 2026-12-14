@@ -32,6 +32,7 @@ class Services(db: Database, storage: FileStorage) {
     val reports = ReportRepository(db)
     val fixedAssets = FixedAssetRepository(db)
     val statements = StatementRepository(db, reports, fixedAssets, journals)
+    val imports = ImportRepository(db, journals)
 }
 
 data class AppConfig(val username: String, val password: String)
@@ -68,6 +69,8 @@ fun Application.module(services: Services, config: AppConfig) {
             when (e.sqlState) {
                 // 外部キー違反: 存在しない科目・税区分・仕訳の指定
                 "23503" -> call.respond(HttpStatusCode.BadRequest, ErrorResponse(listOf("存在しない科目・税区分・仕訳が指定されています")))
+                // 一意制約違反（同じ明細の同時取込など）
+                "23505" -> call.respond(HttpStatusCode.Conflict, ErrorResponse(listOf("同じデータが既に登録されています（明細の二重取込など）")))
                 // CHECK 制約違反
                 "23514" -> call.respond(HttpStatusCode.BadRequest, ErrorResponse(listOf("入力値が制約に違反しています")))
                 else -> {

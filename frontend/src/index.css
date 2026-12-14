@@ -53,3 +53,13 @@ button.secondary { background: #eef1f4; color: #1f2328; }
   .page { break-after: page; }
 }
 .amount { width: 9rem; text-align: right; }
+a.button { display: inline-block; padding: 0.45rem 0.9rem; border-radius: 6px; background: var(--accent); color: #fff; text-decoration: none; font-size: 0.9rem; }
+.actions { white-space: nowrap; }
+form.card.wide { max-width: none; }
+td:first-child { white-space: nowrap; }
+form.card.search { display: grid; max-width: none; }
+.receipt img { object-position: top; }
+tr.muted td { color: #8c959f; }
+.badge { margin-left: 0.4rem; font-size: 0.75rem; background: #eef1f4; border-radius: 4px; padding: 0.05rem 0.35rem; }
+table.raw { font-size: 0.8rem; margin-top: 0.75rem; }
+table.raw td { color: #57606a; }

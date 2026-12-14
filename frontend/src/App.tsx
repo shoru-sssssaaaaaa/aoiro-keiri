@@ -5,6 +5,8 @@ import Receipts from './pages/Receipts'
 import Reports from './pages/Reports'
 import Closing from './pages/Closing'
 import BlueReturn from './pages/BlueReturn'
+import JournalEditor from './pages/JournalEditor'
+import Import from './pages/Import'
 
 export default function App() {
   return (
@@ -14,6 +16,7 @@ export default function App() {
         <nav>
           <NavLink to="/" end>取引登録</NavLink>
           <NavLink to="/journal">仕訳帳</NavLink>
+          <NavLink to="/import">明細取込</NavLink>
           <NavLink to="/receipts">証憑</NavLink>
           <NavLink to="/reports">集計</NavLink>
           <NavLink to="/closing">決算</NavLink>
@@ -24,6 +27,9 @@ export default function App() {
         <Routes>
           <Route path="/" element={<TransactionForm />} />
           <Route path="/journal" element={<JournalList />} />
+          <Route path="/journal/new" element={<JournalEditor />} />
+          <Route path="/journal/:id" element={<JournalEditor />} />
+          <Route path="/import" element={<Import />} />
           <Route path="/receipts" element={<Receipts />} />
           <Route path="/reports" element={<Reports />} />
           <Route path="/closing" element={<Closing />} />

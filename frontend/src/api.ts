@@ -163,6 +163,33 @@ export interface BlueReturnStatement {
   }
 }
 
+export interface HistoryItem {
+  version: number
+  operation: 'CREATE' | 'UPDATE' | 'DELETE'
+  changedAt: string
+  snapshot: string
+}
+
+export interface ImportRule {
+  id: number
+  keyword: string
+  accountId: number
+  taxCode: string
+  partner: string | null
+}
+
+export interface ImportRow {
+  entryDate: string
+  description: string
+  partner?: string
+  amount: number
+  direction: 'OUT' | 'IN'
+  sourceAccountId: number
+  counterAccountId: number
+  taxCode: string
+  importKey: string
+}
+
 export class ApiError extends Error {
   status: number
   errors: string[]
@@ -203,6 +230,10 @@ export const api = {
 
   journalEntries: (year: number) => request<JournalEntry[]>(`/journal-entries?year=${year}`),
   createEntry: (input: JournalEntryInput) => request<JournalEntry>('/journal-entries', json('POST', input)),
+  getEntry: (id: number) => request<JournalEntry>(`/journal-entries/${id}`),
+  updateEntry: (id: number, version: number, entry: JournalEntryInput) =>
+    request<JournalEntry>(`/journal-entries/${id}`, json('PUT', { version, entry })),
+  entryHistory: (id: number) => request<HistoryItem[]>(`/journal-entries/${id}/history`),
   deleteEntry: (id: number, version: number) =>
     request<void>(`/journal-entries/${id}?version=${version}`, { method: 'DELETE' }),
 
@@ -232,6 +263,15 @@ export const api = {
   saveOpening: (year: number, balances: OpeningBalance[]) =>
     request<JournalEntry | undefined>(`/opening/${year}`, json('PUT', { balances })),
   createDepreciation: (year: number) => request<JournalEntry>(`/closing/${year}/depreciation`, { method: 'POST' }),
+
+  importRules: () => request<ImportRule[]>('/import/rules'),
+  saveImportRule: (rule: Omit<ImportRule, 'id' | 'partner'> & { partner?: string }) =>
+    request<ImportRule>('/import/rules', json('POST', rule)),
+  deleteImportRule: (id: number) => request<void>(`/import/rules/${id}`, { method: 'DELETE' }),
+  existingImportKeys: (keys: string[]) =>
+    request<{ key: string; deleted: boolean }[]>('/import/existing-keys', json('POST', { keys })),
+  importEntries: (rows: ImportRow[]) =>
+    request<{ created: number; skipped: number }>('/import/entries', json('POST', { rows })),
 
   fixedAssets: () => request<FixedAsset[]>('/fixed-assets'),
   createFixedAsset: (input: Omit<FixedAsset, 'id' | 'disposedOn'>) =>

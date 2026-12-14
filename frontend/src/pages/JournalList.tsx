@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api, yen, type JournalEntry } from '../api'
 import YearSelect from './YearSelect'
 
@@ -24,7 +25,7 @@ export default function JournalList() {
 
   return (
     <section>
-      <div className="toolbar"><YearSelect year={year} onChange={setYear} /><span>{entries.length} 件</span></div>
+      <div className="toolbar"><YearSelect year={year} onChange={setYear} /><span>{entries.length} 件</span><Link className="button" to="/journal/new">仕訳を入力</Link></div>
       {error && <p className="error">{error}</p>}
       <table>
         <thead>
@@ -42,7 +43,7 @@ export default function JournalList() {
                 <td className="num">{yen(debit.reduce((s, l) => s + l.amount, 0))}</td>
                 <td>{[e.partner, e.description].filter(Boolean).join(' / ')}</td>
                 <td>{e.receiptIds.map((id) => <a key={id} href={api.receiptFileUrl(id)} target="_blank" rel="noreferrer">📎</a>)}</td>
-                <td><button className="link" onClick={() => remove(e)}>削除</button></td>
+                <td className="actions"><Link to={`/journal/${e.id}`}>{e.kind === 'NORMAL' ? '訂正' : '詳細'}</Link> <button className="link" onClick={() => remove(e)}>削除</button></td>
               </tr>
             )
           })}

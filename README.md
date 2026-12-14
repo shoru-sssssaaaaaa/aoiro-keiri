@@ -23,14 +23,15 @@ cd backend && APP_USERNAME=dev APP_PASSWORD=dev DB_URL=jdbc:postgresql://localho
 cd frontend && npm install && npm run dev   # http://localhost:5173 （/api は 8080 へプロキシ）
 ```
 
-テスト: `cd backend && ./gradlew test`
+テスト: `cd backend && ./gradlew test`、`cd frontend && npm test`
 
 ## できること（MVP）
 
 | 画面 | 内容 |
 | --- | --- |
 | 取引登録 | 経費・売上を1画面で登録。スマホではカメラでレシートを撮ってそのまま添付。税区分と相手の登録番号（T+13桁）も記録 |
-| 仕訳帳 | 年ごとの仕訳一覧と証憑の表示、削除（論理削除） |
+| 仕訳帳 | 年ごとの仕訳一覧、複数行の仕訳の入力・訂正（訂正・削除の履歴を表示）、削除（論理削除） |
+| 明細取込 | 銀行・カードの CSV（Shift_JIS 可）を読み込み、列を対応付けて仕訳にする。摘要のキーワードで科目を自動で入れるルール、二重取込の防止 |
 | 証憑 | 取引日・金額・取引先でレシートや請求書を検索 |
 | 集計 | 損益計算書、試算表、消費税の概算（2割特例 / 3割特例） |
 | 決算 | 期首残高（前年からの繰越）、家事按分の割合設定と振替仕訳、固定資産台帳と減価償却の仕訳作成 |
@@ -55,6 +56,4 @@ cd frontend && npm install && npm run dev   # http://localhost:5173 （/api は 
 
 ## 今後の予定
 
-- 仕訳の編集画面・自由入力
-- 銀行・カード明細 CSV の取込と自動仕訳ルール
 - 証憑の S3 互換ストレージ対応、本番デプロイ手順
