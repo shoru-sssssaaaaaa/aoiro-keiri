@@ -101,7 +101,8 @@ class ReportRepository(private val db: Database) {
                join journal_lines l on l.account_id = a.id
                join journal_entries e on e.id = l.entry_id
                where a.category = 'EXPENSE' and a.business_ratio is not null and a.business_ratio < 100
-                 and e.deleted_at is null and e.kind <> 'HOUSEHOLD' and e.entry_date between ? and ?
+                 and a.code <> '511'
+                 and e.deleted_at is null and e.kind not in ('HOUSEHOLD', 'DEPRECIATION') and e.entry_date between ? and ?
                group by a.id order by a.sort_order""",
             Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
         ) { rs ->

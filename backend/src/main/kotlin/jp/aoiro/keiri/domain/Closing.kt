@@ -6,8 +6,12 @@ import kotlinx.serialization.Serializable
 object BlueDeduction {
     val allowedMaximums = listOf(750_000L, 650_000L, 550_000L, 100_000L)
 
-    fun amount(incomeBeforeDeduction: Long, maximum: Long): Long {
+    /** 75万円控除（優良な電子帳簿＋e-Tax）は令和8年度改正で令和9年（2027年）分から */
+    const val FIRST_YEAR_OF_750K = 2027
+
+    fun amount(incomeBeforeDeduction: Long, maximum: Long, year: Int): Long {
         require(maximum in allowedMaximums) { "青色申告特別控除の上限は ${allowedMaximums.joinToString("・")} 円のいずれかです" }
+        require(maximum != 750_000L || year >= FIRST_YEAR_OF_750K) { "75万円の控除は${FIRST_YEAR_OF_750K}年分からです" }
         return incomeBeforeDeduction.coerceIn(0, maximum)
     }
 }

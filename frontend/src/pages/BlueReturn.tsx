@@ -16,9 +16,17 @@ export default function BlueReturn() {
   const [data, setData] = useState<BlueReturnStatement>()
   const [error, setError] = useState('')
 
+  // 75万円控除は2027年分から
+  const options = DEDUCTIONS.filter((d) => d.value !== 750_000 || year >= 2027)
+  const effectiveDeduction = options.some((d) => d.value === deduction) ? deduction : 650_000
+
   useEffect(() => {
-    api.blueReturn(year, deduction).then((d) => { setData(d); setError('') }).catch((e) => setError(e.message))
-  }, [year, deduction])
+    let cancelled = false
+    api.blueReturn(year, effectiveDeduction)
+      .then((d) => { if (!cancelled) { setData(d); setError('') } })
+      .catch((e) => { if (!cancelled) { setData(undefined); setError(e.message) } })
+    return () => { cancelled = true }
+  }, [year, effectiveDeduction])
 
   const bs = data?.balanceSheet
   const balanced = bs && bs.totalAssetsClosing === bs.totalLiabilitiesAndCapitalClosing && bs.totalAssetsOpening === bs.totalLiabilitiesAndCapitalOpening
@@ -29,8 +37,8 @@ export default function BlueReturn() {
         <YearSelect year={year} onChange={setYear} />
         <label className="inline">
           青色申告特別控除
-          <select value={deduction} onChange={(e) => setDeduction(Number(e.target.value))}>
-            {DEDUCTIONS.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
+          <select value={effectiveDeduction} onChange={(e) => setDeduction(Number(e.target.value))}>
+            {options.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
           </select>
         </label>
         <button onClick={() => window.print()}>印刷・PDF保存</button>
@@ -46,7 +54,7 @@ export default function BlueReturn() {
               <tbody>
                 <tr><td>① 売上（収入）金額（雑収入を含む）</td><td className="num">{yen(data.sales + data.miscIncome)}</td></tr>
                 <tr><td>③ 仕入金額</td><td className="num">{yen(data.purchases)}</td></tr>
-                <tr><td>⑦ 差引金額</td><td className="num">{yen(data.sales + data.miscIncome - data.purchases)}</td></tr>
+                <tr><td>⑦ 差引金額</td><td className="num">{yen(data.grossProfit)}</td></tr>
                 {data.expenses.map((e) => <tr key={e.label}><td className="indent">{e.label}</td><td className="num">{yen(e.amount)}</td></tr>)}
                 <tr className="total"><td>㉜ 経費計</td><td className="num">{yen(data.totalExpenses)}</td></tr>
                 <tr className="total"><td>㊸ 青色申告特別控除前の所得金額</td><td className="num">{yen(data.incomeBeforeBlueDeduction)}</td></tr>

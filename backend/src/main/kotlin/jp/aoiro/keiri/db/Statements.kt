@@ -76,12 +76,13 @@ class StatementRepository(
             .map { (label, rows) -> StatementLine(label, rows.sumOf { it.balance }) }
         val totalExpenses = expenses.sumOf { it.amount }
         val incomeBefore = sales + misc - purchases - totalExpenses
-        val deduction = BlueDeduction.amount(incomeBefore, blueDeductionMaximum)
+        val deduction = BlueDeduction.amount(incomeBefore, blueDeductionMaximum, year)
         return BlueReturnStatement(
             year = year,
             sales = sales,
             purchases = purchases,
-            grossProfit = sales - purchases,
+            // ⑦ 差引金額 = 売上（雑収入を含む）− 売上原価（棚卸は 0 として仕入のみ）
+            grossProfit = sales + misc - purchases,
             expenses = expenses,
             totalExpenses = totalExpenses,
             miscIncome = misc,
@@ -90,7 +91,7 @@ class StatementRepository(
             blueDeduction = deduction,
             income = incomeBefore - deduction,
             monthly = monthly(year),
-            depreciation = fixedAssets.depreciation(year).filter { it.result.depreciation > 0 || it.result.closingBookValue > 0 },
+            depreciation = fixedAssets.depreciation(year).filter { it.asset.inServiceDuring(year) },
             rent = rent(year),
             balanceSheet = balanceSheet(year, tb, incomeBefore),
         )
@@ -118,11 +119,22 @@ class StatementRepository(
         }
     }
 
+    /**
+     * 地代家賃の内訳。必要経費算入額は損益計算書の地代家賃と一致させるため、
+     * 実際に記帳した家事按分（HOUSEHOLD 仕訳の貸方）を支払先ごとに按分する（端数は最後の行で調整）。
+     */
     private fun rent(year: Int): List<RentRow> {
-        val ratio = db.read {
-            query("select business_ratio from accounts where code = '516'") { it.getBigDecimal(1)?.toDouble() }.singleOrNull()
-        } ?: 100.0
-        return db.read {
+        val householdCredit = db.read {
+            query(
+                """select coalesce(sum(case when l.side = 'C' then l.amount else -l.amount end), 0)
+                   from journal_lines l
+                   join journal_entries e on e.id = l.entry_id
+                   join accounts a on a.id = l.account_id
+                   where e.deleted_at is null and e.kind = 'HOUSEHOLD' and e.entry_date between ? and ? and a.code = '516'""",
+                *yearRange(year),
+            ) { it.getLong(1) }.single()
+        }
+        val rows = db.read {
             query(
                 """select coalesce(nullif(e.partner, ''), '（取引先未入力）') as partner,
                           sum(case when l.side = 'D' then l.amount else -l.amount end) as total
@@ -134,7 +146,18 @@ class StatementRepository(
                 *yearRange(year),
             ) { it.getString(1) to it.getLong(2) }
         }.filter { it.second != 0L }
-            .map { (partner, total) -> RentRow(partner, total, total - HouseholdAllocator.privatePortion(total, ratio)) }
+        val grandTotal = rows.sumOf { it.second }
+        val deductibleTotal = grandTotal - householdCredit
+        var allocated = 0L
+        return rows.mapIndexed { i, (partner, total) ->
+            val deductible = when {
+                i == rows.lastIndex -> deductibleTotal - allocated
+                grandTotal == 0L -> 0
+                else -> total * deductibleTotal / grandTotal
+            }
+            allocated += deductible
+            RentRow(partner, total, deductible)
+        }
     }
 
     private fun balanceSheet(year: Int, tb: List<TrialBalanceRow>, incomeBefore: Long): BalanceSheet {
@@ -223,6 +246,19 @@ class StatementRepository(
         val accounts = AccountRepository(db).list()
         val expenseId = accounts.first { it.code == "511" }.id
         val ownerDrawId = accounts.first { it.code == OpeningCarryForward.OWNER_DRAW_CODE }.id
+        // 資産の取得が記帳されていない（経費で処理済みなど）と二重に経費化されるため、科目残高を確認する
+        val balances = reports.trialBalance(year).associate { it.accountId to it.balance }
+        rows.groupBy { it.asset.accountId }.forEach { (accountId, list) ->
+            val needed = list.sumOf { it.result.depreciation }
+            val available = balances[accountId] ?: 0
+            if (available < needed) {
+                val name = accounts.first { it.id == accountId }.name
+                throw ValidationException(listOf(
+                    "${name}の残高（$available 円）が償却額（$needed 円）より少ないため作成できません。" +
+                        "資産の購入を「$name」で仕訳するか、期首残高に入れてください。経費で処理済みの資産は固定資産台帳に登録しないでください",
+                ))
+            }
+        }
         val deductible = rows.sumOf { it.result.deductible }
         val private = rows.sumOf { it.result.depreciation - it.result.deductible }
         val lines = buildList {

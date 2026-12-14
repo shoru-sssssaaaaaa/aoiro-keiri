@@ -7,10 +7,16 @@ import kotlin.test.assertFailsWith
 class ClosingTest {
     @Test
     fun `青色申告特別控除は所得が上限`() {
-        assertEquals(650_000, BlueDeduction.amount(5_000_000, 650_000))
-        assertEquals(300_000, BlueDeduction.amount(300_000, 650_000))
-        assertEquals(0, BlueDeduction.amount(-100_000, 650_000))
-        assertFailsWith<IllegalArgumentException> { BlueDeduction.amount(1, 123) }
+        assertEquals(650_000, BlueDeduction.amount(5_000_000, 650_000, 2026))
+        assertEquals(300_000, BlueDeduction.amount(300_000, 650_000, 2026))
+        assertEquals(0, BlueDeduction.amount(-100_000, 650_000, 2026))
+        assertFailsWith<IllegalArgumentException> { BlueDeduction.amount(1, 123, 2026) }
+    }
+
+    @Test
+    fun `75万円控除は2027年分から`() {
+        assertEquals(750_000, BlueDeduction.amount(5_000_000, 750_000, 2027))
+        assertFailsWith<IllegalArgumentException> { BlueDeduction.amount(5_000_000, 750_000, 2026) }
     }
 
     @Test

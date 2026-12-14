@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, ApiError, yen, type Account } from '../api'
 
+const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('\n') : String(e))
+
 const EXCLUDED = ['190', '290'] // 事業主貸・事業主借は期首に 0 へ戻る
 
 /** 期首残高（1月1日）。元入金は資産 − 負債で自動計算 */
@@ -8,6 +10,7 @@ export default function OpeningBalances({ year, accounts, onSaved }: { year: num
   const [values, setValues] = useState<Record<number, string>>({})
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
+  const [loadedYear, setLoadedYear] = useState<number>()
 
   const targets = useMemo(
     () => accounts.filter((a) => (a.category === 'ASSET' || a.category === 'LIABILITY') && !EXCLUDED.includes(a.code)),
@@ -18,8 +21,21 @@ export default function OpeningBalances({ year, accounts, onSaved }: { year: num
     setValues(Object.fromEntries(list.map((b) => [b.accountId, String(b.amount)])))
 
   useEffect(() => {
-    api.openingBalances(year).then(fill).catch((e) => setMessage(e.message))
+    // 年を切り替えたら前の年の値を残さない。古い応答は捨てる
+    let cancelled = false
+    setValues({})
+    setLoadedYear(undefined)
+    api.openingBalances(year)
+      .then((list) => {
+        if (cancelled) return
+        fill(list)
+        setLoadedYear(year)
+      })
+      .catch((e) => !cancelled && setMessage(errorText(e)))
+    return () => { cancelled = true }
   }, [year])
+
+  const ready = loadedYear === year && targets.length > 0
 
   const amountOf = (id: number) => Number(values[id] || 0)
   const capital = targets.reduce((s, a) => s + (a.category === 'ASSET' ? amountOf(a.id) : -amountOf(a.id)), 0)
@@ -27,10 +43,10 @@ export default function OpeningBalances({ year, accounts, onSaved }: { year: num
   const carry = async () => {
     try {
       const list = await api.carryForward(year)
-      fill(list)
+      if (list.length) fill(list)
       setMessage(list.length ? `${year - 1}年末の残高を読み込みました。確認して保存してください` : `${year - 1}年の残高がありません`)
     } catch (e) {
-      setMessage(String(e))
+      setMessage(errorText(e))
     }
   }
 
@@ -40,13 +56,14 @@ export default function OpeningBalances({ year, accounts, onSaved }: { year: num
       setMessage('金額は円単位の整数で入力してください')
       return
     }
+    if (balances.length === 0 && !window.confirm(`${year}年の期首残高をすべて 0 にします（既存の期首残高の仕訳は削除されます）。よろしいですか？`)) return
     setSaving(true)
     try {
       await api.saveOpening(year, balances)
       setMessage(`${year}年1月1日の期首残高を保存しました`)
       onSaved()
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.errors.join('\n') : String(e))
+      setMessage(errorText(e))
     } finally {
       setSaving(false)
     }
@@ -73,7 +90,7 @@ export default function OpeningBalances({ year, accounts, onSaved }: { year: num
       </table>
       <div className="row">
         <button type="button" className="secondary" onClick={carry}>前年から繰り越す</button>
-        <button type="button" onClick={save} disabled={saving}>{saving ? '保存中…' : '保存'}</button>
+        <button type="button" onClick={save} disabled={saving || !ready}>{saving ? '保存中…' : '保存'}</button>
       </div>
       {message && <p className="info">{message}</p>}
     </div>

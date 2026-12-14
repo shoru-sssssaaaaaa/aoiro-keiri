@@ -97,7 +97,7 @@ export default function Closing() {
         <table>
           <thead><tr><th>科目</th><th>事業割合 %</th></tr></thead>
           <tbody>
-            {accounts.filter((a) => a.category === 'EXPENSE').map((a) => (
+            {accounts.filter((a) => a.category === 'EXPENSE' && a.code !== '511').map((a) => (
               <tr key={a.id}>
                 <td>{a.name}</td>
                 <td><input className="ratio" type="number" min={0} max={100} defaultValue={a.businessRatio ?? ''} placeholder="100"
