@@ -2,6 +2,7 @@ package jp.aoiro.keiri.ai
 
 import com.anthropic.models.beta.messages.BetaContentBlockParam
 import kotlinx.serialization.Serializable
+import jp.aoiro.keiri.domain.HouseholdAllocator
 import kotlinx.serialization.json.Json
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -78,20 +79,44 @@ object PreviousReturnNormalizer {
         val notes = mutableListOf<String>()
         val proposals = mutableListOf<HouseholdRuleProposal>()
 
-        // 地代家賃の内訳: 必要経費算入額 ÷ 賃借料 が事業割合
-        for (r in raw.rent_items) {
-            val rent = r.annual_rent?.takeIf { it in 1..MAX_AMOUNT } ?: continue
-            val deductible = r.deductible_amount?.takeIf { it in 0..rent } ?: continue
-            if (deductible == rent) continue // 全額経費なら按分は不要
-            val payee = r.payee?.trim()?.takeIf { it.isNotEmpty() }?.take(100)
-            val property = r.property?.trim()?.takeIf { it.isNotEmpty() }?.take(100)
-            proposals += HouseholdRuleProposal(
-                name = property ?: payee ?: "地代家賃",
-                accountCode = RENT_CODE,
-                keyword = payee,
-                businessRatio = ratio(deductible, rent),
-                source = "地代家賃の内訳: ${listOfNotNull(payee, property).joinToString(" ")} 賃借料 ${yen(rent)}のうち必要経費 ${yen(deductible)}",
+        // 地代家賃の内訳: 必要経費算入額 ÷ 賃借料 が事業割合。同じ支払先の行はまとめる
+        data class Rent(val payee: String?, val properties: List<String>, val rent: Long, val deductible: Long)
+        val rents = raw.rent_items.mapNotNull { r ->
+            val rent = r.annual_rent?.takeIf { it in 1..MAX_AMOUNT } ?: return@mapNotNull null
+            val deductible = r.deductible_amount?.takeIf { it in 0..rent } ?: return@mapNotNull null
+            Rent(
+                r.payee?.trim()?.takeIf { it.isNotEmpty() }?.take(100),
+                listOfNotNull(r.property?.trim()?.takeIf { it.isNotEmpty() }?.take(100)),
+                rent, deductible,
             )
+        }.groupBy { it.payee?.let(HouseholdAllocator::normalize) }
+            .map { (_, rows) -> Rent(rows.first().payee, rows.flatMap { it.properties }.distinct(), rows.sumOf { it.rent }, rows.sumOf { it.deductible }) }
+            .filter { it.deductible < it.rent } // 全額経費なら按分は不要
+
+        fun source(r: Rent) = "地代家賃の内訳: ${listOfNotNull(r.payee, r.properties.joinToString("・").ifEmpty { null }).joinToString(" ")} " +
+            "賃借料 ${yen(r.rent)}のうち必要経費 ${yen(r.deductible)}"
+        val ratios = rents.map { ratio(it.deductible, it.rent) }.distinct()
+        if (ratios.size == 1) {
+            // 割合が1つなら科目全体のルールにする（支払先の書き方が帳簿と違っても当てはまるように）
+            val only = rents.singleOrNull()
+            proposals += HouseholdRuleProposal(
+                name = only?.properties?.firstOrNull() ?: only?.payee ?: "地代家賃",
+                accountCode = RENT_CODE,
+                keyword = null,
+                businessRatio = ratios.single(),
+                source = rents.joinToString(" / ") { source(it) },
+            )
+        } else if (rents.isNotEmpty()) {
+            for (r in rents) {
+                proposals += HouseholdRuleProposal(
+                    name = r.properties.firstOrNull() ?: r.payee ?: "地代家賃",
+                    accountCode = RENT_CODE,
+                    keyword = r.payee,
+                    businessRatio = ratio(r.deductible, r.rent),
+                    source = source(r),
+                )
+            }
+            notes += "地代家賃は支払先ごとに割合が違うため、支払先の名前をキーワードにしています。今年の帳簿の取引先と同じ書き方か確認してください（違うと按分されません）"
         }
 
         for (a in raw.allocations) {
@@ -102,8 +127,8 @@ object PreviousReturnNormalizer {
                 continue
             }
             val keyword = a.keyword?.trim()?.takeIf { it.isNotEmpty() }?.take(100)
-            // 地代家賃の内訳と同じものは二重に出さない
-            if (proposals.any { it.accountCode == code && it.keyword == keyword }) continue
+            // 地代家賃の内訳や、ほかの記載と同じものは二重に出さない
+            if (proposals.any { it.accountCode == code && it.keyword?.let(HouseholdAllocator::normalize) == keyword?.let(HouseholdAllocator::normalize) }) continue
             proposals += HouseholdRuleProposal(
                 name = a.name?.trim()?.takeIf { it.isNotEmpty() }?.take(100) ?: accounts.first { it.code == code }.name,
                 accountCode = code,

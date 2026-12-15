@@ -215,6 +215,12 @@ class ApiIntegrationTest {
         assertEquals(listOf(700_000L, 150_000L), credits.map { it.long("amount") }.sortedDescending())
         assertEquals(true, credits.any { it.obj.getValue("memo").jsonPrimitive.content.contains("マンション管理費") })
 
+        // 決算書の地代家賃の内訳は、支払先ごとにルールの割合で必要経費が出る
+        val rentRows = get("/api/reports/blue-return?year=2026&deduction=650000").obj.getValue("rent").jsonArray
+            .associate { it.obj.getValue("partner").jsonPrimitive.content to it.long("deductible") }
+        assertEquals(300_000, rentRows.getValue("大家さん"))
+        assertEquals(50_000, rentRows.getValue("グランド管理組合"))
+
         send(HttpMethod.Delete, "/api/household/rules/$feeId", "", HttpStatusCode.NoContent)
         assertEquals(1, get("/api/household/rules").jsonArray.size)
     }

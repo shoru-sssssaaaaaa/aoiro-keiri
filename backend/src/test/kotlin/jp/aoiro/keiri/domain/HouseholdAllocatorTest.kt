@@ -60,3 +60,36 @@ class HouseholdRuleMatchTest {
         assertEquals(0, result.single().privatePortion)
     }
 }
+
+class RentBreakdownTest {
+    private val rent = 1
+    private val rules = listOf(
+        AllocationRule(1, "家賃", rent, null, 30.0),
+        AllocationRule(2, "管理費", rent, "管理組合", 50.0),
+    )
+
+    @Test
+    fun `支払先ごとにルールの割合で必要経費を出す`() {
+        val lines = listOf(
+            "大家A" to ExpenseLine(rent, 1_200_000, "大家A 家賃"),
+            "管理組合" to ExpenseLine(rent, 240_000, "管理組合 管理費"),
+        )
+        // 家事分 840,000 + 120,000
+        val rows = RentBreakdown.distribute(lines, rules, 960_000).associateBy { it.partner }
+        assertEquals(360_000, rows.getValue("大家A").deductible)
+        assertEquals(120_000, rows.getValue("管理組合").deductible)
+    }
+
+    @Test
+    fun `按分の仕訳がなければ全額が必要経費`() {
+        val rows = RentBreakdown.distribute(listOf("大家A" to ExpenseLine(rent, 100_000, "")), rules, 0)
+        assertEquals(100_000, rows.single().deductible)
+    }
+
+    @Test
+    fun `ルールを消したあとは支払額の比で配り、合計は合う`() {
+        val lines = listOf("A" to ExpenseLine(rent, 100_000, ""), "B" to ExpenseLine(rent, 300_000, ""))
+        val rows = RentBreakdown.distribute(lines, emptyList(), 100_000)
+        assertEquals(listOf(75_000L, 225_000L), rows.map { it.deductible })
+    }
+}

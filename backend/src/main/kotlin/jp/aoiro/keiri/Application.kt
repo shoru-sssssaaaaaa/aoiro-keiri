@@ -44,9 +44,9 @@ class Services(
     val receipts = ReceiptRepository(db, storage)
     val reports = ReportRepository(db)
     val fixedAssets = FixedAssetRepository(db)
-    val statements = StatementRepository(db, reports, fixedAssets, journals)
     val imports = ImportRepository(db, journals)
     val household = HouseholdRepository(db, journals)
+    val statements = StatementRepository(db, reports, fixedAssets, journals, household)
 }
 
 data class AppConfig(val username: String, val password: String)

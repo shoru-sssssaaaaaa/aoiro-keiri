@@ -67,3 +67,41 @@ object HouseholdAllocator {
         }
     }
 }
+
+/**
+ * 地代家賃の内訳（支払先ごとの必要経費算入額）。
+ * 実際に記帳した家事分（householdCredit）を、各支払先の明細に当てはまるルールの家事割合で重み付けして配る。
+ * こうすると「家賃 30%・管理費 50%」のように割合が違っても支払先ごとの経費が正しくなり、
+ * 合計は損益計算書の地代家賃と一致する（端数は最後の支払先で調整）。
+ */
+object RentBreakdown {
+    data class Row(val partner: String, val total: Long, val deductible: Long)
+
+    fun distribute(lines: List<Pair<String, ExpenseLine>>, rules: List<AllocationRule>, householdCredit: Long): List<Row> {
+        val partners = lines.map { it.first }.distinct().sorted()
+        val totals = partners.associateWith { p -> lines.filter { it.first == p }.sumOf { it.second.amount } }
+        val active = partners.filter { totals.getValue(it) != 0L }
+        if (active.isEmpty()) return emptyList()
+        // 家事分の重み: 明細ごとに（100 − 事業割合）%
+        val weights = active.associateWith { p ->
+            lines.filter { it.first == p }.sumOf { (_, line) ->
+                val ratio = HouseholdAllocator.matchRule(line, rules)?.businessRatio ?: 100.0
+                line.amount * (100.0 - ratio) / 100.0
+            }.coerceAtLeast(0.0)
+        }
+        val weightSum = weights.values.sum()
+        val grand = active.sumOf { totals.getValue(it) }
+        var allocated = 0L
+        return active.mapIndexed { i, p ->
+            val private = when {
+                i == active.lastIndex -> householdCredit - allocated
+                weightSum > 0 -> Math.round(householdCredit * weights.getValue(p) / weightSum)
+                // ルールを消したあとなど重みが取れないときは、支払額の比で配る
+                grand != 0L -> householdCredit * totals.getValue(p) / grand
+                else -> 0
+            }
+            allocated += private
+            Row(p, totals.getValue(p), totals.getValue(p) - private)
+        }
+    }
+}

@@ -60,6 +60,7 @@ class StatementRepository(
     private val reports: ReportRepository,
     private val fixedAssets: FixedAssetRepository,
     private val journals: JournalRepository,
+    private val household: HouseholdRepository,
 ) {
     private fun yearRange(year: Int) = arrayOf<Any?>(Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)))
 
@@ -121,7 +122,7 @@ class StatementRepository(
 
     /**
      * 地代家賃の内訳。必要経費算入額は損益計算書の地代家賃と一致させるため、
-     * 実際に記帳した家事按分（HOUSEHOLD 仕訳の貸方）を支払先ごとに按分する（端数は最後の行で調整）。
+     * 実際に記帳した家事按分（HOUSEHOLD 仕訳の貸方）を、按分ルールの割合で重み付けして支払先ごとに配る。
      */
     private fun rent(year: Int): List<RentRow> {
         val householdCredit = db.read {
@@ -134,30 +135,20 @@ class StatementRepository(
                 *yearRange(year),
             ) { it.getLong(1) }.single()
         }
-        val rows = db.read {
+        val lines = db.read {
             query(
-                """select coalesce(nullif(e.partner, ''), '（取引先未入力）') as partner,
-                          sum(case when l.side = 'D' then l.amount else -l.amount end) as total
+                """select coalesce(nullif(e.partner, ''), '（取引先未入力）') as partner, l.account_id,
+                          case when l.side = 'D' then l.amount else -l.amount end as amount,
+                          concat_ws(' ', e.partner, e.description, l.memo) as text
                    from journal_lines l
                    join journal_entries e on e.id = l.entry_id
                    join accounts a on a.id = l.account_id
-                   where e.deleted_at is null and e.kind <> 'HOUSEHOLD' and e.entry_date between ? and ? and a.code = '516'
-                   group by 1 order by 1""",
+                   where e.deleted_at is null and e.kind not in ('HOUSEHOLD', 'DEPRECIATION') and e.entry_date between ? and ? and a.code = '516'""",
                 *yearRange(year),
-            ) { it.getString(1) to it.getLong(2) }
-        }.filter { it.second != 0L }
-        val grandTotal = rows.sumOf { it.second }
-        val deductibleTotal = grandTotal - householdCredit
-        var allocated = 0L
-        return rows.mapIndexed { i, (partner, total) ->
-            val deductible = when {
-                i == rows.lastIndex -> deductibleTotal - allocated
-                grandTotal == 0L -> 0
-                else -> total * deductibleTotal / grandTotal
-            }
-            allocated += deductible
-            RentRow(partner, total, deductible)
+            ) { it.getString(1) to ExpenseLine(it.getInt(2), it.getLong(3), it.getString(4) ?: "") }
         }
+        val rules = household.rules().map { AllocationRule(it.id, it.name, it.accountId, it.keyword, it.businessRatio) }
+        return RentBreakdown.distribute(lines, rules, householdCredit).map { RentRow(it.partner, it.total, it.deductible) }
     }
 
     private fun balanceSheet(year: Int, tb: List<TrialBalanceRow>, incomeBefore: Long): BalanceSheet {

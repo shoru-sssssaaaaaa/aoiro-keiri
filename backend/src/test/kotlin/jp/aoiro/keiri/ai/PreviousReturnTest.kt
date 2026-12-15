@@ -44,6 +44,38 @@ class PreviousReturnNormalizerTest {
     }
 
     @Test
+    fun `割合が1つなら科目全体のルールにする`() {
+        val result = PreviousReturnNormalizer.normalize(
+            RawPreviousReturn(
+                rent_items = listOf(
+                    RawRentItem(null, "自宅", 1_200_000, 300_000),
+                    RawRentItem(null, "駐車場", 120_000, 30_000),
+                ),
+            ),
+            accounts,
+        )
+        val p = result.proposals.single()
+        assertEquals(null, p.keyword)
+        assertEquals(25.0, p.businessRatio)
+    }
+
+    @Test
+    fun `同じ支払先の行はまとめる`() {
+        val result = PreviousReturnNormalizer.normalize(
+            RawPreviousReturn(
+                rent_items = listOf(
+                    RawRentItem("山田不動産", "自宅", 1_000_000, 300_000),
+                    RawRentItem("山田不動産", "倉庫", 200_000, 60_000),
+                    RawRentItem("管理組合", "管理費", 200_000, 100_000),
+                ),
+            ),
+            accounts,
+        )
+        assertEquals(listOf("山田不動産" to 30.0, "管理組合" to 50.0), result.proposals.map { it.keyword to it.businessRatio })
+        assertTrue(result.notes.any { it.contains("取引先と同じ書き方") })
+    }
+
+    @Test
     fun `一覧にない科目と範囲外の割合は入れない`() {
         val result = PreviousReturnNormalizer.normalize(
             RawPreviousReturn(
