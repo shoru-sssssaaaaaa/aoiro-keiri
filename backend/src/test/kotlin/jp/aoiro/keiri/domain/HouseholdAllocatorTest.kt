@@ -15,3 +15,48 @@ class HouseholdAllocatorTest {
         assertEquals(6_667, HouseholdAllocator.privatePortion(10_000, 33.333))
     }
 }
+
+class HouseholdRuleMatchTest {
+    private val rent = 1
+    private val utilities = 2
+    private val rules = listOf(
+        AllocationRule(10, "家賃", rent, null, 30.0),
+        AllocationRule(11, "マンション管理費", rent, "管理費", 25.0),
+        AllocationRule(12, "管理費（駐車場）", rent, "駐車場管理費", 100.0),
+    )
+
+    @Test
+    fun `キーワードに当たる明細はそのルール、それ以外は科目全体のルール`() {
+        val lines = listOf(
+            ExpenseLine(rent, 1_200_000, "大家 家賃"),
+            ExpenseLine(rent, 240_000, "〇〇管理組合 マンション管理費"),
+            ExpenseLine(rent, 60_000, "駐車場管理費"),
+            ExpenseLine(utilities, 50_000, "電力会社"),
+        )
+        val result = HouseholdAllocator.allocate(rules, lines) { "地代家賃" }.associateBy { it.ruleId }
+        assertEquals(1_200_000, result.getValue(10).total)
+        assertEquals(840_000, result.getValue(10).privatePortion)
+        assertEquals(240_000, result.getValue(11).total)
+        assertEquals(180_000, result.getValue(11).privatePortion)
+        // 長いキーワードが優先され、事業割合100%なので家事分なし
+        assertEquals(60_000, result.getValue(12).total)
+        assertEquals(0, result.getValue(12).privatePortion)
+    }
+
+    @Test
+    fun `全角半角と大文字小文字は区別しない`() {
+        val r = listOf(AllocationRule(1, "ネット", utilities, "ＮＴＴ", 50.0))
+        assertEquals(1, HouseholdAllocator.matchRule(ExpenseLine(utilities, 1, "ntt東日本"), r)?.id)
+    }
+
+    @Test
+    fun `ルールのない科目は按分しない`() {
+        assertEquals(null, HouseholdAllocator.matchRule(ExpenseLine(utilities, 1, "電力"), rules))
+    }
+
+    @Test
+    fun `返金でマイナスになったルールは家事分0`() {
+        val result = HouseholdAllocator.allocate(rules.take(1), listOf(ExpenseLine(rent, -1000, "返金"))) { "地代家賃" }
+        assertEquals(0, result.single().privatePortion)
+    }
+}

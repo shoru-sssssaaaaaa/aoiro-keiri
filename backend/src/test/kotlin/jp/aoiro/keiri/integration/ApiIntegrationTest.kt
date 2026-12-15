@@ -6,7 +6,7 @@ import io.ktor.http.*
 import io.ktor.server.testing.*
 import jp.aoiro.keiri.AppConfig
 import jp.aoiro.keiri.Services
-import jp.aoiro.keiri.ai.AccountChoice
+import jp.aoiro.keiri.ai.*
 import jp.aoiro.keiri.ai.RawReceipt
 import jp.aoiro.keiri.ai.ReceiptAnalyzer
 import jp.aoiro.keiri.ai.ReceiptSuggestion
@@ -40,11 +40,15 @@ class ApiIntegrationTest {
         Flyway.configure().dataSource(url, user, password).cleanDisabled(false).load().clean()
     }
 
-    private fun app(analyzer: ReceiptAnalyzer? = null, block: suspend ApplicationTestBuilder.() -> Unit) {
+    private fun app(
+        analyzer: ReceiptAnalyzer? = null,
+        returnAnalyzer: PreviousReturnAnalyzer? = null,
+        block: suspend ApplicationTestBuilder.() -> Unit,
+    ) {
         val db = Database.connect(url, user, password)
         try {
             testApplication {
-                application { module(Services(db, LocalFileStorage(Files.createTempDirectory("receipts")), analyzer), AppConfig("u", "p")) }
+                application { module(Services(db, LocalFileStorage(Files.createTempDirectory("receipts")), analyzer, returnAnalyzer), AppConfig("u", "p")) }
                 block()
             }
         } finally {
@@ -104,7 +108,11 @@ class ApiIntegrationTest {
         send(HttpMethod.Post, "/api/fixed-assets",
             """{"name":"PC","accountId":$equipment,"acquiredOn":"2026-07-01","serviceStart":"2026-07-01","cost":400000,"usefulLife":4,"businessRatio":80}""",
             HttpStatusCode.Created)
-        send(HttpMethod.Put, "/api/accounts/$rent/business-ratio", """{"businessRatio":30}""", HttpStatusCode.NoContent)
+        send(HttpMethod.Post, "/api/household/rules", """{"name":"自宅兼事務所の家賃","accountId":$rent,"businessRatio":30,"basis":"AREA","basisBusiness":15,"basisTotal":50}""", HttpStatusCode.Created)
+        // 同じ科目全体のルールは2つ作れない
+        send(HttpMethod.Post, "/api/household/rules", """{"name":"重複","accountId":$rent,"businessRatio":50}""", HttpStatusCode.Conflict)
+        // 経費以外の科目には作れない
+        send(HttpMethod.Post, "/api/household/rules", """{"name":"預金","accountId":$bank,"businessRatio":50}""", HttpStatusCode.BadRequest)
         send(HttpMethod.Post, "/api/closing/2026/depreciation", "", HttpStatusCode.Created)
         send(HttpMethod.Post, "/api/closing/2026/household", "", HttpStatusCode.Created)
         send(HttpMethod.Post, "/api/closing/2026/household", "", HttpStatusCode.Conflict)
@@ -178,6 +186,77 @@ class ApiIntegrationTest {
             assertEquals("521", body.getValue("accountCode").jsonPrimitive.content)
             // 減価償却費と収益科目は候補に入れない
             assertEquals(false, seen.any { it.code == "511" || it.code == "401" })
+        }
+    }
+
+    /** 按分ルール: 同じ科目でもキーワードで割合を分けられ、仕訳の貸方にルール名が残る */
+    @Test
+    fun householdRulesByKeyword() = app {
+        val accounts = get("/api/accounts").jsonArray.associate { it.obj.getValue("code").jsonPrimitive.content to it.obj.getValue("id").jsonPrimitive.int }
+        val bank = accounts.getValue("102")
+        val rent = accounts.getValue("516")
+        fun pay(date: String, partner: String, amount: Long) =
+            """{"entryDate":"$date","partner":"$partner","lines":[{"side":"D","accountId":$rent,"amount":$amount,"taxCode":"NONTAX"},{"side":"C","accountId":$bank,"amount":$amount}]}"""
+        send(HttpMethod.Post, "/api/journal-entries", pay("2026-01-31", "大家さん", 1_000_000), HttpStatusCode.Created)
+        send(HttpMethod.Post, "/api/journal-entries", pay("2026-01-31", "グランド管理組合", 200_000), HttpStatusCode.Created)
+        send(HttpMethod.Post, "/api/household/rules", """{"name":"家賃","accountId":$rent,"businessRatio":30}""", HttpStatusCode.Created)
+        val fee = send(HttpMethod.Post, "/api/household/rules", """{"name":"マンション管理費","accountId":$rent,"keyword":"管理組合","businessRatio":50}""", HttpStatusCode.Created)!!
+        send(HttpMethod.Post, "/api/household/rules", """{"name":"重複","accountId":$rent,"keyword":"管理組合","businessRatio":10}""", HttpStatusCode.Conflict)
+
+        val preview = get("/api/closing/2026/household").jsonArray.associate { it.obj.getValue("ruleName").jsonPrimitive.content to it.long("privatePortion") }
+        assertEquals(700_000, preview.getValue("家賃"))
+        assertEquals(100_000, preview.getValue("マンション管理費"))
+
+        // 割合を変えるとプレビューに反映される
+        val feeId = fee.obj.getValue("id").jsonPrimitive.int
+        send(HttpMethod.Put, "/api/household/rules/$feeId", """{"name":"マンション管理費","accountId":$rent,"keyword":"管理組合","businessRatio":25}""", HttpStatusCode.OK)
+        val entry = send(HttpMethod.Post, "/api/closing/2026/household", "", HttpStatusCode.Created)!!
+        val credits = entry.obj.getValue("lines").jsonArray.filter { it.obj.getValue("side").jsonPrimitive.content == "C" }
+        assertEquals(listOf(700_000L, 150_000L), credits.map { it.long("amount") }.sortedDescending())
+        assertEquals(true, credits.any { it.obj.getValue("memo").jsonPrimitive.content.contains("マンション管理費") })
+
+        send(HttpMethod.Delete, "/api/household/rules/$feeId", "", HttpStatusCode.NoContent)
+        assertEquals(1, get("/api/household/rules").jsonArray.size)
+    }
+
+    /** 前年の申告書類の読み取り: 複数ファイルを受け取り、提案を返す（保存はしない） */
+    @Test
+    fun previousReturnSuggestion() {
+        var received: List<ReturnFile> = emptyList()
+        val fake = object : PreviousReturnAnalyzer {
+            override fun analyze(files: List<ReturnFile>, accounts: List<AccountChoice>): PreviousReturnSummary {
+                received = files
+                return PreviousReturnNormalizer.normalize(
+                    RawPreviousReturn(year = 2025, rent_items = listOf(RawRentItem("大家", "自宅兼事務所", 1_200_000, 360_000))),
+                    accounts,
+                )
+            }
+        }
+        app(returnAnalyzer = fake) {
+            val res = client.submitFormWithBinaryData("/api/ai/previous-return", formData {
+                append("file", byteArrayOf(1, 2, 3), Headers.build {
+                    append(HttpHeaders.ContentType, "application/pdf")
+                    append(HttpHeaders.ContentDisposition, "filename=kessan.pdf")
+                })
+                append("file", "科目,金額\n地代家賃,360000".toByteArray(), Headers.build {
+                    append(HttpHeaders.ContentType, "application/octet-stream")
+                    append(HttpHeaders.ContentDisposition, "filename=memo.csv")
+                })
+            }) { header(HttpHeaders.Authorization, auth) }
+            assertEquals(HttpStatusCode.OK, res.status, res.bodyAsText())
+            assertEquals(listOf("application/pdf", "text/plain"), received.map { it.contentType })
+            val body = Json.parseToJsonElement(res.bodyAsText()).jsonObject
+            val proposal = body.getValue("proposals").jsonArray.single().jsonObject
+            assertEquals(30.0, proposal.getValue("businessRatio").jsonPrimitive.double)
+            assertEquals("516", proposal.getValue("accountCode").jsonPrimitive.content)
+
+            val bad = client.submitFormWithBinaryData("/api/ai/previous-return", formData {
+                append("file", byteArrayOf(1), Headers.build {
+                    append(HttpHeaders.ContentType, "application/zip")
+                    append(HttpHeaders.ContentDisposition, "filename=a.zip")
+                })
+            }) { header(HttpHeaders.Authorization, auth) }
+            assertEquals(HttpStatusCode.BadRequest, bad.status)
         }
     }
 }

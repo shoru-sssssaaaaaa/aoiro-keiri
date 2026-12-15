@@ -5,6 +5,7 @@ import { prepareForAi } from '../receiptImage'
 import AmountInput from '../components/AmountInput'
 import Icon from '../components/Icon'
 import { useToast } from '../components/Toast'
+import { Term, Tip, PageGuide } from '../components/Term'
 
 type Kind = 'expense' | 'income'
 
@@ -323,6 +324,11 @@ export default function TransactionForm() {
         </div>
       </div>
 
+      <PageGuide id="entry" title="はじめての方へ">
+        <p>レシートを撮る（または金額を入れる）→ <Term name="勘定科目">科目</Term>を選ぶ → 支払方法を選ぶ、の3ステップで登録できます。<Term name="仕訳" />はアプリが自動で作ります。</p>
+        <p>家賃や電気代など私用と共用の支払いも、まずは全額で登録してください。仕事の割合は<Link to="/household">家事按分</Link>で年末にまとめて調整します。</p>
+      </PageGuide>
+
       <div className="entry-layout">
         <div className="card">
           {file ? (
@@ -379,7 +385,7 @@ export default function TransactionForm() {
           </div>
 
           <div>
-            <div className="field-label"><span>科目</span></div>
+            <div className="field-label"><span><Term name="勘定科目">科目</Term></span></div>
             <div className="chips" style={{ marginBottom: '0.5rem' }}>
               {frequent.map((a) => (
                 <button key={a.id} type="button" className={`chip ${accountId === a.id ? 'active' : ''}`} onClick={() => chooseAccount(a.id)}>{a.name}</button>
@@ -391,7 +397,7 @@ export default function TransactionForm() {
           </div>
 
           <div>
-            <div className="field-label"><span>{kind === 'expense' ? '支払方法' : '入金'}</span><span>{payments.find((p) => p.code === paymentCode)?.hint}</span></div>
+            <div className="field-label"><span>{kind === 'expense' ? '支払方法' : '入金'}<Tip label="支払方法について">お金がどこから出たか（入ったか）を選びます。個人のカードや財布で払ったときは「個人払い」を選ぶと<Term name="事業主借" />で記帳します。</Tip></span><span>{(() => { const h = payments.find((p) => p.code === paymentCode)?.hint; return h ? <Term name={h} /> : null })()}</span></div>
             <div className="segmented">
               {payments.map((p) => (
                 <button key={p.code} type="button" className={paymentCode === p.code ? 'active' : ''} onClick={() => setPaymentCode(p.code)}>{p.label}</button>
@@ -400,7 +406,7 @@ export default function TransactionForm() {
           </div>
 
           <label>
-            取引先
+            <span><Term name="取引先" /></span>
             <input list="partners" value={partner} placeholder="例: カフェ・ミナト" onChange={(e) => onPartner(e.target.value)} />
             <datalist id="partners">{partnersForKind.map((p) => <option key={p} value={p} />)}</datalist>
           </label>
@@ -409,17 +415,17 @@ export default function TransactionForm() {
             <summary>登録番号・税区分・摘要</summary>
             <div className="form-stack">
               <label>
-                登録番号（インボイス）
+                <span><Term name="登録番号" />（<Term name="インボイス" />）</span>
                 <input value={invoiceNo} placeholder="T1234567890123" onChange={(e) => setInvoiceNo(e.target.value.normalize('NFKC').toUpperCase())} />
                 {invoiceInvalid && <span className="field-error">T と13桁の数字で入力してください</span>}
               </label>
               <label>
-                税区分
+                <span><Term name="税区分" /></span>
                 <select value={taxCode} onChange={(e) => { touched.current.tax = true; setTaxCode(e.target.value) }}>
                   {taxes.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
                 </select>
               </label>
-              <label>摘要<input value={description} placeholder="例: 打合せ" onChange={(e) => setDescription(e.target.value)} /></label>
+              <label><span><Term name="摘要" /></span><input value={description} placeholder="例: 打合せ" onChange={(e) => setDescription(e.target.value)} /></label>
             </div>
           </details>
 

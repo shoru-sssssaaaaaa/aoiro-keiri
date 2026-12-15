@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, ApiError, today, yen, type Account, type HistoryItem, type JournalEntry, type Side, type TaxCategory } from '../api'
+import { Term } from '../components/Term'
 
 interface LineState {
   side: Side
@@ -95,16 +96,17 @@ export default function JournalEditor() {
     <section>
       <form className="card wide" onSubmit={submit}>
         <h2>{entry ? `仕訳の訂正（#${entry.id}）` : '仕訳の入力'}</h2>
+        {!entry && <p className="hint">ふだんの取引は「取引登録」の方がかんたんです。ここは<Term name="借方" />・<Term name="貸方" />を自分で指定したいとき（複数の科目に分ける、振替など）に使います。左右の合計は同じ金額にしてください。</p>}
         {entry?.deleted && <p className="error">この仕訳は削除済みです。</p>}
         {entry && entry.kind !== 'NORMAL' && !entry.deleted && <p className="info">自動作成された仕訳（期首残高・家事按分・減価償却）は、各画面で作り直してください。</p>}
         <div className="search">
           <label>日付<input type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></label>
-          <label>取引先<input value={partner} onChange={(e) => setPartner(e.target.value)} /></label>
-          <label>登録番号<input value={invoiceNo} placeholder="T1234567890123" onChange={(e) => setInvoiceNo(e.target.value)} /></label>
-          <label>摘要<input value={description} onChange={(e) => setDescription(e.target.value)} /></label>
+          <label><span><Term name="取引先" /></span><input value={partner} onChange={(e) => setPartner(e.target.value)} /></label>
+          <label><span><Term name="登録番号" /></span><input value={invoiceNo} placeholder="T1234567890123" onChange={(e) => setInvoiceNo(e.target.value)} /></label>
+          <label><span><Term name="摘要" /></span><input value={description} onChange={(e) => setDescription(e.target.value)} /></label>
         </div>
         <table>
-          <thead><tr><th>借/貸</th><th>科目</th><th className="num">金額</th><th>税区分</th><th>メモ</th><th></th></tr></thead>
+          <thead><tr><th><Term name="借方">借</Term>/<Term name="貸方">貸</Term></th><th><Term name="勘定科目">科目</Term></th><th className="num">金額</th><th><Term name="税区分" /></th><th>メモ</th><th></th></tr></thead>
           <tbody>
             {lines.map((l, i) => (
               <tr key={i}>
@@ -149,7 +151,7 @@ export default function JournalEditor() {
 
       {entry && entry.receiptIds.length > 0 && (
         <div className="card">
-          <h2>証憑</h2>
+          <h2><Term name="証憑" /></h2>
           <div className="grid">
             {entry.receiptIds.map((rid) => (
               <a key={rid} className="receipt" href={api.receiptFileUrl(rid)} target="_blank" rel="noreferrer">

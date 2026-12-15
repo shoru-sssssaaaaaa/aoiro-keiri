@@ -5,6 +5,7 @@ import Icon from '../components/Icon'
 import MonthlyChart from '../components/MonthlyChart'
 import EmptyState from '../components/EmptyState'
 import { currentTaxYear, filingDeadlines } from '../deadlines'
+import { Term } from '../components/Term'
 
 interface Todo {
   done: boolean
@@ -23,17 +24,19 @@ export default function Home() {
   const [entries, setEntries] = useState<JournalEntry[]>()
   const [tax, setTax] = useState<ConsumptionTaxResult>()
   const [assetCount, setAssetCount] = useState(0)
+  const [ruleCount, setRuleCount] = useState(0)
   const [error, setError] = useState('')
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([api.accounts(), api.journalEntries(year), api.consumptionTax(year, year >= 2027 ? 'SPECIAL_30' : 'SPECIAL_20'), api.fixedAssets()])
-      .then(([a, e, t, f]) => {
+    Promise.all([api.accounts(), api.journalEntries(year), api.consumptionTax(year, year >= 2027 ? 'SPECIAL_30' : 'SPECIAL_20'), api.fixedAssets(), api.householdRules()])
+      .then(([a, e, t, f, h]) => {
         if (cancelled) return
         setAccounts(a)
         setEntries(e)
         setTax(t)
         setAssetCount(f.length)
+        setRuleCount(h.length)
       })
       .catch((err) => !cancelled && setError(err.message))
     return () => { cancelled = true }
@@ -63,12 +66,12 @@ export default function Home() {
     return { monthly, sales, expenses, missingReceipts, kinds, recent }
   }, [entries, category])
 
-  const usesHousehold = accounts.some((a) => a.businessRatio !== null && a.businessRatio < 100)
+  const usesHousehold = ruleCount > 0
   const todos: Todo[] = [
     { done: stats.kinds.has('OPENING'), title: `${year}年の期首残高`, detail: stats.kinds.has('OPENING') ? '設定済み' : '1月1日時点の預金などを入力（前年から繰越もできます）', to: `/closing?year=${year}` },
     { done: stats.missingReceipts === 0, title: 'レシート・請求書の添付', detail: stats.missingReceipts ? `証憑のない経費が ${stats.missingReceipts} 件あります` : 'すべての経費に証憑があります', to: `/journal?filter=no-receipt&year=${year}` },
     ...(assetCount > 0 ? [{ done: stats.kinds.has('DEPRECIATION'), title: '減価償却の仕訳', detail: stats.kinds.has('DEPRECIATION') ? '作成済み' : '年末に固定資産の償却費を計上', to: `/closing?year=${year}` }] : []),
-    ...(usesHousehold ? [{ done: stats.kinds.has('HOUSEHOLD'), title: '家事按分の仕訳', detail: stats.kinds.has('HOUSEHOLD') ? '作成済み' : '年末に私用分を事業主貸へ振替', to: `/closing?year=${year}` }] : []),
+    ...(usesHousehold ? [{ done: stats.kinds.has('HOUSEHOLD'), title: '家事按分の仕訳', detail: stats.kinds.has('HOUSEHOLD') ? '作成済み' : '年末に私用分を事業主貸へ振替', to: `/household?year=${year}` }] : []),
   ]
   const deadlines = filingDeadlines(year)
   const income = stats.sales - stats.expenses
@@ -80,7 +83,7 @@ export default function Home() {
       <div className="page-head">
         <div>
           <h2>{year}年分の状況</h2>
-          <p>令和{year - 2018}年分の確定申告に向けた記帳の進み具合です</p>
+          <p>令和{year - 2018}年分の確定申告に向けた記帳の進み具合です。言葉や使い方が分からないときは<Link to="/guide">用語とつかい方</Link>へ</p>
         </div>
         <div className="row">
           <Link className="button secondary" to="/import"><Icon name="upload" size={18} />明細取込</Link>
@@ -91,7 +94,7 @@ export default function Home() {
       <div className="kpis">
         <div className="kpi"><div className="kpi-label">売上（収入）</div><div className="kpi-value">{yen(stats.sales)}</div><div className="kpi-sub">税込</div></div>
         <div className="kpi"><div className="kpi-label">経費</div><div className="kpi-value">{yen(stats.expenses)}</div><div className="kpi-sub">家事按分・減価償却を含む</div></div>
-        <div className="kpi"><div className="kpi-label">所得の見込み</div><div className="kpi-value">{yen(income)}</div><div className="kpi-sub">青色申告特別控除前</div></div>
+        <div className="kpi"><div className="kpi-label"><Term name="所得" />の見込み</div><div className="kpi-value">{yen(income)}</div><div className="kpi-sub">青色申告特別控除前</div></div>
         <div className="kpi"><div className="kpi-label">消費税の見込み</div><div className="kpi-value">{yen(tax?.totalPayable ?? 0)}</div><div className="kpi-sub">{year >= 2027 ? '3割特例' : '2割特例'}で計算</div></div>
       </div>
 

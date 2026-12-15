@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, yen, type BlueReturnStatement } from '../api'
 import YearSelect from './YearSelect'
+import { Term } from '../components/Term'
 
 const DEDUCTIONS = [
   { value: 650_000, label: '65万円（e-Tax 提出）' },
@@ -42,7 +43,7 @@ export default function BlueReturn() {
       <div className="card toolbar no-print">
         <YearSelect year={year} onChange={setYear} />
         <label>
-          青色申告特別控除
+          <span><Term name="青色申告特別控除" /></span>
           <select value={effectiveDeduction} onChange={(e) => setDeduction(Number(e.target.value))}>
             {options.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
           </select>
@@ -56,7 +57,7 @@ export default function BlueReturn() {
           <h2 className="print-title">令和{data.year - 2018}年分 青色申告決算書（一般用）の転記用</h2>
 
           <div className="card page">
-            <h3>1. 損益計算書</h3>
+            <h3>1. <Term name="損益計算書" /></h3>
             <table>
               <tbody>
                 <tr><td>① 売上（収入）金額（雑収入を含む）</td><td className="num">{yen(data.sales + data.miscIncome)}</td></tr>
@@ -90,7 +91,7 @@ export default function BlueReturn() {
           </div>
 
           <div className="card page">
-            <h3>3. 減価償却費の計算</h3>
+            <h3>3. <Term name="減価償却" />費の計算</h3>
             <table>
               <thead><tr><th>資産</th><th>取得年月</th><th className="num">取得価額</th><th>耐用年数</th><th className="num">本年分の償却費</th><th className="num">事業専用割合</th><th className="num">必要経費算入額</th><th className="num">未償却残高</th></tr></thead>
               <tbody>
@@ -102,7 +103,7 @@ export default function BlueReturn() {
                 ))}
               </tbody>
             </table>
-            <h3>地代家賃の内訳</h3>
+            <h3><Term name="地代家賃" />の内訳</h3>
             <table>
               <thead><tr><th>支払先</th><th className="num">本年中の賃借料</th><th className="num">左のうち必要経費算入額</th></tr></thead>
               <tbody>
@@ -113,7 +114,7 @@ export default function BlueReturn() {
 
           {bs && (
             <div className="card page">
-              <h3>4. 貸借対照表</h3>
+              <h3>4. <Term name="貸借対照表" /></h3>
               {!balanced && <p className="error">貸借が一致していません。期首残高と仕訳を確認してください。</p>}
               <div className="bs">
                 <table>

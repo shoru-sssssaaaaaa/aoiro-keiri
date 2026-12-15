@@ -5,6 +5,7 @@ import AmountInput from '../components/AmountInput'
 import EmptyState from '../components/EmptyState'
 import Icon from '../components/Icon'
 import { useToast } from '../components/Toast'
+import { Term } from '../components/Term'
 
 const EMPTY = { dateFrom: '', dateTo: '', amountMin: '', amountMax: '', partner: '' }
 
@@ -32,7 +33,7 @@ export default function Receipts() {
       <div className="page-head">
         <div>
           <h2>証憑</h2>
-          <p>保存したレシート・請求書を、取引日・金額・取引先で探せます</p>
+          <p>保存したレシート・請求書（<Term name="証憑" />）を、取引日・金額・取引先で探せます。登録後は変更・削除できません（<Term name="電子帳簿保存法" />のため）</p>
         </div>
         <Link className="button" to="/new"><Icon name="camera" size={18} />レシートを撮影</Link>
       </div>
