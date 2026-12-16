@@ -33,9 +33,9 @@ data class ExistingKey(val key: String, val deleted: Boolean)
 @Serializable
 data class ImportResult(val created: Int, val skipped: Int, val skippedKeys: List<String>)
 
-class ImportRepository(private val db: Database, private val journals: JournalRepository) {
+class ImportRepository(private val db: Database, private val journals: JournalRepository, private val companyId: Int) {
     fun rules(): List<ImportRule> = db.read {
-        query("select * from import_rules order by length(keyword) desc, keyword") { rs ->
+        query("select * from import_rules where company_id = ? order by length(keyword) desc, keyword", companyId) { rs ->
             ImportRule(rs.getInt("id"), rs.getString("keyword"), rs.getInt("account_id"), rs.getString("tax_code"), rs.getString("partner"))
         }
     }
@@ -46,24 +46,24 @@ class ImportRepository(private val db: Database, private val journals: JournalRe
         require(keyword.isNotEmpty()) { "キーワードを入力してください" }
         db.tx {
             update(
-                """insert into import_rules (keyword, account_id, tax_code, partner) values (?, ?, ?, ?)
-                   on conflict (keyword) do update set account_id = excluded.account_id, tax_code = excluded.tax_code,
+                """insert into import_rules (company_id, keyword, account_id, tax_code, partner) values (?, ?, ?, ?, ?)
+                   on conflict (company_id, keyword) do update set account_id = excluded.account_id, tax_code = excluded.tax_code,
                    partner = excluded.partner""",
-                keyword, input.accountId, input.taxCode, input.partner?.ifBlank { null },
+                companyId, keyword, input.accountId, input.taxCode, input.partner?.ifBlank { null },
             )
         }
         return rules().first { it.keyword == keyword }
     }
 
     fun deleteRule(id: Int) = db.tx {
-        if (update("delete from import_rules where id = ?", id) == 0) throw NotFoundException("ルールがありません")
+        if (update("delete from import_rules where id = ? and company_id = ?", id, companyId) == 0) throw NotFoundException("ルールがありません")
     }
 
     /** 取込済みのキー（プレビューで重複を示すため）。削除済みの仕訳のキーも含める */
     fun existingKeys(keys: List<String>): List<ExistingKey> = if (keys.isEmpty()) emptyList() else db.read {
         query(
-            "select import_key, deleted_at is not null from journal_entries where import_key = any(?)",
-            createArrayOf("text", keys.toTypedArray()),
+            "select import_key, deleted_at is not null from journal_entries where company_id = ? and import_key = any(?)",
+            companyId, createArrayOf("text", keys.toTypedArray()),
         ) { ExistingKey(it.getString(1), it.getBoolean(2)) }
     }
 
@@ -77,14 +77,14 @@ class ImportRepository(private val db: Database, private val journals: JournalRe
         if (errors.isNotEmpty()) throw ValidationException(errors)
         return db.tx {
             val existing = query(
-                "select import_key from journal_entries where import_key = any(?)",
-                createArrayOf("text", rows.map { it.importKey }.toTypedArray()),
+                "select import_key from journal_entries where company_id = ? and import_key = any(?)",
+                companyId, createArrayOf("text", rows.map { it.importKey }.toTypedArray()),
             ) { it.getString(1) }.toSet()
             var created = 0
             inputs.forEach { (row, entry) ->
                 if (row.importKey in existing) return@forEach
                 val saved = journals.createIn(this, entry)
-                update("update journal_entries set import_key = ? where id = ?", row.importKey, saved.id)
+                update("update journal_entries set import_key = ? where id = ? and company_id = ?", row.importKey, saved.id, companyId)
                 created++
             }
             ImportResult(created, existing.size, existing.toList())

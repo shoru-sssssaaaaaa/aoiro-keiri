@@ -43,9 +43,9 @@ fun FixedAsset.inServiceDuring(year: Int): Boolean {
 @Serializable
 data class DepreciationRow(val asset: FixedAsset, val result: DepreciationForYear)
 
-class FixedAssetRepository(private val db: Database) {
+class FixedAssetRepository(private val db: Database, private val companyId: Int) {
     fun list(): List<FixedAsset> = db.read {
-        query("select * from fixed_assets order by acquired_on, id") { rs ->
+        query("select * from fixed_assets where company_id = ? order by acquired_on, id", companyId) { rs ->
             FixedAsset(
                 id = rs.getInt("id"),
                 name = rs.getString("name"),
@@ -73,9 +73,9 @@ class FixedAssetRepository(private val db: Database) {
         require(!serviceStart.isBefore(acquiredOn)) { "使用開始日は取得日以降にしてください" }
         val id = db.tx {
             insertReturningId(
-                """insert into fixed_assets (name, account_id, acquired_on, service_start, cost, useful_life, method, business_ratio, memo)
-                   values (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                input.name, input.accountId, Date.valueOf(acquiredOn), Date.valueOf(serviceStart),
+                """insert into fixed_assets (company_id, name, account_id, acquired_on, service_start, cost, useful_life, method, business_ratio, memo)
+                   values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                companyId, input.name, input.accountId, Date.valueOf(acquiredOn), Date.valueOf(serviceStart),
                 input.cost, input.usefulLife, input.method.name, input.businessRatio.toBigDecimal(), input.memo,
             )
         }

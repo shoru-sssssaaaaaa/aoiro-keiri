@@ -31,7 +31,7 @@ data class ProfitAndLoss(
 internal fun formatPercent(value: Double): String =
     java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
 
-class ReportRepository(private val db: Database) {
+class ReportRepository(private val db: Database, private val companyId: Int) {
     fun trialBalance(year: Int): List<TrialBalanceRow> = db.read {
         query(
             """select a.id, a.code, a.name, a.category,
@@ -40,9 +40,9 @@ class ReportRepository(private val db: Database) {
                from accounts a
                left join journal_lines l on l.account_id = a.id
                     and l.entry_id in (select id from journal_entries
-                                       where deleted_at is null and entry_date between ? and ?)
+                                       where company_id = ? and deleted_at is null and entry_date between ? and ?)
                group by a.id order by a.sort_order, a.code""",
-            Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
+            companyId, Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
         ) { rs ->
             val category = rs.getString("category")
             val debit = rs.getLong("debit")
@@ -75,9 +75,9 @@ class ReportRepository(private val db: Database) {
                from journal_lines l
                join journal_entries e on e.id = l.entry_id
                join tax_categories t on t.code = l.tax_code
-               where e.deleted_at is null and e.entry_date between ? and ? and t.kind = 'SALES'
+               where e.company_id = ? and e.deleted_at is null and e.entry_date between ? and ? and t.kind = 'SALES'
                group by l.tax_code""",
-            Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
+            companyId, Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
         ) { it.getString(1) to it.getLong(2) }.toMap()
     }
 
@@ -86,7 +86,8 @@ class ReportRepository(private val db: Database) {
         return ConsumptionTaxCalculator.calculate(method, sales["SALES10"] ?: 0, sales["SALES8"] ?: 0)
     }
 
-    fun setting(key: String): String? = db.read {
-        query("select value from app_settings where key = ?", key) { it.getString(1) }.singleOrNull()
+    /** 会社の消費税の計算方法（2割特例など） */
+    fun consumptionTaxMethod(): String = db.read {
+        query("select consumption_tax_method from companies where id = ?", companyId) { it.getString(1) }.single()
     }
 }

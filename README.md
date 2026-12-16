@@ -9,17 +9,32 @@
 ## 起動
 
 ```sh
-cp .env.example .env   # APP_USERNAME / APP_PASSWORD を必ず変更
+cp .env.example .env   # APP_USERNAME / APP_PASSWORD（最初のシステム管理者）を必ず変更
 docker compose up -d --build
 ```
 
-同じ PC のブラウザで http://localhost:8000 を開き、`.env` のユーザー名とパスワードでログインします（Basic 認証）。
+同じ PC のブラウザで http://localhost:8000 を開き、`.env` の `APP_USERNAME` と `APP_PASSWORD` でログインします。この ID（3文字以上の半角英数字）とパスワード（10文字以上）は最初の起動時に「システム管理者」として作られます（以後 `.env` を変えてもパスワードは変わりません。パスワードは画面の「アカウント」で変更します）。
+
+## 複数の会社とユーザー
+
+帳簿は会社（事業）ごとに分かれています。画面左上（スマホはメニュー）で開く会社を切り替えます。
+
+| 権限 | できること |
+| --- | --- |
+| システム管理者 | 会社の登録、すべてのユーザーの作成・無効化・パスワード再設定、システム管理者の指定。すべての会社を会社管理者として開ける |
+| 会社管理者 | その会社の経理作業すべて、メンバー（経理担当・会社管理者）の追加・権限変更・削除、会社名の変更 |
+| 経理担当 | その会社の経理作業すべて（記帳・明細取込・証憑・決算・決算書）。メンバーの管理はできない |
+
+- 最初の流れ: システム管理者が「システム管理」で会社を登録 → その会社を開いて「会社とメンバー」で会社管理者・経理担当を追加（まだIDがない人は名前と初期パスワードを決めて作成）。
+- 会社管理者は各会社に最低1人必要です。システム管理者も最低1人必要です。
+- これまでの帳簿（v1.1 以前）は「わたしの事業」という会社に入り、`APP_USERNAME` の人がシステム管理者兼その会社の会社管理者になります。
+- ログインは Cookie（HttpOnly・SameSite=Strict）で、14日間使わないとログアウトされます。同じ接続元から同じIDで10回続けて失敗すると15分ログインできません。
 
 ### 開発時
 
 ```sh
 docker compose -f docker-compose.yml -f compose.dev.yml up -d db   # DB を localhost:5432 に公開し keiri_test も作る
-cd backend && APP_USERNAME=dev APP_PASSWORD=dev DB_URL=jdbc:postgresql://localhost:5432/keiri ./gradlew run
+cd backend && APP_USERNAME=dev APP_PASSWORD=dev-password DB_URL=jdbc:postgresql://localhost:5432/keiri ./gradlew run
 cd frontend && npm install && npm run dev   # http://localhost:5173 （/api は 8080 へプロキシ）
 ```
 

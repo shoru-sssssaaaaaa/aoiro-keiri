@@ -61,8 +61,10 @@ class StatementRepository(
     private val fixedAssets: FixedAssetRepository,
     private val journals: JournalRepository,
     private val household: HouseholdRepository,
+    private val companyId: Int,
 ) {
-    private fun yearRange(year: Int) = arrayOf<Any?>(Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)))
+    /** company_id = ? and ... entry_date between ? and ? の3つのパラメータ */
+    private fun yearRange(year: Int) = arrayOf<Any?>(companyId, Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)))
 
     fun blueReturn(year: Int, blueDeductionMaximum: Long): BlueReturnStatement {
         val tb = reports.trialBalance(year)
@@ -106,7 +108,7 @@ class StatementRepository(
                    from journal_lines l
                    join journal_entries e on e.id = l.entry_id
                    join accounts a on a.id = l.account_id
-                   where e.deleted_at is null and e.entry_date between ? and ? and a.code in ('401', '450')
+                   where e.company_id = ? and e.deleted_at is null and e.entry_date between ? and ? and a.code in ('401', '450')
                    group by m, a.code""",
                 *yearRange(year),
             ) { Triple(it.getInt(1), it.getString(2), it.getLong(3)) }
@@ -131,7 +133,7 @@ class StatementRepository(
                    from journal_lines l
                    join journal_entries e on e.id = l.entry_id
                    join accounts a on a.id = l.account_id
-                   where e.deleted_at is null and e.kind = 'HOUSEHOLD' and e.entry_date between ? and ? and a.code = '516'""",
+                   where e.company_id = ? and e.deleted_at is null and e.kind = 'HOUSEHOLD' and e.entry_date between ? and ? and a.code = '516'""",
                 *yearRange(year),
             ) { it.getLong(1) }.single()
         }
@@ -143,7 +145,7 @@ class StatementRepository(
                    from journal_lines l
                    join journal_entries e on e.id = l.entry_id
                    join accounts a on a.id = l.account_id
-                   where e.deleted_at is null and e.kind not in ('HOUSEHOLD', 'DEPRECIATION') and e.entry_date between ? and ? and a.code = '516'""",
+                   where e.company_id = ? and e.deleted_at is null and e.kind not in ('HOUSEHOLD', 'DEPRECIATION') and e.entry_date between ? and ? and a.code = '516'""",
                 *yearRange(year),
             ) { it.getString(1) to ExpenseLine(it.getInt(2), it.getLong(3), it.getString(4) ?: "") }
         }
@@ -156,7 +158,7 @@ class StatementRepository(
             query(
                 """select l.account_id, sum(case when l.side = 'D' then l.amount else -l.amount end)
                    from journal_lines l join journal_entries e on e.id = l.entry_id
-                   where e.deleted_at is null and e.kind = 'OPENING' and e.entry_date between ? and ?
+                   where e.company_id = ? and e.deleted_at is null and e.kind = 'OPENING' and e.entry_date between ? and ?
                    group by l.account_id""",
                 *yearRange(year),
             ) { it.getInt(1) to it.getLong(2) }.toMap()
@@ -190,7 +192,7 @@ class StatementRepository(
         query(
             """select l.account_id, a.category, sum(case when l.side = 'D' then l.amount else -l.amount end)
                from journal_lines l join journal_entries e on e.id = l.entry_id join accounts a on a.id = l.account_id
-               where e.deleted_at is null and e.kind = 'OPENING' and e.entry_date between ? and ?
+               where e.company_id = ? and e.deleted_at is null and e.kind = 'OPENING' and e.entry_date between ? and ?
                  and a.category in ('ASSET', 'LIABILITY')
                group by l.account_id, a.category""",
             *yearRange(year),
@@ -260,7 +262,7 @@ class StatementRepository(
         return db.tx {
             lockYear(DEPRECIATION_LOCK_KEY, year)
             val exists = query(
-                "select count(*) from journal_entries where kind = 'DEPRECIATION' and deleted_at is null and entry_date between ? and ?",
+                "select count(*) from journal_entries where company_id = ? and kind = 'DEPRECIATION' and deleted_at is null and entry_date between ? and ?",
                 *yearRange(year),
             ) { it.getInt(1) }.single()
             if (exists > 0) throw ConflictException("$year 年の減価償却仕訳は作成済みです。削除してから作り直してください")
@@ -269,12 +271,12 @@ class StatementRepository(
     }
 
     private fun Connection.lockYear(key: Int, year: Int) {
-        query("select pg_advisory_xact_lock(?, ?)", key, year) { }
+        query("select pg_advisory_xact_lock(?, ?)", key, companyYearLockKey(companyId, year)) { }
     }
 
     private fun Connection.deleteEntriesOfKind(kind: String, year: Int) {
         val ids = query(
-            "select id, version from journal_entries where kind = ? and deleted_at is null and entry_date between ? and ?",
+            "select id, version from journal_entries where kind = ? and company_id = ? and deleted_at is null and entry_date between ? and ?",
             kind, *yearRange(year),
         ) { it.getLong(1) to it.getInt(2) }
         ids.forEach { (id, version) -> journals.deleteIn(this, id, version) }

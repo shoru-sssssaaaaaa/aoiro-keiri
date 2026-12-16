@@ -233,8 +233,15 @@ export class ApiError extends Error {
   }
 }
 
+/** ログインが切れた（401）ときに画面へ知らせるイベント */
+export const UNAUTHORIZED_EVENT = 'keiri:unauthorized'
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api${path}`, { credentials: 'same-origin', ...init })
+  const headers = new Headers(init?.headers)
+  // サーバーは書き込みにこのヘッダーを求める（他のサイトからの書き込み対策）
+  headers.set('X-Requested-With', 'aoiro-keiri')
+  const res = await fetch(`/api${path}`, { credentials: 'same-origin', ...init, headers })
+  if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
   if (!res.ok) {
     let errors = [`エラー (${res.status})`]
     try {
@@ -267,74 +274,161 @@ export interface ReceiptSuggestion {
   notes: string[]
 }
 
+let currentCompanyId: number | null = null
+
+/** 帳簿を開いている会社。以降の api.* はこの会社の帳簿を読み書きする */
+export function setCurrentCompany(id: number | null) {
+  currentCompanyId = id
+}
+
+const companyPath = (path: string) => {
+  if (currentCompanyId === null) throw new ApiError(0, ['会社が選ばれていません'])
+  return `/companies/${currentCompanyId}${path}`
+}
+
+/** 開いている会社の帳簿へのリクエスト */
+const cr = <T>(path: string, init?: RequestInit) => request<T>(companyPath(path), init)
+
+export type Role = 'ADMIN' | 'ACCOUNTANT'
+
+export const ROLE_LABEL: Record<Role, string> = { ADMIN: '会社管理者', ACCOUNTANT: '経理担当' }
+
+export interface User {
+  id: number
+  loginId: string
+  displayName: string
+  superAdmin: boolean
+  active: boolean
+}
+
+export interface CompanyAccess {
+  id: number
+  name: string
+  role: Role
+  /** false はシステム管理者としてメンバー外から開いている */
+  member: boolean
+}
+
+export interface Me {
+  user: User
+  companies: CompanyAccess[]
+}
+
+export interface Company {
+  id: number
+  name: string
+  consumptionTaxMethod: string
+  memberCount: number
+  adminCount: number
+}
+
+export interface Member {
+  userId: number
+  loginId: string
+  displayName: string
+  role: Role
+  active: boolean
+}
+
+/** ログイン・ユーザー・会社の管理（会社の帳簿の外） */
+export const auth = {
+  me: () => request<Me>('/me'),
+  login: (loginId: string, password: string) => request<Me>('/auth/login', json('POST', { loginId, password })),
+  logout: () => request<void>('/auth/logout', { method: 'POST' }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<void>('/me/password', json('PUT', { currentPassword, newPassword })),
+
+  // システム管理者
+  companies: () => request<Company[]>('/admin/companies'),
+  createCompany: (name: string, adminUserId?: number) =>
+    request<Company>('/admin/companies', json('POST', { name, adminUserId })),
+  users: () => request<User[]>('/admin/users'),
+  createUser: (input: { loginId: string; displayName: string; password: string; superAdmin: boolean }) =>
+    request<User>('/admin/users', json('POST', input)),
+  updateUser: (id: number, change: Partial<Pick<User, 'displayName' | 'superAdmin' | 'active'>> & { password?: string }) =>
+    request<User>(`/admin/users/${id}`, json('PUT', change)),
+
+  // 会社（id を指定）
+  settings: (companyId: number) => request<Company>(`/companies/${companyId}/settings`),
+  updateSettings: (companyId: number, input: { name: string; consumptionTaxMethod?: string }) =>
+    request<Company>(`/companies/${companyId}/settings`, json('PUT', input)),
+  members: (companyId: number) => request<Member[]>(`/companies/${companyId}/members`),
+  addMember: (companyId: number, input: { loginId: string; role: Role; displayName?: string; password?: string }) =>
+    request<Member>(`/companies/${companyId}/members`, json('POST', input)),
+  setRole: (companyId: number, userId: number, role: Role) =>
+    request<Member>(`/companies/${companyId}/members/${userId}`, json('PUT', { role })),
+  removeMember: (companyId: number, userId: number) =>
+    request<void>(`/companies/${companyId}/members/${userId}`, { method: 'DELETE' }),
+}
+
 export const api = {
-  aiStatus: () => request<{ enabled: boolean; model: string | null }>('/ai/status'),
+  aiStatus: () => cr<{ enabled: boolean; model: string | null }>('/ai/status'),
   receiptSuggestion: (file: Blob, name: string) => {
     const form = new FormData()
     form.append('file', file, name)
-    return request<ReceiptSuggestion>('/ai/receipt-suggestion', { method: 'POST', body: form })
+    return cr<ReceiptSuggestion>('/ai/receipt-suggestion', { method: 'POST', body: form })
   },
-  accounts: () => request<Account[]>('/accounts'),
-  taxCategories: () => request<TaxCategory[]>('/tax-categories'),
+  accounts: () => cr<Account[]>('/accounts'),
+  taxCategories: () => cr<TaxCategory[]>('/tax-categories'),
 
-  journalEntries: (year: number) => request<JournalEntry[]>(`/journal-entries?year=${year}`),
-  createEntry: (input: JournalEntryInput) => request<JournalEntry>('/journal-entries', json('POST', input)),
-  getEntry: (id: number) => request<JournalEntry>(`/journal-entries/${id}`),
+  journalEntries: (year: number) => cr<JournalEntry[]>(`/journal-entries?year=${year}`),
+  createEntry: (input: JournalEntryInput) => cr<JournalEntry>('/journal-entries', json('POST', input)),
+  getEntry: (id: number) => cr<JournalEntry>(`/journal-entries/${id}`),
   updateEntry: (id: number, version: number, entry: JournalEntryInput) =>
-    request<JournalEntry>(`/journal-entries/${id}`, json('PUT', { version, entry })),
-  entryHistory: (id: number) => request<HistoryItem[]>(`/journal-entries/${id}/history`),
+    cr<JournalEntry>(`/journal-entries/${id}`, json('PUT', { version, entry })),
+  entryHistory: (id: number) => cr<HistoryItem[]>(`/journal-entries/${id}/history`),
   deleteEntry: (id: number, version: number) =>
-    request<void>(`/journal-entries/${id}?version=${version}`, { method: 'DELETE' }),
+    cr<void>(`/journal-entries/${id}?version=${version}`, { method: 'DELETE' }),
 
   searchReceipts: (params: Record<string, string>) => {
     const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== ''))
-    return request<Receipt[]>(`/receipts?${q}`)
+    return cr<Receipt[]>(`/receipts?${q}`)
   },
   uploadReceipt: (file: File, meta: { entryId?: number; transactionDate?: string; amount?: number; partner?: string }) => {
     const form = new FormData()
     Object.entries(meta).forEach(([k, v]) => v !== undefined && v !== '' && form.append(k, String(v)))
     form.append('file', file)
-    return request<Receipt>('/receipts', { method: 'POST', body: form })
+    return cr<Receipt>('/receipts', { method: 'POST', body: form })
   },
-  receiptFileUrl: (id: number) => `/api/receipts/${id}/file`,
+  receiptFileUrl: (id: number) => `/api${companyPath(`/receipts/${id}/file`)}`,
 
-  profitAndLoss: (year: number) => request<ProfitAndLoss>(`/reports/profit-and-loss?year=${year}`),
-  trialBalance: (year: number) => request<TrialBalanceRow[]>(`/reports/trial-balance?year=${year}`),
+  profitAndLoss: (year: number) => cr<ProfitAndLoss>(`/reports/profit-and-loss?year=${year}`),
+  trialBalance: (year: number) => cr<TrialBalanceRow[]>(`/reports/trial-balance?year=${year}`),
   consumptionTax: (year: number, method?: string) =>
-    request<ConsumptionTaxResult>(`/reports/consumption-tax?year=${year}${method ? `&method=${method}` : ''}`),
-  householdRules: () => request<HouseholdRule[]>('/household/rules'),
-  createHouseholdRule: (input: HouseholdRuleInput) => request<HouseholdRule>('/household/rules', json('POST', input)),
-  updateHouseholdRule: (id: number, input: HouseholdRuleInput) => request<HouseholdRule>(`/household/rules/${id}`, json('PUT', input)),
-  deleteHouseholdRule: (id: number) => request<void>(`/household/rules/${id}`, { method: 'DELETE' }),
+    cr<ConsumptionTaxResult>(`/reports/consumption-tax?year=${year}${method ? `&method=${method}` : ''}`),
+  householdRules: () => cr<HouseholdRule[]>('/household/rules'),
+  createHouseholdRule: (input: HouseholdRuleInput) => cr<HouseholdRule>('/household/rules', json('POST', input)),
+  updateHouseholdRule: (id: number, input: HouseholdRuleInput) => cr<HouseholdRule>(`/household/rules/${id}`, json('PUT', input)),
+  deleteHouseholdRule: (id: number) => cr<void>(`/household/rules/${id}`, { method: 'DELETE' }),
   previousReturn: (files: File[]) => {
     const form = new FormData()
     files.forEach((f) => form.append('file', f, f.name))
-    return request<PreviousReturnSummary>('/ai/previous-return', { method: 'POST', body: form })
+    return cr<PreviousReturnSummary>('/ai/previous-return', { method: 'POST', body: form })
   },
-  householdPreview: (year: number) => request<HouseholdAdjustment[]>(`/closing/${year}/household`),
-  createHousehold: (year: number) => request<JournalEntry>(`/closing/${year}/household`, { method: 'POST' }),
+  householdPreview: (year: number) => cr<HouseholdAdjustment[]>(`/closing/${year}/household`),
+  createHousehold: (year: number) => cr<JournalEntry>(`/closing/${year}/household`, { method: 'POST' }),
 
   blueReturn: (year: number, deduction: number) =>
-    request<BlueReturnStatement>(`/reports/blue-return?year=${year}&deduction=${deduction}`),
-  openingBalances: (year: number) => request<OpeningBalance[]>(`/opening/${year}`),
-  carryForward: (year: number) => request<OpeningBalance[]>(`/opening/${year}/carry-forward`),
+    cr<BlueReturnStatement>(`/reports/blue-return?year=${year}&deduction=${deduction}`),
+  openingBalances: (year: number) => cr<OpeningBalance[]>(`/opening/${year}`),
+  carryForward: (year: number) => cr<OpeningBalance[]>(`/opening/${year}/carry-forward`),
   saveOpening: (year: number, balances: OpeningBalance[]) =>
-    request<JournalEntry | undefined>(`/opening/${year}`, json('PUT', { balances })),
-  createDepreciation: (year: number) => request<JournalEntry>(`/closing/${year}/depreciation`, { method: 'POST' }),
+    cr<JournalEntry | undefined>(`/opening/${year}`, json('PUT', { balances })),
+  createDepreciation: (year: number) => cr<JournalEntry>(`/closing/${year}/depreciation`, { method: 'POST' }),
 
-  importRules: () => request<ImportRule[]>('/import/rules'),
+  importRules: () => cr<ImportRule[]>('/import/rules'),
   saveImportRule: (rule: Omit<ImportRule, 'id' | 'partner'> & { partner?: string }) =>
-    request<ImportRule>('/import/rules', json('POST', rule)),
-  deleteImportRule: (id: number) => request<void>(`/import/rules/${id}`, { method: 'DELETE' }),
+    cr<ImportRule>('/import/rules', json('POST', rule)),
+  deleteImportRule: (id: number) => cr<void>(`/import/rules/${id}`, { method: 'DELETE' }),
   existingImportKeys: (keys: string[]) =>
-    request<{ key: string; deleted: boolean }[]>('/import/existing-keys', json('POST', { keys })),
+    cr<{ key: string; deleted: boolean }[]>('/import/existing-keys', json('POST', { keys })),
   importEntries: (rows: ImportRow[]) =>
-    request<{ created: number; skipped: number }>('/import/entries', json('POST', { rows })),
+    cr<{ created: number; skipped: number }>('/import/entries', json('POST', { rows })),
 
-  fixedAssets: () => request<FixedAsset[]>('/fixed-assets'),
+  fixedAssets: () => cr<FixedAsset[]>('/fixed-assets'),
   createFixedAsset: (input: Omit<FixedAsset, 'id' | 'disposedOn'>) =>
-    request<FixedAsset>('/fixed-assets', json('POST', input)),
-  depreciation: (year: number) => request<DepreciationRow[]>(`/fixed-assets/depreciation?year=${year}`),
+    cr<FixedAsset>('/fixed-assets', json('POST', input)),
+  depreciation: (year: number) => cr<DepreciationRow[]>(`/fixed-assets/depreciation?year=${year}`),
 }
 
 export const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`
