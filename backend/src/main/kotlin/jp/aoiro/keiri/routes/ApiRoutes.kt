@@ -68,20 +68,20 @@ fun Route.apiRoutes(s: Services) {
         get {
             val year = call.request.queryParameters["year"]?.toInt() ?: LocalDate.now().year
             val includeDeleted = call.request.queryParameters["includeDeleted"] == "true"
-            call.respond(s.journals.list(year, includeDeleted))
+            call.respond(call.company.services.journals.list(year, includeDeleted))
         }
-        post { call.respond(HttpStatusCode.Created, s.journals.create(call.receive())) }
-        get("/{id}") { call.respond(s.journals.get(call.longParam("id")) ?: throw NotFoundException("仕訳がありません")) }
+        post { call.respond(HttpStatusCode.Created, call.company.services.journals.create(call.receive())) }
+        get("/{id}") { call.respond(call.company.services.journals.get(call.longParam("id")) ?: throw NotFoundException("仕訳がありません")) }
         put("/{id}") {
             val req = call.receive<UpdateEntryRequest>()
-            call.respond(s.journals.update(call.longParam("id"), req.entry, req.version))
+            call.respond(call.company.services.journals.update(call.longParam("id"), req.entry, req.version))
         }
         delete("/{id}") {
             val version = call.request.queryParameters["version"]?.toInt() ?: throw IllegalArgumentException("version が必要です")
-            s.journals.delete(call.longParam("id"), version)
+            call.company.services.journals.delete(call.longParam("id"), version)
             call.respond(HttpStatusCode.NoContent)
         }
-        get("/{id}/history") { call.respond(s.journals.history(call.longParam("id"))) }
+        get("/{id}/history") { call.respond(call.company.services.journals.history(call.longParam("id"))) }
     }
 
     route("/ai") {
@@ -144,11 +144,11 @@ fun Route.apiRoutes(s: Services) {
     }
 
     route("/household/rules") {
-        get { call.respond(s.household.rules()) }
-        post { call.respond(HttpStatusCode.Created, s.household.create(call.receive())) }
-        put("/{id}") { call.respond(s.household.update(call.intParam("id"), call.receive())) }
+        get { call.respond(call.company.services.household.rules()) }
+        post { call.respond(HttpStatusCode.Created, call.company.services.household.create(call.receive())) }
+        put("/{id}") { call.respond(call.company.services.household.update(call.intParam("id"), call.receive())) }
         delete("/{id}") {
-            s.household.delete(call.intParam("id"))
+            call.company.services.household.delete(call.intParam("id"))
             call.respond(HttpStatusCode.NoContent)
         }
     }
@@ -156,7 +156,7 @@ fun Route.apiRoutes(s: Services) {
         get {
             val q = call.request.queryParameters
             call.respond(
-                s.receipts.search(
+                call.company.services.receipts.search(
                     ReceiptSearch(
                         dateFrom = q["dateFrom"]?.let(LocalDate::parse),
                         dateTo = q["dateTo"]?.let(LocalDate::parse),
@@ -186,7 +186,7 @@ fun Route.apiRoutes(s: Services) {
                 part.dispose()
             }
             val data = bytes ?: throw IllegalArgumentException("ファイルがありません")
-            val receipt = s.receipts.upload(
+            val receipt = call.company.services.receipts.upload(
                 filename = fileName,
                 contentType = contentType,
                 bytes = data,
@@ -197,65 +197,64 @@ fun Route.apiRoutes(s: Services) {
             )
             call.respond(HttpStatusCode.Created, receipt)
         }
-        get("/{id}") { call.respond(s.receipts.get(call.longParam("id")) ?: throw NotFoundException("証憑がありません")) }
+        get("/{id}") { call.respond(call.company.services.receipts.get(call.longParam("id")) ?: throw NotFoundException("証憑がありません")) }
         get("/{id}/file") {
-            val (receipt, bytes) = s.receipts.file(call.longParam("id")) ?: throw NotFoundException("証憑がありません")
+            val (receipt, bytes) = call.company.services.receipts.file(call.longParam("id")) ?: throw NotFoundException("証憑がありません")
             call.respondBytes(bytes, ContentType.parse(receipt.contentType))
         }
         put("/{id}/entry") {
-            s.receipts.attach(call.longParam("id"), call.receive<AttachRequest>().entryId)
+            call.company.services.receipts.attach(call.longParam("id"), call.receive<AttachRequest>().entryId)
             call.respond(HttpStatusCode.NoContent)
         }
     }
 
     route("/fixed-assets") {
-        get { call.respond(s.fixedAssets.list()) }
-        post { call.respond(HttpStatusCode.Created, s.fixedAssets.create(call.receive())) }
-        get("/depreciation") { call.respond(s.fixedAssets.depreciation(call.year())) }
+        get { call.respond(call.company.services.fixedAssets.list()) }
+        post { call.respond(HttpStatusCode.Created, call.company.services.fixedAssets.create(call.receive())) }
+        get("/depreciation") { call.respond(call.company.services.fixedAssets.depreciation(call.year())) }
     }
 
     route("/reports") {
-        get("/trial-balance") { call.respond(s.reports.trialBalance(call.year())) }
-        get("/profit-and-loss") { call.respond(s.reports.profitAndLoss(call.year())) }
+        get("/trial-balance") { call.respond(call.company.services.reports.trialBalance(call.year())) }
+        get("/profit-and-loss") { call.respond(call.company.services.reports.profitAndLoss(call.year())) }
         get("/consumption-tax") {
-            val method = call.request.queryParameters["method"]
-                ?: s.reports.setting("consumption_tax_method") ?: "SPECIAL_20"
-            call.respond(s.reports.consumptionTax(call.year(), ConsumptionTaxMethod.valueOf(method)))
+            val method = call.request.queryParameters["method"] ?: call.company.services.reports.consumptionTaxMethod()
+            call.respond(call.company.services.reports.consumptionTax(call.year(), ConsumptionTaxMethod.valueOf(method)))
         }
     }
 
     get("/reports/blue-return") {
         val maximum = call.request.queryParameters["deduction"]?.toLong() ?: 650_000
-        call.respond(s.statements.blueReturn(call.year(), maximum))
+        call.respond(call.company.services.statements.blueReturn(call.year(), maximum))
     }
 
     route("/opening/{year}") {
-        get { call.respond(s.statements.openingBalances(call.intParam("year"))) }
-        get("/carry-forward") { call.respond(s.statements.carryForward(call.intParam("year"))) }
+        get { call.respond(call.company.services.statements.openingBalances(call.intParam("year"))) }
+        get("/carry-forward") { call.respond(call.company.services.statements.carryForward(call.intParam("year"))) }
         put {
-            val entry = s.statements.saveOpening(call.intParam("year"), call.receive<OpeningRequest>().balances)
+            val entry = call.company.services.statements.saveOpening(call.intParam("year"), call.receive<OpeningRequest>().balances)
             if (entry == null) call.respond(HttpStatusCode.NoContent) else call.respond(entry)
         }
     }
 
     route("/import") {
-        get("/rules") { call.respond(s.imports.rules()) }
-        post("/rules") { call.respond(s.imports.saveRule(call.receive())) }
+        get("/rules") { call.respond(call.company.services.imports.rules()) }
+        post("/rules") { call.respond(call.company.services.imports.saveRule(call.receive())) }
         delete("/rules/{id}") {
-            s.imports.deleteRule(call.intParam("id"))
+            call.company.services.imports.deleteRule(call.intParam("id"))
             call.respond(HttpStatusCode.NoContent)
         }
-        post("/existing-keys") { call.respond(s.imports.existingKeys(call.receive<KeysRequest>().keys)) }
-        post("/entries") { call.respond(s.imports.import(call.receive<ImportRequest>().rows)) }
+        post("/existing-keys") { call.respond(call.company.services.imports.existingKeys(call.receive<KeysRequest>().keys)) }
+        post("/entries") { call.respond(call.company.services.imports.import(call.receive<ImportRequest>().rows)) }
     }
 
     post("/closing/{year}/depreciation") {
-        call.respond(HttpStatusCode.Created, s.statements.createDepreciationEntry(call.intParam("year")))
+        call.respond(HttpStatusCode.Created, call.company.services.statements.createDepreciationEntry(call.intParam("year")))
     }
 
     route("/closing/{year}/household") {
-        get { call.respond(s.household.preview(call.intParam("year"))) }
-        post { call.respond(HttpStatusCode.Created, s.household.createEntry(call.intParam("year"))) }
+        get { call.respond(call.company.services.household.preview(call.intParam("year"))) }
+        post { call.respond(HttpStatusCode.Created, call.company.services.household.createEntry(call.intParam("year"))) }
     }
 }
 

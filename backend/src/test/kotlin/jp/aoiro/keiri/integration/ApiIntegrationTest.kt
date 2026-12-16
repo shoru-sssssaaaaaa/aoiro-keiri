@@ -20,7 +20,11 @@ import kotlinx.serialization.json.*
 import com.zaxxer.hikari.HikariDataSource
 import org.flywaydb.core.Flyway
 import java.nio.file.Files
-import java.util.Base64
+import io.ktor.client.*
+import io.ktor.client.plugins.*
+import io.ktor.client.plugins.cookies.*
+import jp.aoiro.keiri.routes.CSRF_HEADER
+import jp.aoiro.keiri.routes.CSRF_VALUE
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -33,7 +37,8 @@ class ApiIntegrationTest {
     private val url = System.getenv("TEST_DB_URL") ?: "jdbc:postgresql://localhost:5432/keiri_test"
     private val user = System.getenv("TEST_DB_USER") ?: "keiri"
     private val password = System.getenv("TEST_DB_PASSWORD") ?: "keiri"
-    private val auth = "Basic " + Base64.getEncoder().encodeToString("u:p".toByteArray())
+    /** ログイン済みのクライアント（最初のシステム管理者 u）。各テストの app { } の中で使う */
+    private lateinit var http: HttpClient
 
     @BeforeTest
     fun resetDatabase() {
@@ -49,6 +54,7 @@ class ApiIntegrationTest {
         try {
             testApplication {
                 application { module(Services(db, LocalFileStorage(Files.createTempDirectory("receipts")), analyzer, returnAnalyzer), AppConfig("u", "p")) }
+                http = login("u", "p")
                 block()
             }
         } finally {
@@ -56,16 +62,31 @@ class ApiIntegrationTest {
         }
     }
 
-    private suspend fun ApplicationTestBuilder.get(path: String): JsonElement {
-        val res = client.get(path) { header(HttpHeaders.Authorization, auth) }
+    /** Cookie を保持し、画面と同じ CSRF 用ヘッダーを付けるクライアント */
+    private fun ApplicationTestBuilder.newClient(): HttpClient = createClient {
+        install(HttpCookies)
+        defaultRequest { header(CSRF_HEADER, CSRF_VALUE) }
+    }
+
+    private suspend fun ApplicationTestBuilder.login(loginId: String, password: String, expected: HttpStatusCode = HttpStatusCode.OK): HttpClient {
+        val c = newClient()
+        val res = c.post("/api/auth/login") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"loginId":"$loginId","password":"$password"}""")
+        }
+        assertEquals(expected, res.status, res.bodyAsText())
+        return c
+    }
+
+    private suspend fun get(path: String, c: HttpClient = http): JsonElement {
+        val res = c.get(path)
         assertEquals(HttpStatusCode.OK, res.status, res.bodyAsText())
         return Json.parseToJsonElement(res.bodyAsText())
     }
 
-    private suspend fun ApplicationTestBuilder.send(method: HttpMethod, path: String, body: String, expected: HttpStatusCode): JsonElement? {
-        val res = client.request(path) {
+    private suspend fun send(method: HttpMethod, path: String, body: String, expected: HttpStatusCode, c: HttpClient = http): JsonElement? {
+        val res = c.request(path) {
             this.method = method
-            header(HttpHeaders.Authorization, auth)
             contentType(ContentType.Application.Json)
             setBody(body)
         }
@@ -73,20 +94,118 @@ class ApiIntegrationTest {
         return res.bodyAsText().takeIf { it.isNotBlank() }?.let(Json::parseToJsonElement)
     }
 
+    private suspend fun status(path: String, c: HttpClient = http): HttpStatusCode = c.get(path).status
+
     private val JsonElement.obj get() = jsonObject
     private fun JsonElement.long(key: String) = jsonObject.getValue(key).jsonPrimitive.long
 
     /** 認証がないと 401 */
     @Test
     fun requiresAuthentication() = app {
-        assertEquals(HttpStatusCode.Unauthorized, client.get("/api/accounts").status)
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/api/companies/1/accounts").status)
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/api/me").status)
         assertEquals(HttpStatusCode.OK, client.get("/health").status)
+        login("u", "wrong", HttpStatusCode.Unauthorized)
+        login("nobody", "p", HttpStatusCode.Unauthorized)
+        // 最初のシステム管理者は既存の会社（id 1）の会社管理者になっている
+        val me = get("/api/me").obj
+        assertEquals(true, me.getValue("user").obj.getValue("superAdmin").jsonPrimitive.boolean)
+        assertEquals("ADMIN", me.getValue("companies").jsonArray.single().obj.getValue("role").jsonPrimitive.content)
+        // 画面からのヘッダーがない書き込みは拒否（CSRF 対策）
+        assertEquals(HttpStatusCode.Forbidden, client.post("/api/auth/logout").status)
+        // ログアウト後は使えない
+        send(HttpMethod.Post, "/api/auth/logout", "", HttpStatusCode.NoContent)
+        assertEquals(HttpStatusCode.Unauthorized, status("/api/me"))
+    }
+
+    /** 会社ごとに帳簿が分かれ、権限（システム管理者・会社管理者・経理担当）ごとにできることが違う */
+    @Test
+    fun companiesAndRoles() = app {
+        val accounts = get("/api/companies/1/accounts").jsonArray.associate { it.obj.getValue("code").jsonPrimitive.content to it.obj.getValue("id").jsonPrimitive.int }
+        val bank = accounts.getValue("102")
+        val supplies = accounts.getValue("510")
+        fun entry(memo: String) =
+            """{"entryDate":"2026-05-01","description":"$memo","lines":[{"side":"D","accountId":$supplies,"amount":1000,"taxCode":"PURCH10"},{"side":"C","accountId":$bank,"amount":1000}]}"""
+        val first = send(HttpMethod.Post, "/api/companies/1/journal-entries", entry("会社1の取引"), HttpStatusCode.Created)!!.long("id")
+
+        // システム管理者が会社を登録し、会社管理者を新しく作って割り当てる
+        val company2 = send(HttpMethod.Post, "/api/admin/companies", """{"name":"副業"}""", HttpStatusCode.Created)!!.obj.getValue("id").jsonPrimitive.int
+        val c2 = "/api/companies/$company2"
+        send(HttpMethod.Post, "$c2/members", """{"loginId":"Boss2","role":"ADMIN","displayName":"管理 太郎","password":"boss-password-1"}""", HttpStatusCode.Created)
+        // 名前・パスワードなしで、いないユーザーは追加できない
+        send(HttpMethod.Post, "$c2/members", """{"loginId":"ghost","role":"ACCOUNTANT"}""", HttpStatusCode.BadRequest)
+
+        // 会社管理者: 自分の会社だけが見え、経理担当を追加できる
+        val boss = login("boss2", "boss-password-1")
+        val bossMe = get("/api/me", boss).obj.getValue("companies").jsonArray
+        assertEquals(listOf(company2), bossMe.map { it.obj.getValue("id").jsonPrimitive.int })
+        assertEquals(HttpStatusCode.Forbidden, status("/api/companies/1/journal-entries?year=2026", boss))
+        assertEquals(HttpStatusCode.Forbidden, status("/api/admin/users", boss))
+        send(HttpMethod.Post, "$c2/members", """{"loginId":"keiri2","role":"ACCOUNTANT","displayName":"経理 花子","password":"keiri-password-1"}""", HttpStatusCode.Created, boss)
+        send(HttpMethod.Put, "$c2/settings", """{"name":"副業（デザイン）","consumptionTaxMethod":"SPECIAL_30"}""", HttpStatusCode.OK, boss)
+        // 最後の会社管理者は外せない
+        val bossId = get("/api/me", boss).obj.getValue("user").obj.getValue("id").jsonPrimitive.int
+        send(HttpMethod.Delete, "$c2/members/$bossId", "", HttpStatusCode.Conflict, boss)
+        send(HttpMethod.Put, "$c2/members/$bossId", """{"role":"ACCOUNTANT"}""", HttpStatusCode.Conflict, boss)
+
+        // 経理担当: 記帳はできるが、メンバー管理・会社の設定変更はできない
+        val keiri = login("keiri2", "keiri-password-1")
+        val second = send(HttpMethod.Post, "$c2/journal-entries", entry("会社2の取引"), HttpStatusCode.Created, keiri)!!.long("id")
+        send(HttpMethod.Post, "$c2/closing/2026/household", "", HttpStatusCode.BadRequest, keiri)
+        assertEquals(HttpStatusCode.Forbidden, status("$c2/members", keiri))
+        send(HttpMethod.Put, "$c2/settings", """{"name":"乗っ取り"}""", HttpStatusCode.Forbidden, keiri)
+        send(HttpMethod.Post, "$c2/members", """{"loginId":"u","role":"ADMIN"}""", HttpStatusCode.Forbidden, keiri)
+        assertEquals("副業（デザイン）", get("$c2/settings", keiri).obj.getValue("name").jsonPrimitive.content)
+
+        // 帳簿は会社ごとに分かれる。他の会社の仕訳は ID を指定しても見えない
+        assertEquals(listOf(second), get("$c2/journal-entries?year=2026", keiri).jsonArray.map { it.long("id") })
+        assertEquals(listOf(first), get("/api/companies/1/journal-entries?year=2026").jsonArray.map { it.long("id") })
+        assertEquals(HttpStatusCode.NotFound, status("$c2/journal-entries/$first", keiri))
+        assertEquals(true, get("$c2/journal-entries/$first/history", keiri).jsonArray.isEmpty())
+        send(HttpMethod.Delete, "$c2/journal-entries/$first?version=1", "", HttpStatusCode.Conflict, keiri)
+        assertEquals(1_000, get("$c2/reports/profit-and-loss?year=2026", keiri).long("totalExpenses"))
+        // 消費税の計算方法は会社ごと
+        assertEquals("SPECIAL_30", get("$c2/reports/consumption-tax?year=2026", keiri).obj.getValue("method").jsonPrimitive.content)
+
+        // 証憑も会社ごと。他の会社の仕訳にはひも付けられない
+        val upload = keiri.submitFormWithBinaryData("$c2/receipts", formData {
+            append("file", byteArrayOf(1, 2, 3), Headers.build {
+                append(HttpHeaders.ContentType, "image/jpeg")
+                append(HttpHeaders.ContentDisposition, "filename=r.jpg")
+            })
+        })
+        assertEquals(HttpStatusCode.Created, upload.status, upload.bodyAsText())
+        val receiptId = Json.parseToJsonElement(upload.bodyAsText()).long("id")
+        send(HttpMethod.Put, "$c2/receipts/$receiptId/entry", """{"entryId":$first}""", HttpStatusCode.NotFound, keiri)
+        send(HttpMethod.Put, "$c2/receipts/$receiptId/entry", """{"entryId":$second}""", HttpStatusCode.NoContent, keiri)
+        assertEquals(HttpStatusCode.NotFound, status("/api/companies/1/receipts/$receiptId/file"))
+        assertEquals(true, get("/api/companies/1/receipts").jsonArray.isEmpty())
+
+        // システム管理者はメンバーでない会社も管理できる
+        assertEquals(2, get("$c2/members").jsonArray.size)
+        // 無効にしたユーザーはすぐに使えなくなる
+        val keiriId = get("/api/admin/users").jsonArray.first { it.obj.getValue("loginId").jsonPrimitive.content == "keiri2" }.obj.getValue("id").jsonPrimitive.int
+        send(HttpMethod.Put, "/api/admin/users/$keiriId", """{"active":false}""", HttpStatusCode.OK)
+        assertEquals(HttpStatusCode.Unauthorized, status("/api/me", keiri))
+        login("keiri2", "keiri-password-1", HttpStatusCode.Unauthorized)
+        // 最後のシステム管理者は外せない
+        val myId = get("/api/me").obj.getValue("user").obj.getValue("id").jsonPrimitive.int
+        send(HttpMethod.Put, "/api/admin/users/$myId", """{"superAdmin":false}""", HttpStatusCode.Conflict)
+
+        // パスワード変更: 今のパスワードが必要。変えると他の端末はログアウト
+        val bossOther = login("boss2", "boss-password-1")
+        send(HttpMethod.Put, "/api/me/password", """{"currentPassword":"x","newPassword":"new-password-123"}""", HttpStatusCode.BadRequest, boss)
+        send(HttpMethod.Put, "/api/me/password", """{"currentPassword":"boss-password-1","newPassword":"short"}""", HttpStatusCode.BadRequest, boss)
+        send(HttpMethod.Put, "/api/me/password", """{"currentPassword":"boss-password-1","newPassword":"new-password-123"}""", HttpStatusCode.NoContent, boss)
+        assertEquals(HttpStatusCode.OK, status("/api/me", boss))
+        assertEquals(HttpStatusCode.Unauthorized, status("/api/me", bossOther))
+        login("boss2", "new-password-123")
     }
 
     /** 1年分の記帳から決算書まで、貸借が一致し繰越も正しい */
     @Test
     fun fullYearToBlueReturnBalances() = app {
-        val accounts = get("/api/accounts").jsonArray.associate { it.obj.getValue("code").jsonPrimitive.content to it.obj.getValue("id").jsonPrimitive.int }
+        val accounts = get("/api/companies/1/accounts").jsonArray.associate { it.obj.getValue("code").jsonPrimitive.content to it.obj.getValue("id").jsonPrimitive.int }
         val bank = accounts.getValue("102")
         val sales = accounts.getValue("401")
         val rent = accounts.getValue("516")
@@ -96,28 +215,28 @@ class ApiIntegrationTest {
         fun entry(date: String, d: Int, c: Int, amount: Long, debitTax: String = "OUT", creditTax: String = "OUT") =
             """{"entryDate":"$date","lines":[{"side":"D","accountId":$d,"amount":$amount,"taxCode":"$debitTax"},{"side":"C","accountId":$c,"amount":$amount,"taxCode":"$creditTax"}]}"""
 
-        send(HttpMethod.Put, "/api/opening/2026", """{"balances":[{"accountId":$bank,"amount":1000000}]}""", HttpStatusCode.OK)
-        send(HttpMethod.Post, "/api/journal-entries", entry("2026-03-31", bank, sales, 5_500_000, creditTax = "SALES10"), HttpStatusCode.Created)
-        send(HttpMethod.Post, "/api/journal-entries", entry("2026-04-01", rent, owner, 1_200_000, debitTax = "PURCH10"), HttpStatusCode.Created)
-        send(HttpMethod.Post, "/api/journal-entries", entry("2026-07-01", equipment, bank, 400_000), HttpStatusCode.Created)
+        send(HttpMethod.Put, "/api/companies/1/opening/2026", """{"balances":[{"accountId":$bank,"amount":1000000}]}""", HttpStatusCode.OK)
+        send(HttpMethod.Post, "/api/companies/1/journal-entries", entry("2026-03-31", bank, sales, 5_500_000, creditTax = "SALES10"), HttpStatusCode.Created)
+        send(HttpMethod.Post, "/api/companies/1/journal-entries", entry("2026-04-01", rent, owner, 1_200_000, debitTax = "PURCH10"), HttpStatusCode.Created)
+        send(HttpMethod.Post, "/api/companies/1/journal-entries", entry("2026-07-01", equipment, bank, 400_000), HttpStatusCode.Created)
         // 貸借不一致は 400
-        send(HttpMethod.Post, "/api/journal-entries",
+        send(HttpMethod.Post, "/api/companies/1/journal-entries",
             """{"entryDate":"2026-04-01","lines":[{"side":"D","accountId":$rent,"amount":100},{"side":"C","accountId":$owner,"amount":90}]}""",
             HttpStatusCode.BadRequest)
 
-        send(HttpMethod.Post, "/api/fixed-assets",
+        send(HttpMethod.Post, "/api/companies/1/fixed-assets",
             """{"name":"PC","accountId":$equipment,"acquiredOn":"2026-07-01","serviceStart":"2026-07-01","cost":400000,"usefulLife":4,"businessRatio":80}""",
             HttpStatusCode.Created)
-        send(HttpMethod.Post, "/api/household/rules", """{"name":"自宅兼事務所の家賃","accountId":$rent,"businessRatio":30,"basis":"AREA","basisBusiness":15,"basisTotal":50}""", HttpStatusCode.Created)
+        send(HttpMethod.Post, "/api/companies/1/household/rules", """{"name":"自宅兼事務所の家賃","accountId":$rent,"businessRatio":30,"basis":"AREA","basisBusiness":15,"basisTotal":50}""", HttpStatusCode.Created)
         // 同じ科目全体のルールは2つ作れない
-        send(HttpMethod.Post, "/api/household/rules", """{"name":"重複","accountId":$rent,"businessRatio":50}""", HttpStatusCode.Conflict)
+        send(HttpMethod.Post, "/api/companies/1/household/rules", """{"name":"重複","accountId":$rent,"businessRatio":50}""", HttpStatusCode.Conflict)
         // 経費以外の科目には作れない
-        send(HttpMethod.Post, "/api/household/rules", """{"name":"預金","accountId":$bank,"businessRatio":50}""", HttpStatusCode.BadRequest)
-        send(HttpMethod.Post, "/api/closing/2026/depreciation", "", HttpStatusCode.Created)
-        send(HttpMethod.Post, "/api/closing/2026/household", "", HttpStatusCode.Created)
-        send(HttpMethod.Post, "/api/closing/2026/household", "", HttpStatusCode.Conflict)
+        send(HttpMethod.Post, "/api/companies/1/household/rules", """{"name":"預金","accountId":$bank,"businessRatio":50}""", HttpStatusCode.BadRequest)
+        send(HttpMethod.Post, "/api/companies/1/closing/2026/depreciation", "", HttpStatusCode.Created)
+        send(HttpMethod.Post, "/api/companies/1/closing/2026/household", "", HttpStatusCode.Created)
+        send(HttpMethod.Post, "/api/companies/1/closing/2026/household", "", HttpStatusCode.Conflict)
 
-        val statement = get("/api/reports/blue-return?year=2026&deduction=650000")
+        val statement = get("/api/companies/1/reports/blue-return?year=2026&deduction=650000")
         // 経費: 家賃 360,000（30%）+ 減価償却 40,000（50,000 × 80%）
         assertEquals(400_000, statement.long("totalExpenses"))
         assertEquals(5_100_000, statement.long("incomeBeforeBlueDeduction"))
@@ -126,12 +245,12 @@ class ApiIntegrationTest {
         assertEquals(bs.long("totalAssetsOpening"), bs.long("totalLiabilitiesAndCapitalOpening"))
         assertEquals(bs.long("totalAssetsClosing"), bs.long("totalLiabilitiesAndCapitalClosing"))
 
-        val tax = get("/api/reports/consumption-tax?year=2026&method=SPECIAL_20")
+        val tax = get("/api/companies/1/reports/consumption-tax?year=2026&method=SPECIAL_20")
         assertEquals(100_000, tax.long("totalPayable"))
 
         // 翌年への繰越: 元入金 = 1,000,000 + 所得 5,100,000 + 事業主借 1,200,000 − 事業主貸（家賃 840,000 + 償却 10,000）
-        val carry = get("/api/opening/2027/carry-forward")
-        val saved = send(HttpMethod.Put, "/api/opening/2027", """{"balances":$carry}""", HttpStatusCode.OK)!!
+        val carry = get("/api/companies/1/opening/2027/carry-forward")
+        val saved = send(HttpMethod.Put, "/api/companies/1/opening/2027", """{"balances":$carry}""", HttpStatusCode.OK)!!
         val capitalLine = saved.obj.getValue("lines").jsonArray.first { it.obj.getValue("accountId").jsonPrimitive.int == accounts.getValue("301") }
         assertEquals(6_450_000, capitalLine.long("amount"))
     }
@@ -139,11 +258,11 @@ class ApiIntegrationTest {
     /** 明細の取込は二重に登録しない */
     @Test
     fun importSkipsDuplicates() = app {
-        val accounts = get("/api/accounts").jsonArray.associate { it.obj.getValue("code").jsonPrimitive.content to it.obj.getValue("id").jsonPrimitive.int }
+        val accounts = get("/api/companies/1/accounts").jsonArray.associate { it.obj.getValue("code").jsonPrimitive.content to it.obj.getValue("id").jsonPrimitive.int }
         val rows = """{"rows":[{"entryDate":"2026-12-01","description":"文具","amount":980,"direction":"OUT",
             "sourceAccountId":${accounts.getValue("202")},"counterAccountId":${accounts.getValue("510")},"taxCode":"PURCH10","importKey":"a|1"}]}"""
-        assertEquals(1, send(HttpMethod.Post, "/api/import/entries", rows, HttpStatusCode.OK)!!.long("created"))
-        val again = send(HttpMethod.Post, "/api/import/entries", rows, HttpStatusCode.OK)!!
+        assertEquals(1, send(HttpMethod.Post, "/api/companies/1/import/entries", rows, HttpStatusCode.OK)!!.long("created"))
+        val again = send(HttpMethod.Post, "/api/companies/1/import/entries", rows, HttpStatusCode.OK)!!
         assertEquals(0, again.long("created"))
         assertEquals(1, again.long("skipped"))
     }
@@ -152,13 +271,13 @@ class ApiIntegrationTest {
     @Test
     fun aiReceiptSuggestion() {
         app {
-            assertEquals(false, get("/api/ai/status").jsonObject.getValue("enabled").jsonPrimitive.boolean)
-            val res = client.submitFormWithBinaryData("/api/ai/receipt-suggestion", formData {
+            assertEquals(false, get("/api/companies/1/ai/status").jsonObject.getValue("enabled").jsonPrimitive.boolean)
+            val res = http.submitFormWithBinaryData("/api/companies/1/ai/receipt-suggestion", formData {
                 append("file", byteArrayOf(1, 2, 3), Headers.build {
                     append(HttpHeaders.ContentType, "image/jpeg")
                     append(HttpHeaders.ContentDisposition, "filename=r.jpg")
                 })
-            }) { header(HttpHeaders.Authorization, auth) }
+            })
             assertEquals(HttpStatusCode.ServiceUnavailable, res.status)
         }
         var seen: List<AccountChoice> = emptyList()
@@ -173,13 +292,13 @@ class ApiIntegrationTest {
             }
         }
         app(fake) {
-            assertEquals(true, get("/api/ai/status").jsonObject.getValue("enabled").jsonPrimitive.boolean)
-            val res = client.submitFormWithBinaryData("/api/ai/receipt-suggestion", formData {
+            assertEquals(true, get("/api/companies/1/ai/status").jsonObject.getValue("enabled").jsonPrimitive.boolean)
+            val res = http.submitFormWithBinaryData("/api/companies/1/ai/receipt-suggestion", formData {
                 append("file", byteArrayOf(1, 2, 3), Headers.build {
                     append(HttpHeaders.ContentType, "image/jpeg")
                     append(HttpHeaders.ContentDisposition, "filename=r.jpg")
                 })
-            }) { header(HttpHeaders.Authorization, auth) }
+            })
             assertEquals(HttpStatusCode.OK, res.status)
             val body = Json.parseToJsonElement(res.bodyAsText()).jsonObject
             assertEquals(2420, body.getValue("totalAmount").jsonPrimitive.long)
@@ -192,37 +311,37 @@ class ApiIntegrationTest {
     /** 按分ルール: 同じ科目でもキーワードで割合を分けられ、仕訳の貸方にルール名が残る */
     @Test
     fun householdRulesByKeyword() = app {
-        val accounts = get("/api/accounts").jsonArray.associate { it.obj.getValue("code").jsonPrimitive.content to it.obj.getValue("id").jsonPrimitive.int }
+        val accounts = get("/api/companies/1/accounts").jsonArray.associate { it.obj.getValue("code").jsonPrimitive.content to it.obj.getValue("id").jsonPrimitive.int }
         val bank = accounts.getValue("102")
         val rent = accounts.getValue("516")
         fun pay(date: String, partner: String, amount: Long) =
             """{"entryDate":"$date","partner":"$partner","lines":[{"side":"D","accountId":$rent,"amount":$amount,"taxCode":"NONTAX"},{"side":"C","accountId":$bank,"amount":$amount}]}"""
-        send(HttpMethod.Post, "/api/journal-entries", pay("2026-01-31", "大家さん", 1_000_000), HttpStatusCode.Created)
-        send(HttpMethod.Post, "/api/journal-entries", pay("2026-01-31", "グランド管理組合", 200_000), HttpStatusCode.Created)
-        send(HttpMethod.Post, "/api/household/rules", """{"name":"家賃","accountId":$rent,"businessRatio":30}""", HttpStatusCode.Created)
-        val fee = send(HttpMethod.Post, "/api/household/rules", """{"name":"マンション管理費","accountId":$rent,"keyword":"管理組合","businessRatio":50}""", HttpStatusCode.Created)!!
-        send(HttpMethod.Post, "/api/household/rules", """{"name":"重複","accountId":$rent,"keyword":"管理組合","businessRatio":10}""", HttpStatusCode.Conflict)
+        send(HttpMethod.Post, "/api/companies/1/journal-entries", pay("2026-01-31", "大家さん", 1_000_000), HttpStatusCode.Created)
+        send(HttpMethod.Post, "/api/companies/1/journal-entries", pay("2026-01-31", "グランド管理組合", 200_000), HttpStatusCode.Created)
+        send(HttpMethod.Post, "/api/companies/1/household/rules", """{"name":"家賃","accountId":$rent,"businessRatio":30}""", HttpStatusCode.Created)
+        val fee = send(HttpMethod.Post, "/api/companies/1/household/rules", """{"name":"マンション管理費","accountId":$rent,"keyword":"管理組合","businessRatio":50}""", HttpStatusCode.Created)!!
+        send(HttpMethod.Post, "/api/companies/1/household/rules", """{"name":"重複","accountId":$rent,"keyword":"管理組合","businessRatio":10}""", HttpStatusCode.Conflict)
 
-        val preview = get("/api/closing/2026/household").jsonArray.associate { it.obj.getValue("ruleName").jsonPrimitive.content to it.long("privatePortion") }
+        val preview = get("/api/companies/1/closing/2026/household").jsonArray.associate { it.obj.getValue("ruleName").jsonPrimitive.content to it.long("privatePortion") }
         assertEquals(700_000, preview.getValue("家賃"))
         assertEquals(100_000, preview.getValue("マンション管理費"))
 
         // 割合を変えるとプレビューに反映される
         val feeId = fee.obj.getValue("id").jsonPrimitive.int
-        send(HttpMethod.Put, "/api/household/rules/$feeId", """{"name":"マンション管理費","accountId":$rent,"keyword":"管理組合","businessRatio":25}""", HttpStatusCode.OK)
-        val entry = send(HttpMethod.Post, "/api/closing/2026/household", "", HttpStatusCode.Created)!!
+        send(HttpMethod.Put, "/api/companies/1/household/rules/$feeId", """{"name":"マンション管理費","accountId":$rent,"keyword":"管理組合","businessRatio":25}""", HttpStatusCode.OK)
+        val entry = send(HttpMethod.Post, "/api/companies/1/closing/2026/household", "", HttpStatusCode.Created)!!
         val credits = entry.obj.getValue("lines").jsonArray.filter { it.obj.getValue("side").jsonPrimitive.content == "C" }
         assertEquals(listOf(700_000L, 150_000L), credits.map { it.long("amount") }.sortedDescending())
         assertEquals(true, credits.any { it.obj.getValue("memo").jsonPrimitive.content.contains("マンション管理費") })
 
         // 決算書の地代家賃の内訳は、支払先ごとにルールの割合で必要経費が出る
-        val rentRows = get("/api/reports/blue-return?year=2026&deduction=650000").obj.getValue("rent").jsonArray
+        val rentRows = get("/api/companies/1/reports/blue-return?year=2026&deduction=650000").obj.getValue("rent").jsonArray
             .associate { it.obj.getValue("partner").jsonPrimitive.content to it.long("deductible") }
         assertEquals(300_000, rentRows.getValue("大家さん"))
         assertEquals(50_000, rentRows.getValue("グランド管理組合"))
 
-        send(HttpMethod.Delete, "/api/household/rules/$feeId", "", HttpStatusCode.NoContent)
-        assertEquals(1, get("/api/household/rules").jsonArray.size)
+        send(HttpMethod.Delete, "/api/companies/1/household/rules/$feeId", "", HttpStatusCode.NoContent)
+        assertEquals(1, get("/api/companies/1/household/rules").jsonArray.size)
     }
 
     /** 前年の申告書類の読み取り: 複数ファイルを受け取り、提案を返す（保存はしない） */
@@ -239,7 +358,7 @@ class ApiIntegrationTest {
             }
         }
         app(returnAnalyzer = fake) {
-            val res = client.submitFormWithBinaryData("/api/ai/previous-return", formData {
+            val res = http.submitFormWithBinaryData("/api/companies/1/ai/previous-return", formData {
                 append("file", byteArrayOf(1, 2, 3), Headers.build {
                     append(HttpHeaders.ContentType, "application/pdf")
                     append(HttpHeaders.ContentDisposition, "filename=kessan.pdf")
@@ -248,7 +367,7 @@ class ApiIntegrationTest {
                     append(HttpHeaders.ContentType, "application/octet-stream")
                     append(HttpHeaders.ContentDisposition, "filename=memo.csv")
                 })
-            }) { header(HttpHeaders.Authorization, auth) }
+            })
             assertEquals(HttpStatusCode.OK, res.status, res.bodyAsText())
             assertEquals(listOf("application/pdf", "text/plain"), received.map { it.contentType })
             val body = Json.parseToJsonElement(res.bodyAsText()).jsonObject
@@ -256,12 +375,12 @@ class ApiIntegrationTest {
             assertEquals(30.0, proposal.getValue("businessRatio").jsonPrimitive.double)
             assertEquals("516", proposal.getValue("accountCode").jsonPrimitive.content)
 
-            val bad = client.submitFormWithBinaryData("/api/ai/previous-return", formData {
+            val bad = http.submitFormWithBinaryData("/api/companies/1/ai/previous-return", formData {
                 append("file", byteArrayOf(1), Headers.build {
                     append(HttpHeaders.ContentType, "application/zip")
                     append(HttpHeaders.ContentDisposition, "filename=a.zip")
                 })
-            }) { header(HttpHeaders.Authorization, auth) }
+            })
             assertEquals(HttpStatusCode.BadRequest, bad.status)
         }
     }

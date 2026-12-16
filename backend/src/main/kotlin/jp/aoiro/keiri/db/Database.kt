@@ -61,3 +61,8 @@ fun ResultSet.getLongOrNull(col: String): Long? = getLong(col).let { if (wasNull
 
 class ConflictException(message: String) : RuntimeException(message)
 class NotFoundException(message: String) : RuntimeException(message)
+class ForbiddenException(message: String) : RuntimeException(message)
+class UnauthorizedException(message: String = "ログインしてください") : RuntimeException(message)
+
+/** 会社・年ごとの処理（家事按分・減価償却などの自動仕訳）を直列にするための advisory lock の2つ目のキー */
+internal fun companyYearLockKey(companyId: Int, year: Int): Int = companyId * 10_000 + year

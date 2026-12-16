@@ -11,7 +11,6 @@ import jp.aoiro.keiri.ai.ReceiptAnalyzer
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import io.ktor.server.application.*
-import io.ktor.server.auth.*
 import io.ktor.server.engine.*
 import io.ktor.server.netty.*
 import io.ktor.server.plugins.BadRequestException
@@ -21,35 +20,61 @@ import io.ktor.server.plugins.statuspages.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import jp.aoiro.keiri.db.*
+import jp.aoiro.keiri.auth.*
+import jp.aoiro.keiri.routes.*
 import jp.aoiro.keiri.domain.ValidationException
-import jp.aoiro.keiri.routes.apiRoutes
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.postgresql.util.PSQLException
 import java.nio.file.Path
 import java.time.format.DateTimeParseException
-import java.security.MessageDigest
 
 @Serializable
 data class ErrorResponse(val errors: List<String>)
 
 class Services(
-    db: Database,
-    storage: FileStorage,
+    private val db: Database,
+    private val storage: FileStorage,
     val receiptAnalyzer: ReceiptAnalyzer? = null,
     val previousReturnAnalyzer: PreviousReturnAnalyzer? = null,
 ) {
     val accounts = AccountRepository(db)
-    val journals = JournalRepository(db)
-    val receipts = ReceiptRepository(db, storage)
-    val reports = ReportRepository(db)
-    val fixedAssets = FixedAssetRepository(db)
-    val imports = ImportRepository(db, journals)
-    val household = HouseholdRepository(db, journals)
-    val statements = StatementRepository(db, reports, fixedAssets, journals, household)
+    val users = UserRepository(db)
+    val companies = CompanyRepository(db, users)
+
+    /** 1つの会社の帳簿だけを扱うリポジトリ群。すべての読み書きに company_id の条件が付く */
+    fun forCompany(companyId: Int) = CompanyServices(db, storage, companyId)
+
+    /** 最初の起動時（ユーザーが1人もいないとき）に、APP_USERNAME / APP_PASSWORD でシステム管理者を作る */
+    fun bootstrap(config: AppConfig, log: org.slf4j.Logger) {
+        if (users.count() > 0) return
+        val loginId = config.username?.takeIf { it.isNotBlank() }
+        val password = config.password?.takeIf { it.isNotEmpty() }
+        if (loginId == null || password == null) {
+            log.warn("ユーザーがいません。APP_USERNAME と APP_PASSWORD を設定して起動すると、システム管理者が作られます")
+            return
+        }
+        if (password.length < Passwords.MIN_LENGTH) log.warn("APP_PASSWORD が短すぎます。ログイン後に「パスワード変更」で${Passwords.MIN_LENGTH}文字以上に変えてください")
+        users.createBootstrapAdmin(loginId, password)
+        log.info("システム管理者「{}」を作成し、既存の会社の会社管理者にしました", normalizeLoginId(loginId))
+    }
 }
 
-data class AppConfig(val username: String, val password: String)
+class CompanyServices(db: Database, storage: FileStorage, val companyId: Int) {
+    val journals = JournalRepository(db, companyId)
+    val receipts = ReceiptRepository(db, storage, companyId)
+    val reports = ReportRepository(db, companyId)
+    val fixedAssets = FixedAssetRepository(db, companyId)
+    val imports = ImportRepository(db, journals, companyId)
+    val household = HouseholdRepository(db, journals, companyId)
+    val statements = StatementRepository(db, reports, fixedAssets, journals, household, companyId)
+}
+
+/**
+ * username / password は最初のシステム管理者を作るときだけ使う（ユーザーが1人もいないとき）。
+ * secureCookie は HTTPS で公開するとき true にする。
+ */
+data class AppConfig(val username: String? = null, val password: String? = null, val secureCookie: Boolean = false)
 
 fun main() {
     val env = System.getenv()
@@ -60,8 +85,9 @@ fun main() {
     )
     val storage = LocalFileStorage(Path.of(env["RECEIPT_DIR"] ?: "./data/receipts"))
     val config = AppConfig(
-        username = env["APP_USERNAME"] ?: error("APP_USERNAME を設定してください"),
-        password = env["APP_PASSWORD"] ?: error("APP_PASSWORD を設定してください"),
+        username = env["APP_USERNAME"],
+        password = env["APP_PASSWORD"],
+        secureCookie = env["COOKIE_SECURE"] == "true",
     )
     // ANTHROPIC_API_KEY があるときだけ、レシートのAI読み取りを有効にする
     val claude = env["ANTHROPIC_API_KEY"]?.takeIf { it.isNotBlank() }?.let {
@@ -108,31 +134,30 @@ fun Application.module(services: Services, config: AppConfig) {
         }
         exception<ConflictException> { call, e -> call.respond(HttpStatusCode.Conflict, ErrorResponse(listOf(e.message!!))) }
         exception<NotFoundException> { call, e -> call.respond(HttpStatusCode.NotFound, ErrorResponse(listOf(e.message!!))) }
+        exception<UnauthorizedException> { call, e -> call.respond(HttpStatusCode.Unauthorized, ErrorResponse(listOf(e.message!!))) }
+        exception<ForbiddenException> { call, e -> call.respond(HttpStatusCode.Forbidden, ErrorResponse(listOf(e.message!!))) }
         exception<Throwable> { call, e ->
             call.application.environment.log.error("Unhandled error", e)
             call.respond(HttpStatusCode.InternalServerError, ErrorResponse(listOf("サーバーエラーが発生しました")))
         }
     }
-    // 1人で使う前提なので Basic 認証。外部公開時は HTTPS 必須
-    install(Authentication) {
-        basic("app") {
-            realm = "aoiro-keiri"
-            validate { cred ->
-                if (constantTimeEquals(cred.name, config.username) && constantTimeEquals(cred.password, config.password)) {
-                    UserIdPrincipal(cred.name)
-                } else null
+    // 他のサイトからの書き込み（CSRF）を防ぐ。Cookie の SameSite=Strict に加え、画面からの呼び出しにだけ付くヘッダーを確認する
+    install(CsrfHeaderCheck)
+    services.bootstrap(config, environment.log)
+    routing {
+        get("/health") { call.respondText("ok") }
+        route("/api") {
+            authRoutes(services, config)
+            requireLogin(services.users) {
+                meRoutes(services)
+                route("/admin") { superAdminOnly { adminRoutes(services) } }
+                companyScope(services) {
+                    apiRoutes(services)
+                    companyAdminRoutes(services)
+                }
             }
         }
     }
-    routing {
-        get("/health") { call.respondText("ok") }
-        authenticate("app") {
-            route("/api") { apiRoutes(services) }
-        }
-    }
 }
-
-private fun constantTimeEquals(a: String, b: String): Boolean =
-    MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
 
 private fun Throwable.rootCause(): Throwable = generateSequence(this) { it.cause }.last()

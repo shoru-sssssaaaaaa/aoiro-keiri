@@ -36,15 +36,15 @@ data class JournalEntry(
 data class HistoryItem(val version: Int, val operation: String, val changedAt: String, val snapshot: String)
 
 /** 仕訳。訂正・削除はすべて journal_entry_history にスナップショットを残す（優良な電子帳簿の訂正削除履歴要件） */
-class JournalRepository(private val db: Database) {
+class JournalRepository(private val db: Database, private val companyId: Int) {
     private val json = Json { encodeDefaults = true }
 
     fun list(year: Int, includeDeleted: Boolean = false): List<JournalEntry> = db.read {
         val ids = query(
             """select id from journal_entries
-               where entry_date between ? and ? ${if (includeDeleted) "" else "and deleted_at is null"}
+               where company_id = ? and entry_date between ? and ? ${if (includeDeleted) "" else "and deleted_at is null"}
                order by entry_date, id""",
-            Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
+            companyId, Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
         ) { it.getLong(1) }
         ids.map { load(it)!! }
     }
@@ -60,9 +60,9 @@ class JournalRepository(private val db: Database) {
     fun createIn(conn: Connection, input: JournalEntryInput): JournalEntry = with(conn) {
         JournalValidator.requireValid(input)
         val id = insertReturningId(
-            """insert into journal_entries (entry_date, description, partner, partner_invoice_no, kind)
-               values (?, ?, ?, ?, ?)""",
-            Date.valueOf(parseDate(input.entryDate)), input.description, input.partner?.ifBlank { null },
+            """insert into journal_entries (company_id, entry_date, description, partner, partner_invoice_no, kind)
+               values (?, ?, ?, ?, ?, ?)""",
+            companyId, Date.valueOf(parseDate(input.entryDate)), input.description, input.partner?.ifBlank { null },
             input.partnerInvoiceNo?.ifBlank { null }, input.kind,
         )
         insertLines(id, input.lines)
@@ -78,9 +78,9 @@ class JournalRepository(private val db: Database) {
                 """update journal_entries
                    set entry_date = ?, description = ?, partner = ?, partner_invoice_no = ?, kind = ?,
                        version = version + 1, updated_at = now()
-                   where id = ? and version = ? and deleted_at is null""",
+                   where id = ? and company_id = ? and version = ? and deleted_at is null""",
                 Date.valueOf(parseDate(input.entryDate)), input.description, input.partner?.ifBlank { null },
-                input.partnerInvoiceNo?.ifBlank { null }, input.kind, id, expectedVersion,
+                input.partnerInvoiceNo?.ifBlank { null }, input.kind, id, companyId, expectedVersion,
             )
             if (updated == 0) throw ConflictException("仕訳が見つからないか、他の操作で更新されています")
             update("delete from journal_lines where entry_id = ?", id)
@@ -96,15 +96,19 @@ class JournalRepository(private val db: Database) {
 
     fun deleteIn(conn: Connection, id: Long, expectedVersion: Int) = with(conn) {
         val updated = update(
-            "update journal_entries set deleted_at = now(), version = version + 1 where id = ? and version = ? and deleted_at is null",
-            id, expectedVersion,
+            "update journal_entries set deleted_at = now(), version = version + 1 where id = ? and company_id = ? and version = ? and deleted_at is null",
+            id, companyId, expectedVersion,
         )
         if (updated == 0) throw ConflictException("仕訳が見つからないか、他の操作で更新されています")
         writeHistory(load(id)!!, "DELETE")
     }
 
     fun history(id: Long): List<HistoryItem> = db.read {
-        query("select version, operation, changed_at, snapshot from journal_entry_history where entry_id = ? order by id", id) {
+        query(
+            """select h.version, h.operation, h.changed_at, h.snapshot from journal_entry_history h
+               join journal_entries e on e.id = h.entry_id where h.entry_id = ? and e.company_id = ? order by h.id""",
+            id, companyId,
+        ) {
             HistoryItem(it.getInt(1), it.getString(2), it.getTimestamp(3).toInstant().toString(), it.getString(4))
         }
     }
@@ -126,6 +130,7 @@ class JournalRepository(private val db: Database) {
     }
 
     private fun Connection.load(id: Long): JournalEntry? {
+        if (query("select 1 from journal_entries where id = ? and company_id = ?", id, companyId) { true }.isEmpty()) return null
         val lines = query(
             """select l.*, a.name as account_name from journal_lines l join accounts a on a.id = l.account_id
                where l.entry_id = ? order by l.line_no""", id,

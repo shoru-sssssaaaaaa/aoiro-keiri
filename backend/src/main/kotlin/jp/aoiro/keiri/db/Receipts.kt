@@ -71,7 +71,7 @@ data class ReceiptSearch(
  * 「取引年月日・金額・取引先で検索できること」「削除・改変しないこと」を満たす作り。
  * 削除 API は用意しない。
  */
-class ReceiptRepository(private val db: Database, private val storage: FileStorage) {
+class ReceiptRepository(private val db: Database, private val storage: FileStorage, private val companyId: Int) {
     private val allowedTypes = setOf("image/jpeg", "image/png", "image/heic", "image/heif", "image/webp", "application/pdf")
 
     fun upload(
@@ -89,16 +89,16 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
         val today = LocalDate.now()
         val key = "%04d/%02d/%s".format(today.year, today.monthValue, UUID.randomUUID())
         if (entryId != null) {
-            val exists = db.read { query("select 1 from journal_entries where id = ?", entryId) { true }.isNotEmpty() }
+            val exists = db.read { query("select 1 from journal_entries where id = ? and company_id = ?", entryId, companyId) { true }.isNotEmpty() }
             if (!exists) throw NotFoundException("ひも付ける仕訳がありません")
         }
         storage.put(key, bytes)
         val id = try {
             db.tx {
                 insertReturningId(
-                    """insert into receipts (entry_id, original_filename, content_type, storage_key, sha256, size_bytes,
-                       transaction_date, amount, partner) values (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    entryId, filename, contentType, key, sha, bytes.size.toLong(),
+                    """insert into receipts (company_id, entry_id, original_filename, content_type, storage_key, sha256, size_bytes,
+                       transaction_date, amount, partner) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    companyId, entryId, filename, contentType, key, sha, bytes.size.toLong(),
                     transactionDate?.let { Date.valueOf(it) }, amount, partner?.ifBlank { null },
                 )
             }
@@ -111,27 +111,32 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
 
     /** 仕訳へのひも付けのみ変更可能 */
     fun attach(id: Long, entryId: Long) = db.tx {
-        if (update("update receipts set entry_id = ? where id = ?", entryId, id) == 0) throw NotFoundException("証憑がありません")
+        if (query("select 1 from journal_entries where id = ? and company_id = ?", entryId, companyId) { true }.isEmpty()) {
+            throw NotFoundException("ひも付ける仕訳がありません")
+        }
+        if (update("update receipts set entry_id = ? where id = ? and company_id = ?", entryId, id, companyId) == 0) {
+            throw NotFoundException("証憑がありません")
+        }
     }
 
-    fun get(id: Long): Receipt? = db.read { query("select * from receipts where id = ?", id, map = ::map).singleOrNull() }
+    fun get(id: Long): Receipt? = db.read { query("select * from receipts where id = ? and company_id = ?", id, companyId, map = ::map).singleOrNull() }
 
     fun file(id: Long): Pair<Receipt, ByteArray>? {
-        val key = db.read { query("select storage_key from receipts where id = ?", id) { it.getString(1) }.singleOrNull() }
+        val key = db.read { query("select storage_key from receipts where id = ? and company_id = ?", id, companyId) { it.getString(1) }.singleOrNull() }
             ?: return null
         val bytes = storage.get(key) ?: return null
         return get(id)!! to bytes
     }
 
     fun search(s: ReceiptSearch): List<Receipt> = db.read {
-        val where = mutableListOf<String>()
-        val params = mutableListOf<Any?>()
+        val where = mutableListOf("company_id = ?")
+        val params = mutableListOf<Any?>(companyId)
         s.dateFrom?.let { where += "transaction_date >= ?"; params += Date.valueOf(it) }
         s.dateTo?.let { where += "transaction_date <= ?"; params += Date.valueOf(it) }
         s.amountMin?.let { where += "amount >= ?"; params += it }
         s.amountMax?.let { where += "amount <= ?"; params += it }
         s.partner?.takeIf { it.isNotBlank() }?.let { where += "partner ilike ? escape '\\'"; params += "%${escapeLike(it)}%" }
-        val sql = "select * from receipts" + (if (where.isEmpty()) "" else " where " + where.joinToString(" and ")) +
+        val sql = "select * from receipts where " + where.joinToString(" and ") +
             " order by transaction_date desc nulls last, id desc limit 500"
         query(sql, *params.toTypedArray(), map = ::map)
     }

@@ -34,11 +34,13 @@ private const val HOUSEHOLD_LOCK_KEY = 4_810_001
 private val BASES = setOf("AREA", "TIME", "OTHER")
 
 /** 家事按分のルールと、年末の振替仕訳 */
-class HouseholdRepository(private val db: Database, private val journals: JournalRepository) {
+class HouseholdRepository(private val db: Database, private val journals: JournalRepository, private val companyId: Int) {
     fun rules(): List<HouseholdRule> = db.read {
         query(
             """select r.* from household_rules r join accounts a on a.id = r.account_id
+               where r.company_id = ?
                order by a.sort_order, r.keyword nulls first, r.id""",
+            companyId,
         ) { rs ->
             HouseholdRule(
                 id = rs.getInt("id"),
@@ -60,9 +62,9 @@ class HouseholdRepository(private val db: Database, private val journals: Journa
             checkAccount(clean.accountId)
             checkDuplicate(clean, null)
             insertReturningId(
-                """insert into household_rules (name, account_id, keyword, business_ratio, basis, basis_business, basis_total, memo)
-                   values (?, ?, ?, ?, ?, ?, ?, ?)""",
-                clean.name, clean.accountId, clean.keyword, clean.businessRatio.toBigDecimal(), clean.basis,
+                """insert into household_rules (company_id, name, account_id, keyword, business_ratio, basis, basis_business, basis_total, memo)
+                   values (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                companyId, clean.name, clean.accountId, clean.keyword, clean.businessRatio.toBigDecimal(), clean.basis,
                 clean.basisBusiness?.toBigDecimal(), clean.basisTotal?.toBigDecimal(), clean.memo,
             ).toInt()
         }
@@ -76,9 +78,9 @@ class HouseholdRepository(private val db: Database, private val journals: Journa
             checkDuplicate(clean, id)
             val n = update(
                 """update household_rules set name = ?, account_id = ?, keyword = ?, business_ratio = ?, basis = ?,
-                          basis_business = ?, basis_total = ?, memo = ? where id = ?""",
+                          basis_business = ?, basis_total = ?, memo = ? where id = ? and company_id = ?""",
                 clean.name, clean.accountId, clean.keyword, clean.businessRatio.toBigDecimal(), clean.basis,
-                clean.basisBusiness?.toBigDecimal(), clean.basisTotal?.toBigDecimal(), clean.memo, id,
+                clean.basisBusiness?.toBigDecimal(), clean.basisTotal?.toBigDecimal(), clean.memo, id, companyId,
             )
             if (n == 0) throw NotFoundException("按分ルールがありません")
         }
@@ -86,7 +88,7 @@ class HouseholdRepository(private val db: Database, private val journals: Journa
     }
 
     fun delete(id: Int) = db.tx {
-        if (update("delete from household_rules where id = ?", id) == 0) throw NotFoundException("按分ルールがありません")
+        if (update("delete from household_rules where id = ? and company_id = ?", id, companyId) == 0) throw NotFoundException("按分ルールがありません")
     }
 
     private fun validate(input: HouseholdRuleInput): HouseholdRuleInput {
@@ -116,9 +118,9 @@ class HouseholdRepository(private val db: Database, private val journals: Journa
 
     private fun java.sql.Connection.checkDuplicate(input: HouseholdRuleInput, selfId: Int?) {
         val dup = query(
-            """select name from household_rules where account_id = ? and id <> ?
+            """select name from household_rules where company_id = ? and account_id = ? and id <> ?
                and ((cast(? as text) is null and keyword is null) or keyword = ?)""",
-            input.accountId, selfId ?: -1, input.keyword, input.keyword,
+            companyId, input.accountId, selfId ?: -1, input.keyword, input.keyword,
         ) { it.getString(1) }.firstOrNull()
         if (dup != null) {
             throw ConflictException(
@@ -142,8 +144,8 @@ class HouseholdRepository(private val db: Database, private val journals: Journa
                    join journal_entries e on e.id = l.entry_id
                    join accounts a on a.id = l.account_id
                    where a.category = 'EXPENSE' and a.code <> '511'
-                     and e.deleted_at is null and e.kind not in ('HOUSEHOLD', 'DEPRECIATION') and e.entry_date between ? and ?""",
-                Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
+                     and e.company_id = ? and e.deleted_at is null and e.kind not in ('HOUSEHOLD', 'DEPRECIATION') and e.entry_date between ? and ?""",
+                companyId, Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
             ) { ExpenseLine(it.getInt(1), it.getLong(2), it.getString(3) ?: "") }
             names to lines
         }
@@ -159,10 +161,10 @@ class HouseholdRepository(private val db: Database, private val journals: Journa
         require(adjustments.isNotEmpty()) { "按分する経費がありません（按分ルールを設定し、対象の支払いを記帳してください）" }
         return db.tx {
             // 同時実行（ボタンの連打など）で二重に作られないよう、年ごとにロックしてから確認する
-            query("select pg_advisory_xact_lock(?, ?)", HOUSEHOLD_LOCK_KEY, year) { }
+            query("select pg_advisory_xact_lock(?, ?)", HOUSEHOLD_LOCK_KEY, companyYearLockKey(companyId, year)) { }
             val exists = query(
-                "select count(*) from journal_entries where kind = 'HOUSEHOLD' and deleted_at is null and entry_date between ? and ?",
-                Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
+                "select count(*) from journal_entries where company_id = ? and kind = 'HOUSEHOLD' and deleted_at is null and entry_date between ? and ?",
+                companyId, Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
             ) { it.getInt(1) }.single()
             if (exists > 0) throw ConflictException("$year 年の家事按分仕訳は作成済みです。削除してから作り直してください")
             val ownerDrawId = query("select id from accounts where code = '190'") { it.getInt(1) }.single()
