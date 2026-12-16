@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import AmountInput from '../components/AmountInput'
 import { api, ApiError, yen, type Account } from '../api'
+import { Term } from '../components/Term'
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('\n') : String(e))
 
@@ -72,8 +73,8 @@ export default function OpeningBalances({ year, accounts, onSaved }: { year: num
 
   return (
     <div className="card">
-      <h2>期首残高（{year}年1月1日）</h2>
-      <p className="hint">事業用の預金や未払金などの年始時点の残高です。元入金は自動で計算します。保存すると前の期首残高の仕訳は削除（履歴あり）して作り直します。</p>
+      <h2><Term name="期首残高" />（{year}年1月1日）</h2>
+      <p className="hint">事業用の預金や未払金などの年始時点の残高です。<Term name="元入金" />は自動で計算します。保存すると前の期首残高の仕訳は削除（履歴あり）して作り直します。</p>
       <table>
         <tbody>
           {targets.map((a) => (

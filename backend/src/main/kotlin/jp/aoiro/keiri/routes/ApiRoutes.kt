@@ -9,6 +9,8 @@ import io.ktor.utils.io.*
 import jp.aoiro.keiri.Services
 import jp.aoiro.keiri.ai.AccountChoice
 import jp.aoiro.keiri.ai.AiUnavailableException
+import jp.aoiro.keiri.ai.ClaudeStructured
+import jp.aoiro.keiri.ai.ReturnFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
@@ -21,9 +23,6 @@ import java.time.LocalDate
 
 @Serializable
 data class UpdateEntryRequest(val version: Int, val entry: JournalEntryInput)
-
-@Serializable
-data class BusinessRatioRequest(val businessRatio: Double?)
 
 @Serializable
 data class AttachRequest(val entryId: Long)
@@ -44,14 +43,25 @@ private const val MAX_RECEIPT_BYTES = 20L * 1024 * 1024
 private const val MAX_AI_BYTES = 20L * 1024 * 1024
 // Claude API の画像1枚あたりの上限
 private const val MAX_AI_IMAGE_BYTES = 5 * 1024 * 1024
+private const val MAX_RETURN_FILES = 10
+private const val MAX_RETURN_TEXT_BYTES = 500 * 1024
+
+/** 申告書類の種類をファイル名からも判定する（CSV・e-Tax の XML はブラウザによって種類が付かない） */
+internal fun returnFileType(name: String, contentType: String): String {
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return when {
+        contentType == "application/pdf" || ext == "pdf" -> "application/pdf"
+        contentType in ClaudeStructured.IMAGE_TYPES -> contentType
+        ext in setOf("jpg", "jpeg") -> "image/jpeg"
+        ext in setOf("png", "gif", "webp") -> "image/$ext"
+        contentType.startsWith("text/") || contentType == "application/xml" ||
+            ext in setOf("csv", "txt", "tsv", "xml", "xtx") -> "text/plain"
+        else -> contentType
+    }
+}
 
 fun Route.apiRoutes(s: Services) {
     get("/accounts") { call.respond(s.accounts.list()) }
-    put("/accounts/{id}/business-ratio") {
-        val req = call.receive<BusinessRatioRequest>()
-        s.accounts.setBusinessRatio(call.intParam("id"), req.businessRatio)
-        call.respond(HttpStatusCode.NoContent)
-    }
     get("/tax-categories") { call.respond(s.accounts.taxCategories()) }
 
     route("/journal-entries") {
@@ -100,6 +110,46 @@ fun Route.apiRoutes(s: Services) {
                 analyzer.analyze(data, contentType, accounts, LocalDate.now(ZoneId.of("Asia/Tokyo")))
             }
             call.respond(suggestion)
+        }
+        // multipart: file（複数可）。前年の申告書類から按分ルールの提案を返すだけで、保存はしない
+        post("/previous-return") {
+            val analyzer = s.previousReturnAnalyzer ?: throw AiUnavailableException("AI読み取りは無効です（ANTHROPIC_API_KEY が未設定）")
+            val files = mutableListOf<ReturnFile>()
+            call.receiveMultipart(formFieldLimit = MAX_AI_BYTES).forEachPart { part ->
+                if (part is PartData.FileItem) {
+                    val name = part.originalFileName ?: "file"
+                    val type = part.contentType?.withoutParameters()?.toString() ?: ""
+                    files += ReturnFile(name, returnFileType(name, type), part.provider().toByteArray())
+                }
+                part.dispose()
+            }
+            require(files.isNotEmpty()) { "ファイルがありません" }
+            require(files.size <= MAX_RETURN_FILES) { "ファイルは${MAX_RETURN_FILES}個までにしてください" }
+            require(files.sumOf { it.bytes.size.toLong() } <= MAX_AI_BYTES) { "ファイルが大きすぎます（合計20MBまで）" }
+            for (f in files) {
+                when {
+                    f.contentType in ClaudeStructured.IMAGE_TYPES ->
+                        require((f.bytes.size + 2L) / 3 * 4 <= MAX_AI_IMAGE_BYTES) { "画像「${f.name}」が大きすぎます（約3.7MBまで）" }
+                    f.contentType == "application/pdf" -> {}
+                    f.contentType == "text/plain" ->
+                        require(f.bytes.size <= MAX_RETURN_TEXT_BYTES) { "「${f.name}」が大きすぎます（テキストは500KBまで）" }
+                    else -> throw IllegalArgumentException("「${f.name}」は読み取れない形式です（PDF・画像・CSV・テキスト・XML）")
+                }
+            }
+            val accounts = s.accounts.list()
+                .filter { it.active && it.category == "EXPENSE" && it.code != "511" }
+                .map { AccountChoice(it.code, it.name) }
+            call.respond(withContext(Dispatchers.IO) { analyzer.analyze(files, accounts) })
+        }
+    }
+
+    route("/household/rules") {
+        get { call.respond(s.household.rules()) }
+        post { call.respond(HttpStatusCode.Created, s.household.create(call.receive())) }
+        put("/{id}") { call.respond(s.household.update(call.intParam("id"), call.receive())) }
+        delete("/{id}") {
+            s.household.delete(call.intParam("id"))
+            call.respond(HttpStatusCode.NoContent)
         }
     }
     route("/receipts") {
@@ -204,8 +254,8 @@ fun Route.apiRoutes(s: Services) {
     }
 
     route("/closing/{year}/household") {
-        get { call.respond(s.reports.householdPreview(call.intParam("year"))) }
-        post { call.respond(HttpStatusCode.Created, s.reports.createHouseholdEntry(call.intParam("year"), s.journals)) }
+        get { call.respond(s.household.preview(call.intParam("year"))) }
+        post { call.respond(HttpStatusCode.Created, s.household.createEntry(call.intParam("year"))) }
     }
 }
 

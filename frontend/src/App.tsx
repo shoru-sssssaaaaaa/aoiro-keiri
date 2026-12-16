@@ -11,6 +11,8 @@ import Receipts from './pages/Receipts'
 import Reports from './pages/Reports'
 import Closing from './pages/Closing'
 import BlueReturn from './pages/BlueReturn'
+import Household from './pages/Household'
+import Guide from './pages/Guide'
 
 const NAV: { to: string; label: string; icon: IconName; group: string }[] = [
   { to: '/', label: 'ホーム', icon: 'home', group: '日々の記帳' },
@@ -19,8 +21,10 @@ const NAV: { to: string; label: string; icon: IconName; group: string }[] = [
   { to: '/import', label: '明細取込', icon: 'upload', group: '日々の記帳' },
   { to: '/receipts', label: '証憑', icon: 'receipt', group: '日々の記帳' },
   { to: '/reports', label: '集計', icon: 'chart', group: '決算・申告' },
+  { to: '/household', label: '家事按分', icon: 'pie', group: '決算・申告' },
   { to: '/closing', label: '決算', icon: 'calc', group: '決算・申告' },
   { to: '/statement', label: '決算書', icon: 'doc', group: '決算・申告' },
+  { to: '/guide', label: '用語とつかい方', icon: 'help', group: 'ヘルプ' },
 ]
 
 const TITLES: Record<string, string> = Object.fromEntries(NAV.map((n) => [n.to, n.label]))
@@ -81,6 +85,8 @@ export default function App() {
             <Route path="/reports" element={<Reports />} />
             <Route path="/closing" element={<Closing />} />
             <Route path="/statement" element={<BlueReturn />} />
+            <Route path="/household" element={<Household />} />
+            <Route path="/guide" element={<Guide />} />
           </Routes>
         </main>
 

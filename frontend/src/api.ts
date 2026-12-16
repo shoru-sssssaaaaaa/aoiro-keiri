@@ -7,7 +7,6 @@ export interface Account {
   category: 'ASSET' | 'LIABILITY' | 'EQUITY' | 'REVENUE' | 'EXPENSE'
   statementLine: string | null
   defaultTaxCode: string | null
-  businessRatio: number | null
   active: boolean
 }
 
@@ -92,11 +91,45 @@ export interface ConsumptionTaxResult {
 }
 
 export interface HouseholdAdjustment {
+  ruleId: number
+  ruleName: string
   accountId: number
   accountName: string
   total: number
   businessRatio: number
   privatePortion: number
+}
+
+export type RatioBasis = 'AREA' | 'TIME' | 'OTHER'
+
+export interface HouseholdRuleInput {
+  name: string
+  accountId: number
+  keyword: string | null
+  businessRatio: number
+  basis: RatioBasis
+  basisBusiness: number | null
+  basisTotal: number | null
+  memo: string | null
+}
+
+export interface HouseholdRule extends HouseholdRuleInput {
+  id: number
+}
+
+export interface HouseholdRuleProposal {
+  name: string
+  accountCode: string
+  keyword: string | null
+  businessRatio: number
+  source: string
+}
+
+export interface PreviousReturnSummary {
+  year: number | null
+  proposals: HouseholdRuleProposal[]
+  expenses: { accountCode: string | null; label: string; amount: number }[]
+  notes: string[]
 }
 
 export interface FixedAsset {
@@ -242,8 +275,6 @@ export const api = {
     return request<ReceiptSuggestion>('/ai/receipt-suggestion', { method: 'POST', body: form })
   },
   accounts: () => request<Account[]>('/accounts'),
-  setBusinessRatio: (id: number, businessRatio: number | null) =>
-    request<void>(`/accounts/${id}/business-ratio`, json('PUT', { businessRatio })),
   taxCategories: () => request<TaxCategory[]>('/tax-categories'),
 
   journalEntries: (year: number) => request<JournalEntry[]>(`/journal-entries?year=${year}`),
@@ -271,6 +302,15 @@ export const api = {
   trialBalance: (year: number) => request<TrialBalanceRow[]>(`/reports/trial-balance?year=${year}`),
   consumptionTax: (year: number, method?: string) =>
     request<ConsumptionTaxResult>(`/reports/consumption-tax?year=${year}${method ? `&method=${method}` : ''}`),
+  householdRules: () => request<HouseholdRule[]>('/household/rules'),
+  createHouseholdRule: (input: HouseholdRuleInput) => request<HouseholdRule>('/household/rules', json('POST', input)),
+  updateHouseholdRule: (id: number, input: HouseholdRuleInput) => request<HouseholdRule>(`/household/rules/${id}`, json('PUT', input)),
+  deleteHouseholdRule: (id: number) => request<void>(`/household/rules/${id}`, { method: 'DELETE' }),
+  previousReturn: (files: File[]) => {
+    const form = new FormData()
+    files.forEach((f) => form.append('file', f, f.name))
+    return request<PreviousReturnSummary>('/ai/previous-return', { method: 'POST', body: form })
+  },
   householdPreview: (year: number) => request<HouseholdAdjustment[]>(`/closing/${year}/household`),
   createHousehold: (year: number) => request<JournalEntry>(`/closing/${year}/household`, { method: 'POST' }),
 

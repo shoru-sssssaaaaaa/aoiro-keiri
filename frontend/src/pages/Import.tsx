@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, ApiError, yen, type Account, type ImportRule, type TaxCategory } from '../api'
 import { decodeCsvFile, importKeys, normalizeDate, parseAmount, parseCsv } from '../csv'
+import { Term, PageGuide } from '../components/Term'
 
 type AmountMode = 'split' | 'signedMinusOut' | 'signedPlusOut'
 
@@ -248,6 +249,13 @@ export default function Import() {
           <p>銀行・カードの CSV（Shift_JIS も可）をまとめて仕訳にします。同じ明細を二度取り込んでも重複しません</p>
         </div>
       </div>
+      <PageGuide id="import">
+        <ol>
+          <li>銀行やカード会社のサイトで、利用明細を CSV ファイルでダウンロードします。</li>
+          <li>ここでファイルを選び、どの列が日付・金額かを合わせます（よく使う形は自動で合います）。</li>
+          <li>明細ごとに<Term name="勘定科目">科目</Term>と<Term name="税区分" />を選んで取り込みます。「覚える」に印を付けると、次から同じお店は自動で科目が入ります。</li>
+        </ol>
+      </PageGuide>
       <div className="card">
         <h2>1. ファイルを選ぶ</h2>
         <div className="search">
@@ -300,7 +308,7 @@ export default function Import() {
         <div className="card">
           <h2>3. 取り込む明細（{selected.length} / {rows.length} 件）</h2>
           <table>
-            <thead><tr><th></th><th>日付</th><th>摘要</th><th className="num">金額</th><th>相手科目</th><th>税区分</th><th>取引先</th><th>覚える</th></tr></thead>
+            <thead><tr><th></th><th>日付</th><th>摘要</th><th className="num">金額</th><th>相手科目</th><th><Term name="税区分" /></th><th><Term name="取引先" /></th><th>覚える</th></tr></thead>
             <tbody>
               {rows.map((r, i) => (
                 <tr key={r.key} className={r.imported ? 'muted' : ''}>

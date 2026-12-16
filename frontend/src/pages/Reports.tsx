@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, yen, type ConsumptionTaxResult, type ProfitAndLoss, type TrialBalanceRow } from '../api'
 import YearSelect from './YearSelect'
+import { Term, Tip } from '../components/Term'
 
 const CATEGORY_LABEL: Record<string, string> = {
   ASSET: '資産', LIABILITY: '負債', EQUITY: '資本', REVENUE: '収益', EXPENSE: '費用',
@@ -35,7 +36,7 @@ export default function Reports() {
       <div className="page-head">
         <div>
           <h2>集計</h2>
-          <p>損益・消費税・試算表を年ごとに確認できます</p>
+          <p>もうけ（<Term name="損益計算書" />）・消費税・<Term name="試算表" />を年ごとに確認できます</p>
         </div>
         <div style={{ minWidth: 220 }}><YearSelect year={year} onChange={setYear} /></div>
       </div>
@@ -43,14 +44,14 @@ export default function Reports() {
 
       {pl && (
         <div className="card">
-          <h2>損益計算書（青色申告決算書 1ページ目）</h2>
+          <h2><Term name="損益計算書" />（青色申告決算書 1ページ目）</h2>
           <table>
             <tbody>
               {pl.revenue.filter((r) => r.balance !== 0).map((r) => <tr key={r.accountId}><td>{r.name}</td><td className="num">{yen(r.balance)}</td></tr>)}
               <tr className="total"><td>収入合計</td><td className="num">{yen(pl.totalRevenue)}</td></tr>
               {pl.expenses.filter((r) => r.balance !== 0).map((r) => <tr key={r.accountId}><td>{r.name}</td><td className="num">{yen(r.balance)}</td></tr>)}
               <tr className="total"><td>経費合計</td><td className="num">{yen(pl.totalExpenses)}</td></tr>
-              <tr className="total"><td>青色申告特別控除前の所得金額</td><td className="num">{yen(pl.incomeBeforeBlueDeduction)}</td></tr>
+              <tr className="total"><td><Term name="青色申告特別控除" />前の<Term name="所得" />金額</td><td className="num">{yen(pl.incomeBeforeBlueDeduction)}</td></tr>
             </tbody>
           </table>
         </div>
@@ -60,7 +61,7 @@ export default function Reports() {
         <div className="card">
           <h2>消費税（概算）</h2>
           <label className="inline">
-            計算方法
+            <span>計算方法<Tip label="計算方法について"><Term name="2割特例" />は、売上の消費税の2割を納める特例です。令和9・10年分は3割特例になる見込みです。どちらも事前の届出は不要です。</Tip></span>
             <select value={taxMethod} onChange={(e) => setTaxMethod(e.target.value)}>
               <option value="SPECIAL_20">2割特例（〜令和8年分）</option>
               <option value="SPECIAL_30">3割特例（令和9・10年分）</option>
@@ -81,9 +82,9 @@ export default function Reports() {
       )}
 
       <div className="card">
-        <h2>試算表</h2>
+        <h2><Term name="試算表" /></h2>
         <table>
-          <thead><tr><th>区分</th><th>科目</th><th className="num">借方</th><th className="num">貸方</th><th className="num">残高</th></tr></thead>
+          <thead><tr><th>区分</th><th>科目</th><th className="num"><Term name="借方" /></th><th className="num"><Term name="貸方" /></th><th className="num">残高</th></tr></thead>
           <tbody>
             {tb.filter((r) => r.debit || r.credit).map((r) => (
               <tr key={r.accountId}>

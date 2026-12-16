@@ -5,6 +5,7 @@ import EmptyState from '../components/EmptyState'
 import Icon from '../components/Icon'
 import { useToast } from '../components/Toast'
 import YearSelect from './YearSelect'
+import { Term } from '../components/Term'
 
 const KIND_LABEL: Record<string, string> = { OPENING: '期首残高', HOUSEHOLD: '家事按分', DEPRECIATION: '減価償却' }
 
@@ -85,7 +86,7 @@ export default function JournalList() {
       <div className="page-head">
         <div>
           <h2>仕訳帳</h2>
-          <p>取引の一覧です。行を押すと訂正や証憑の確認ができます</p>
+          <p>登録した<Term name="仕訳" />の一覧です。行を押すと訂正や<Term name="証憑" />の確認ができます</p>
         </div>
         <Link className="button" to="/journal/new"><Icon name="plus" size={18} />仕訳を入力</Link>
       </div>
@@ -141,7 +142,7 @@ export default function JournalList() {
               <div className="table-wrap">
                 <table>
                   <thead>
-                    <tr><th>日付</th><th>取引先・摘要</th><th>借方</th><th>貸方</th><th className="num">金額</th><th></th><th></th></tr>
+                    <tr><th>日付</th><th>取引先・摘要</th><th><Term name="借方" /></th><th><Term name="貸方" /></th><th className="num">金額</th><th></th><th></th></tr>
                   </thead>
                   <tbody>
                     {list.map((e) => (
