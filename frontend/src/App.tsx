@@ -13,8 +13,15 @@ import Closing from './pages/Closing'
 import BlueReturn from './pages/BlueReturn'
 import Household from './pages/Household'
 import Guide from './pages/Guide'
+import CompanySettings from './pages/CompanySettings'
+import SystemAdmin from './pages/SystemAdmin'
+import Account from './pages/Account'
+import { useSession } from './session'
+import { ROLE_LABEL } from './api'
 
-const NAV: { to: string; label: string; icon: IconName; group: string }[] = [
+type Visibility = 'all' | 'superAdmin'
+
+const NAV: { to: string; label: string; icon: IconName; group: string; show?: Visibility }[] = [
   { to: '/', label: 'ホーム', icon: 'home', group: '日々の記帳' },
   { to: '/new', label: '取引登録', icon: 'plus', group: '日々の記帳' },
   { to: '/journal', label: '仕訳帳', icon: 'list', group: '日々の記帳' },
@@ -24,19 +31,59 @@ const NAV: { to: string; label: string; icon: IconName; group: string }[] = [
   { to: '/household', label: '家事按分', icon: 'pie', group: '決算・申告' },
   { to: '/closing', label: '決算', icon: 'calc', group: '決算・申告' },
   { to: '/statement', label: '決算書', icon: 'doc', group: '決算・申告' },
+  { to: '/company', label: '会社とメンバー', icon: 'users', group: '設定' },
+  { to: '/admin', label: 'システム管理', icon: 'shield', group: '設定', show: 'superAdmin' },
+  { to: '/account', label: 'アカウント', icon: 'user', group: '設定' },
   { to: '/guide', label: '用語とつかい方', icon: 'help', group: 'ヘルプ' },
 ]
+
+/** 開いている会社の表示と切り替え（複数の会社を使える人だけ選べる） */
+function CompanySwitcher() {
+  const { me, company, switchCompany } = useSession()
+  if (!company) return null
+  return (
+    <div className="company-switcher">
+      <Icon name="building" size={18} />
+      {me.companies.length > 1 ? (
+        <select value={company.id} onChange={(e) => switchCompany(Number(e.target.value))} aria-label="開く会社">
+          {me.companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+      ) : (
+        <span className="company-name">{company.name}</span>
+      )}
+      <span className="company-role">{company.member ? ROLE_LABEL[company.role] : 'システム管理者'}</span>
+    </div>
+  )
+}
+
+/** 開ける会社がないとき */
+function NoCompany() {
+  const { me } = useSession()
+  return (
+    <div className="card">
+      <h2>開ける会社がありません</h2>
+      {me.user.superAdmin ? (
+        <p>「<NavLink to="/admin">システム管理</NavLink>」で会社を登録してください。</p>
+      ) : (
+        <p>まだどの会社のメンバーにもなっていません。会社の管理者に、あなたのログインID（{me.user.loginId}）を伝えて追加してもらってください。</p>
+      )}
+    </div>
+  )
+}
 
 const TITLES: Record<string, string> = Object.fromEntries(NAV.map((n) => [n.to, n.label]))
 
 function SideNav({ onNavigate }: { onNavigate?: () => void }) {
-  const groups = [...new Set(NAV.map((n) => n.group))]
+  const { me } = useSession()
+  const items = NAV.filter((n) => n.show !== 'superAdmin' || me.user.superAdmin)
+  const groups = [...new Set(items.map((n) => n.group))]
   return (
     <nav className="side-nav">
+      <CompanySwitcher />
       {groups.map((g) => (
         <div key={g} className="nav-group">
           <div className="nav-group-label">{g}</div>
-          {NAV.filter((n) => n.group === g).map((n) => (
+          {items.filter((n) => n.group === g).map((n) => (
             <NavLink key={n.to} to={n.to} end={n.to === '/'} onClick={onNavigate}>
               <Icon name={n.icon} />
               <span>{n.label}</span>
@@ -51,6 +98,7 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
 export default function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const location = useLocation()
+  const { company } = useSession()
   const title = location.pathname.startsWith('/journal/') ? '仕訳' : TITLES[location.pathname] ?? '青色経理'
 
   useEffect(() => {
@@ -71,10 +119,12 @@ export default function App() {
         <header className="topbar">
           <span className="brand-mark small">青</span>
           <h1>{title}</h1>
+          {company && <span className="topbar-company">{company.name}</span>}
         </header>
 
-        <main className="content">
-          <Routes>
+        {/* 会社を切り替えたら、前の会社のデータを持った画面を作り直す */}
+        <main className="content" key={company?.id ?? 0}>
+          {company ? <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/new" element={<TransactionForm />} />
             <Route path="/journal" element={<JournalList />} />
@@ -87,7 +137,15 @@ export default function App() {
             <Route path="/statement" element={<BlueReturn />} />
             <Route path="/household" element={<Household />} />
             <Route path="/guide" element={<Guide />} />
-          </Routes>
+            <Route path="/company" element={<CompanySettings />} />
+            <Route path="/admin" element={<SystemAdmin />} />
+            <Route path="/account" element={<Account />} />
+          </Routes> : <Routes>
+            <Route path="/admin" element={<SystemAdmin />} />
+            <Route path="/account" element={<Account />} />
+            <Route path="/guide" element={<Guide />} />
+            <Route path="*" element={<NoCompany />} />
+          </Routes>}
         </main>
 
         {/* スマホ: よく使う画面を親指の届く下部に。登録は中央の大きいボタン */}

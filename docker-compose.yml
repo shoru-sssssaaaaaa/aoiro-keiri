@@ -18,8 +18,11 @@ services:
       DB_URL: jdbc:postgresql://db:5432/keiri
       DB_USER: keiri
       DB_PASSWORD: ${DB_PASSWORD:-keiri}
-      APP_USERNAME: ${APP_USERNAME:?APP_USERNAME を .env に設定してください}
-      APP_PASSWORD: ${APP_PASSWORD:?APP_PASSWORD を .env に設定してください}
+      # 最初の起動（ユーザーが1人もいないとき）だけ、このIDとパスワードでシステム管理者を作る
+      APP_USERNAME: ${APP_USERNAME:-}
+      APP_PASSWORD: ${APP_PASSWORD:-}
+      # HTTPS で公開するときは true（ログインの Cookie を HTTPS だけで送る）
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       AI_MODEL: ${AI_MODEL:-}
     volumes:
