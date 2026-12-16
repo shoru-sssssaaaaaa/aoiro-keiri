@@ -50,24 +50,27 @@ object Passwords {
     fun sha256(s: String): String = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 }
 
-/** 同じログインIDへの連続失敗を一時的に止める（総当たり対策。サーバー再起動で消える） */
-class LoginThrottle(private val maxFailures: Int = 10, private val windowMillis: Long = 15 * 60 * 1000, private val clock: () -> Long = System::currentTimeMillis) {
-    private val failures = java.util.concurrent.ConcurrentHashMap<String, MutableList<Long>>()
+/**
+ * 総当たり対策。キー（接続元とログインIDなど）ごとに、一定時間内の試行回数を数えて止める。
+ * 試行は確認の「前」に数えるので、同時に大量に送られても上限を超えて試せない。成功したら消す。サーバー再起動で消える。
+ */
+class LoginThrottle(private val maxAttempts: Int = 10, private val windowMillis: Long = 15 * 60 * 1000, private val clock: () -> Long = System::currentTimeMillis) {
+    private val attempts = HashMap<String, ArrayDeque<Long>>()
 
-    fun isLocked(key: String): Boolean = recent(key).size >= maxFailures
-
-    fun fail(key: String) {
-        val list = failures.computeIfAbsent(key) { mutableListOf() }
-        synchronized(list) { list.add(clock()) }
-        if (failures.size > 10_000) failures.keys.toList().forEach { if (recent(it).isEmpty()) failures.remove(it) }
-    }
-
-    fun succeed(key: String) {
-        failures.remove(key)
-    }
-
-    private fun recent(key: String): List<Long> {
+    /** 試行を1回数える。上限に達していたら数えずに false */
+    @Synchronized
+    fun tryAcquire(key: String): Boolean {
         val now = clock()
-        return failures[key]?.let { list -> synchronized(list) { list.removeAll { now - it > windowMillis }; list.toList() } } ?: emptyList()
+        if (attempts.size > 10_000) attempts.values.removeIf { q -> q.removeIf { now - it > windowMillis }; q.isEmpty() }
+        val q = attempts.getOrPut(key) { ArrayDeque() }
+        q.removeIf { now - it > windowMillis }
+        if (q.size >= maxAttempts) return false
+        q.addLast(now)
+        return true
+    }
+
+    @Synchronized
+    fun succeed(key: String) {
+        attempts.remove(key)
     }
 }

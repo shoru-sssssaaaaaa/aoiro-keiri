@@ -55,9 +55,9 @@ export default function CompanySettings() {
     } catch (err) {
       const message = (err as Error).message
       // いないユーザーなら、新しく作るための欄を出す
-      if (!needsNewUser && message.includes('ユーザーはいません')) {
+      if (!needsNewUser && message.includes('追加できません')) {
         setNeedsNewUser(true)
-        toast('info', 'このIDのユーザーはまだいません。名前と初期パスワードを入れると新しく作って追加します')
+        toast('info', 'このIDの人は追加できません（まだいないか、ほかの会社の人です）。新しく作るときは名前と初期パスワードを入れてください')
       } else {
         toast('error', message)
       }

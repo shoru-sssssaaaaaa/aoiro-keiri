@@ -110,19 +110,21 @@ fun Route.companyAdminOnly(build: Route.() -> Unit): Route =
 
 private val throttle = LoginThrottle()
 
+/** 接続元。nginx が付ける X-Real-IP（クライアントからの値は nginx が上書きする）、なければ直接の接続元 */
+private fun ApplicationCall.clientAddress(): String =
+    request.header("X-Real-IP")?.takeIf { it.isNotBlank() } ?: request.local.remoteAddress
+
 fun Route.authRoutes(s: Services, config: AppConfig) {
     post("/auth/login") {
         val req = call.receive<LoginRequest>()
-        val key = normalizeLoginId(req.loginId)
-        if (throttle.isLocked(key)) {
+        // 接続元ごとに数える（ほかの場所からの失敗で本人が締め出されないように）
+        val key = "${call.clientAddress()}|${normalizeLoginId(req.loginId)}"
+        if (!throttle.tryAcquire(key)) {
             call.respond(HttpStatusCode.TooManyRequests, jp.aoiro.keiri.ErrorResponse(listOf("ログインの失敗が続いたため、しばらく待ってからやり直してください")))
             return@post
         }
         val user = withContext(Dispatchers.IO) { s.users.authenticate(req.loginId, req.password) }
-        if (user == null) {
-            throttle.fail(key)
-            throw UnauthorizedException("ログインIDかパスワードが違います")
-        }
+        if (user == null) throw UnauthorizedException("ログインIDかパスワードが違います")
         throttle.succeed(key)
         val token = withContext(Dispatchers.IO) { s.users.createSession(user.id) }
         call.response.cookies.append(sessionCookie(token, config, maxAge = 180L * 24 * 3600))
@@ -149,7 +151,13 @@ private fun sessionCookie(value: String, config: AppConfig, maxAge: Long) = Cook
 fun Route.meRoutes(s: Services) {
     get("/me") { call.respond(Me(call.user, s.users.companiesFor(call.user))) }
     put("/me/password") {
+        val key = "password|${call.user.id}"
+        if (!throttle.tryAcquire(key)) {
+            call.respond(HttpStatusCode.TooManyRequests, jp.aoiro.keiri.ErrorResponse(listOf("失敗が続いたため、しばらく待ってからやり直してください")))
+            return@put
+        }
         s.users.changePassword(call.user.id, call.receive(), call.request.cookies[SESSION_COOKIE])
+        throttle.succeed(key)
         call.respond(HttpStatusCode.NoContent)
     }
 }
@@ -179,7 +187,7 @@ fun Route.companyAdminRoutes(s: Services) {
         put("/settings") { call.respond(s.companies.update(call.company.id, call.receive())) }
         route("/members") {
             get { call.respond(s.companies.members(call.company.id)) }
-            post { call.respond(HttpStatusCode.Created, s.companies.addMember(call.company.id, call.receive())) }
+            post { call.respond(HttpStatusCode.Created, s.companies.addMember(call.company.id, call.receive(), call.user)) }
             put("/{userId}") {
                 call.respond(s.companies.setRole(call.company.id, call.userIdParam(), call.receive<RoleUpdate>().role))
             }

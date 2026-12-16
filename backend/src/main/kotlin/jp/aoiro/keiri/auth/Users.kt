@@ -125,8 +125,10 @@ class UserRepository(private val db: Database, private val sessionIdle: Duration
         return get(id)!!
     }
 
-    /** 最初のシステム管理者。既存の会社（これまでの帳簿）の会社管理者にもする。パスワードの長さは起動時に警告だけ出す */
+    /** 最初のシステム管理者。既存の会社（これまでの帳簿）の会社管理者にもする */
     fun createBootstrapAdmin(loginId: String, password: String): User {
+        require(LOGIN_ID.matches(normalizeLoginId(loginId))) { "APP_USERNAME は3〜100文字の半角英数字と . _ @ + - にしてください" }
+        Passwords.requireStrong(password)
         val id = db.tx {
             val id = insertReturningId(
                 "insert into users (login_id, display_name, password_hash, is_super_admin) values (?, ?, ?, true)",
@@ -149,6 +151,19 @@ class UserRepository(private val db: Database, private val sessionIdle: Duration
             if (current.superAdmin && current.active && !(superAdmin && active)) {
                 val others = query("select count(*) from users where is_super_admin and active and id <> ?", id) { it.getInt(1) }.single()
                 if (others == 0) throw ConflictException("システム管理者が1人もいなくなるため変更できません")
+            }
+            if (current.active && !active) {
+                val orphaned = query(
+                    """select c.name from company_members m join companies c on c.id = m.company_id
+                       where m.user_id = ? and m.role = 'ADMIN'
+                         and not exists (select 1 from company_members o join users u on u.id = o.user_id
+                                         where o.company_id = m.company_id and o.role = 'ADMIN' and o.user_id <> m.user_id and u.active)
+                       order by c.id""",
+                    id,
+                ) { it.getString(1) }
+                if (orphaned.isNotEmpty()) {
+                    throw ConflictException("「${orphaned.joinToString("」「")}」の会社管理者がいなくなるため無効にできません。先に別の人を会社管理者にしてください")
+                }
             }
             val name = change.displayName?.trim()?.also { require(it.isNotEmpty()) { "名前を入力してください" } } ?: current.displayName
             update(
@@ -215,7 +230,7 @@ class UserRepository(private val db: Database, private val sessionIdle: Duration
                 """select c.id, c.name, m.role from companies c
                    left join company_members m on m.company_id = c.id and m.user_id = ? order by c.id""",
                 user.id,
-            ) { CompanyAccess(it.getInt(1), it.getString(2), it.getString(3)?.let(Role::valueOf) ?: Role.ADMIN, it.getString(3) != null) }
+            ) { CompanyAccess(it.getInt(1), it.getString(2), Role.ADMIN, it.getString(3) != null) }
         } else {
             query(
                 """select c.id, c.name, m.role from companies c
@@ -225,14 +240,15 @@ class UserRepository(private val db: Database, private val sessionIdle: Duration
         }
     }
 
-    /** その会社での権限。開けない会社なら null */
+    /** その会社での権限。開けない会社なら null。システム管理者はメンバーとしての権限に関係なく会社管理者として扱う */
     fun roleIn(user: User, companyId: Int): Role? = db.read {
         val exists = query("select 1 from companies where id = ?", companyId) { true }.isNotEmpty()
         if (!exists) return@read null
+        if (user.superAdmin) return@read Role.ADMIN
         val role = query("select role from company_members where company_id = ? and user_id = ?", companyId, user.id) {
             Role.valueOf(it.getString(1))
         }.singleOrNull()
-        role ?: if (user.superAdmin) Role.ADMIN else null
+        role
     }
 
     private fun Connection.lockUsers() {
@@ -284,12 +300,16 @@ class CompanyRepository(private val db: Database, private val users: UserReposit
         ) { Member(it.getInt(1), it.getString(2), it.getString(3), Role.valueOf(it.getString(4)), it.getBoolean(5)) }
     }
 
-    /** メンバーを追加（既にメンバーなら権限を変える）。ユーザーがいなければ作る */
-    fun addMember(companyId: Int, input: AddMemberInput): Member {
-        val existing = users.findByLoginId(input.loginId)
+    /**
+     * メンバーを追加（既にメンバーなら権限を変える）。ユーザーがいなければ作る。
+     * 既存のユーザーを加えられるのは、システム管理者か、そのユーザーが自分が会社管理者を務める別の会社のメンバーのとき
+     * （他社の人を勝手に加えたり、ログインIDの有無を調べたりできないように）
+     */
+    fun addMember(companyId: Int, input: AddMemberInput, actor: User): Member {
+        val existing = users.findByLoginId(input.loginId)?.takeIf { it.active && canAttach(actor, it) }
         val user = existing ?: run {
             require(!input.displayName.isNullOrBlank() && !input.password.isNullOrEmpty()) {
-                "ログインID「${normalizeLoginId(input.loginId)}」のユーザーはいません。新しく作るときは名前と初期パスワードも入力してください"
+                "ログインID「${normalizeLoginId(input.loginId)}」の人は追加できません。新しく作るときは名前と初期パスワードも入力してください"
             }
             users.create(NewUserInput(input.loginId, input.displayName, input.password))
         }
@@ -321,6 +341,14 @@ class CompanyRepository(private val db: Database, private val users: UserReposit
         val current = currentRole(companyId, userId) ?: throw NotFoundException("この会社のメンバーではありません")
         if (current == Role.ADMIN) requireAnotherAdmin(companyId, userId)
         update("delete from company_members where company_id = ? and user_id = ?", companyId, userId)
+    }
+
+    private fun canAttach(actor: User, user: User): Boolean = actor.superAdmin || db.read {
+        query(
+            """select 1 from company_members mine join company_members theirs on theirs.company_id = mine.company_id
+               where mine.user_id = ? and mine.role = 'ADMIN' and theirs.user_id = ? limit 1""",
+            actor.id, user.id,
+        ) { true }.isNotEmpty()
     }
 
     private fun Connection.currentRole(companyId: Int, userId: Int): Role? =

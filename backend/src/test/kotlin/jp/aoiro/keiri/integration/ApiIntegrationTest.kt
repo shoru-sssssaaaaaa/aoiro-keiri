@@ -37,7 +37,7 @@ class ApiIntegrationTest {
     private val url = System.getenv("TEST_DB_URL") ?: "jdbc:postgresql://localhost:5432/keiri_test"
     private val user = System.getenv("TEST_DB_USER") ?: "keiri"
     private val password = System.getenv("TEST_DB_PASSWORD") ?: "keiri"
-    /** ログイン済みのクライアント（最初のシステム管理者 u）。各テストの app { } の中で使う */
+    /** ログイン済みのクライアント（最初のシステム管理者 admin）。各テストの app { } の中で使う */
     private lateinit var http: HttpClient
 
     @BeforeTest
@@ -53,8 +53,8 @@ class ApiIntegrationTest {
         val db = Database.connect(url, user, password)
         try {
             testApplication {
-                application { module(Services(db, LocalFileStorage(Files.createTempDirectory("receipts")), analyzer, returnAnalyzer), AppConfig("u", "p")) }
-                http = login("u", "p")
+                application { module(Services(db, LocalFileStorage(Files.createTempDirectory("receipts")), analyzer, returnAnalyzer), AppConfig("admin", "admin-password")) }
+                http = login("admin", "admin-password")
                 block()
             }
         } finally {
@@ -105,8 +105,8 @@ class ApiIntegrationTest {
         assertEquals(HttpStatusCode.Unauthorized, client.get("/api/companies/1/accounts").status)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/api/me").status)
         assertEquals(HttpStatusCode.OK, client.get("/health").status)
-        login("u", "wrong", HttpStatusCode.Unauthorized)
-        login("nobody", "p", HttpStatusCode.Unauthorized)
+        login("admin", "wrong", HttpStatusCode.Unauthorized)
+        login("nobody", "admin-password", HttpStatusCode.Unauthorized)
         // 最初のシステム管理者は既存の会社（id 1）の会社管理者になっている
         val me = get("/api/me").obj
         assertEquals(true, me.getValue("user").obj.getValue("superAdmin").jsonPrimitive.boolean)
@@ -154,7 +154,7 @@ class ApiIntegrationTest {
         send(HttpMethod.Post, "$c2/closing/2026/household", "", HttpStatusCode.BadRequest, keiri)
         assertEquals(HttpStatusCode.Forbidden, status("$c2/members", keiri))
         send(HttpMethod.Put, "$c2/settings", """{"name":"乗っ取り"}""", HttpStatusCode.Forbidden, keiri)
-        send(HttpMethod.Post, "$c2/members", """{"loginId":"u","role":"ADMIN"}""", HttpStatusCode.Forbidden, keiri)
+        send(HttpMethod.Post, "$c2/members", """{"loginId":"admin","role":"ADMIN"}""", HttpStatusCode.Forbidden, keiri)
         assertEquals("副業（デザイン）", get("$c2/settings", keiri).obj.getValue("name").jsonPrimitive.content)
 
         // 帳簿は会社ごとに分かれる。他の会社の仕訳は ID を指定しても見えない
@@ -181,8 +181,16 @@ class ApiIntegrationTest {
         assertEquals(HttpStatusCode.NotFound, status("/api/companies/1/receipts/$receiptId/file"))
         assertEquals(true, get("/api/companies/1/receipts").jsonArray.isEmpty())
 
-        // システム管理者はメンバーでない会社も管理できる
-        assertEquals(2, get("$c2/members").jsonArray.size)
+        // 会社管理者は、ほかの会社の人（自分と同じ会社にいない人）を加えられない
+        send(HttpMethod.Post, "$c2/members", """{"loginId":"admin","role":"ACCOUNTANT"}""", HttpStatusCode.BadRequest, boss)
+        // システム管理者は、経理担当として加えられていても会社管理者として扱う
+        val adminId = get("/api/me").obj.getValue("user").obj.getValue("id").jsonPrimitive.int
+        send(HttpMethod.Post, "$c2/members", """{"loginId":"admin","role":"ACCOUNTANT"}""", HttpStatusCode.Created)
+        assertEquals(3, get("$c2/members").jsonArray.size)
+        assertEquals("ADMIN", get("/api/me").obj.getValue("companies").jsonArray.first { it.obj.getValue("id").jsonPrimitive.int == company2 }.obj.getValue("role").jsonPrimitive.content)
+        send(HttpMethod.Delete, "$c2/members/$adminId", "", HttpStatusCode.NoContent, boss)
+        // 唯一の会社管理者は無効にできない
+        send(HttpMethod.Put, "/api/admin/users/$bossId", """{"active":false}""", HttpStatusCode.Conflict)
         // 無効にしたユーザーはすぐに使えなくなる
         val keiriId = get("/api/admin/users").jsonArray.first { it.obj.getValue("loginId").jsonPrimitive.content == "keiri2" }.obj.getValue("id").jsonPrimitive.int
         send(HttpMethod.Put, "/api/admin/users/$keiriId", """{"active":false}""", HttpStatusCode.OK)

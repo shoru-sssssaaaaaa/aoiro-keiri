@@ -54,8 +54,12 @@ class Services(
             log.warn("ユーザーがいません。APP_USERNAME と APP_PASSWORD を設定して起動すると、システム管理者が作られます")
             return
         }
-        if (password.length < Passwords.MIN_LENGTH) log.warn("APP_PASSWORD が短すぎます。ログイン後に「パスワード変更」で${Passwords.MIN_LENGTH}文字以上に変えてください")
-        users.createBootstrapAdmin(loginId, password)
+        try {
+            users.createBootstrapAdmin(loginId, password)
+        } catch (e: IllegalArgumentException) {
+            log.error("システム管理者を作れませんでした: ${e.message}（.env を直して再起動してください）")
+            return
+        }
         log.info("システム管理者「{}」を作成し、既存の会社の会社管理者にしました", normalizeLoginId(loginId))
     }
 }
