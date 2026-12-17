@@ -11,6 +11,7 @@
 - 経理の用語にツールチップ、画面ごとの「この画面でやること」、用語集「用語とつかい方」を追加
 - 家事按分を専用画面に。按分ルール（科目全体、または取引先・摘要のキーワードごと）、広さ・時間から割合を計算する「かんたん設定」、前年の決算書から按分ルールを読み込む機能（AI）
 - 科目ごとの事業割合（`accounts.business_ratio`）は按分ルールに移行（DB マイグレーション V5）
+- Google Cloud へのデプロイ一式（`deploy/gcp/`、手順は `docs/deploy-gcp.md`）。無料枠の e2-micro VM ＋ Tailscale、毎晩とデプロイ直前に Cloud Storage へバックアップ。main へのマージで本番用イメージを ghcr.io に作る（`.github/workflows/images.yml`）
 
 ## 1.0.0（2026-12-14）
 
