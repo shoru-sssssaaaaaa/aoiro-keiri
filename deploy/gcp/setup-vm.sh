@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# VM の初期設定（最初に1回だけ、VM の中で実行）:
+#   sudo git clone https://github.com/shoru-sssssaaaaaa/aoiro-keiri.git /opt/aoiro-keiri
+#   sudo BACKUP_BUCKET=バケット名 APP_USERNAME=ログインID /opt/aoiro-keiri/deploy/gcp/setup-vm.sh
+# やること: スワップ、OS の自動更新、Docker、Tailscale（HTTPS で中継）、.env 作成、毎晩のバックアップ、初回起動
+set -euo pipefail
+
+if [[ $EUID -ne 0 ]]; then echo "sudo で実行してください" >&2; exit 1; fi
+: "${BACKUP_BUCKET:?BACKUP_BUCKET=（create-infra.sh で作ったバケット名）を指定してください}"
+APP_USERNAME="${APP_USERNAME:-shota}"
+KEIRI_HOME=/srv/keiri
+HERE="$(cd "$(dirname "$0")" && pwd)"
+
+echo "== タイムゾーンを日本時間に（cron とバックアップのファイル名のため）"
+timedatectl set-timezone Asia/Tokyo
+
+echo "== スワップ 2GB（メモリ1GB の VM で Java と PostgreSQL を動かすため）"
+if [[ ! -f /swapfile ]]; then
+  fallocate -l 2G /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  echo 'vm.swappiness=10' > /etc/sysctl.d/99-keiri-swap.conf
+  sysctl -p /etc/sysctl.d/99-keiri-swap.conf
+fi
+
+echo "== OS のセキュリティ更新を自動で入れる"
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl gnupg git unattended-upgrades
+dpkg-reconfigure -f noninteractive unattended-upgrades
+
+echo "== Docker"
+if ! command -v docker > /dev/null; then
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+  chmod a+r /etc/apt/keyrings/docker.asc
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+    > /etc/apt/sources.list.d/docker.list
+  apt-get update
+  DEBIAN_FRONTEND=noninteractive apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+fi
+systemctl enable --now docker
+
+echo "== データの置き場所とアプリの設定（$KEIRI_HOME）"
+mkdir -p "$KEIRI_HOME/data/postgres" "$KEIRI_HOME/data/receipts" "$KEIRI_HOME/backups"
+chmod 700 "$KEIRI_HOME"
+if [[ ! -f "$KEIRI_HOME/.env" ]]; then
+  app_password="$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-20)"
+  sed -e "s|^APP_USERNAME=.*|APP_USERNAME=$APP_USERNAME|" \
+      -e "s|^APP_PASSWORD=.*|APP_PASSWORD=$app_password|" \
+      -e "s|^DB_PASSWORD=.*|DB_PASSWORD=$(openssl rand -hex 24)|" \
+      -e "s|^BACKUP_BUCKET=.*|BACKUP_BUCKET=$BACKUP_BUCKET|" \
+      "$HERE/env.example" > "$KEIRI_HOME/.env"
+  chmod 600 "$KEIRI_HOME/.env"
+  echo
+  echo "  最初のシステム管理者: ID=$APP_USERNAME  パスワード=$app_password"
+  echo "  （ログイン後、画面の「アカウント」で自分のパスワードに変えてください）"
+  echo
+fi
+
+echo "== 毎晩 3:00 のバックアップ"
+cat > /etc/cron.d/keiri-backup <<CRON
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+0 3 * * * root $HERE/backup-to-gcs.sh >> /var/log/keiri-backup.log 2>&1
+CRON
+cat > /etc/logrotate.d/keiri-backup <<'ROT'
+/var/log/keiri-backup.log {
+    monthly
+    rotate 12
+    compress
+    missingok
+    notifempty
+}
+ROT
+systemctl restart cron
+
+echo "== Tailscale（表示される URL を開いて、自分の Tailscale アカウントでこの VM を登録してください）"
+if ! command -v tailscale > /dev/null; then
+  curl -fsSL https://tailscale.com/install.sh | sh
+fi
+tailscale up --hostname=keiri
+# tailnet の中だけに HTTPS で公開する（インターネットには出ない。Funnel は使わない）
+tailscale serve --bg --https=443 http://127.0.0.1:8000
+
+echo "== アプリの初回起動"
+KEIRI_UPDATED=1 "$HERE/deploy.sh"
+
+cat <<MSG
+
+完了しました。Tailscale を入れた PC・スマホのブラウザで次の URL を開いてください:
+  $(tailscale serve status 2>/dev/null | grep -o 'https://[^ ]*' | head -1)
+MSG

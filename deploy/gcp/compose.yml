@@ -1,0 +1,73 @@
+# Google Cloud の VM（e2-micro, メモリ1GB）で動かすための本番用 compose。
+# - イメージは GitHub Actions が作ったもの（ghcr.io）を使い、VM 上ではビルドしない
+# - 帳簿 DB と証憑は永続ディスク上のフォルダ（${DATA_DIR}）に置く。コンテナを作り直しても消えない
+# - アプリは 127.0.0.1:8000 だけで待ち受け、Tailscale（tailscale serve）が HTTPS で中継する
+# 使い方は docs/deploy-gcp.md を参照。直接 docker compose を叩かず deploy.sh を使うこと
+name: keiri
+
+services:
+  db:
+    image: postgres:16
+    restart: always
+    environment:
+      POSTGRES_DB: keiri
+      POSTGRES_USER: keiri
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD を .env に設定してください}
+    # メモリ1GBの VM 向けに小さめにする（アクセスは2人なので十分）
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - max_connections=20
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - effective_cache_size=256MB
+    volumes:
+      - ${DATA_DIR:-/srv/keiri/data}/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keiri -d keiri"]
+      interval: 10s
+      retries: 10
+    mem_limit: 256m
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  backend:
+    image: ${IMAGE_PREFIX:-ghcr.io/shoru-sssssaaaaaa/aoiro-keiri}-backend:${IMAGE_TAG:-latest}
+    restart: always
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/keiri
+      DB_USER: keiri
+      DB_PASSWORD: ${DB_PASSWORD}
+      APP_USERNAME: ${APP_USERNAME:-}
+      APP_PASSWORD: ${APP_PASSWORD:-}
+      # Tailscale の HTTPS 経由で使うので Cookie は HTTPS だけで送る
+      COOKIE_SECURE: "true"
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
+      # Java のメモリ上限（VM のメモリが1GBのため）
+      JAVA_OPTS: -Xmx256m -Xss512k -XX:MaxMetaspaceSize=128m -XX:+UseSerialGC
+    volumes:
+      - ${DATA_DIR:-/srv/keiri/data}/receipts:/data/receipts
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 480m
+    logging: *logging
+
+  frontend:
+    image: ${IMAGE_PREFIX:-ghcr.io/shoru-sssssaaaaaa/aoiro-keiri}-frontend:${IMAGE_TAG:-latest}
+    restart: always
+    ports:
+      - "127.0.0.1:8000:80"
+    depends_on:
+      - backend
+    mem_limit: 64m
+    logging: *logging

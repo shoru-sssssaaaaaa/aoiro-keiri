@@ -13,6 +13,8 @@ cp .env.example .env   # APP_USERNAME / APP_PASSWORD（最初のシステム管�
 docker compose up -d --build
 ```
 
+Google Cloud（無料枠の VM ＋ Tailscale、月600円ほど）で動かす手順は [docs/deploy-gcp.md](docs/deploy-gcp.md) を参照してください。
+
 同じ PC のブラウザで http://localhost:8000 を開き、`.env` の `APP_USERNAME` と `APP_PASSWORD` でログインします。この ID（3文字以上の半角英数字）とパスワード（10文字以上）は最初の起動時に「システム管理者」として作られます（以後 `.env` を変えてもパスワードは変わりません。パスワードは画面の「アカウント」で変更します）。
 
 ## 複数の会社とユーザー
