@@ -128,6 +128,8 @@ https://github.com/shoru-sssssaaaaaa/aoiro-keiri/settings/secrets/actions を開
 - **更新**: PR を main にマージするだけです。CI と同じ main のコミットのイメージが、そのまま VM に入ります。
 - **設定の変更**（API キーを入れる・モデルを変えるなど）: GitHub の Secrets / Variables を変えてから、Actions →「Deploy」→「Run workflow」を押します。VM の `/srv/keiri/.env` はデプロイのたびに GitHub の値で書き出されるので、VM で手で直しても上書きされます。
 - **前の版に戻す**: Actions →「Deploy」→「Run workflow」で、戻したいコミットの SHA（GitHub のコミット一覧の英数字40桁）を入れて実行します。最新に戻すときは SHA を空にして実行します。
+  - 戻せるのは main に入ったコミットで、イメージが作られたもの（Images が成功したもの）だけです。PR のコミットなどは受け付けません。
+  - 戻るのはアプリ（イメージ）だけで、VM のスクリプトは main の最新のままです。DB のスキーマは戻らないので、新しい版で DB が変わった後に古い版へ戻すと動かないことがあります。その場合はバックアップからの復元（手順6）と組み合わせます。
 
 **データは消えません。** 理由:
 
@@ -137,11 +139,13 @@ https://github.com/shoru-sssssaaaaaa/aoiro-keiri/settings/secrets/actions を開
 - DB のパスワードは最初のデプロイで VM が作り、以後は変えません（GitHub には置きません）。
 - DB のスキーマは起動時に Flyway が自動で更新します（データを残したまま列やテーブルを追加します）。
 
-VM に入って手でデプロイし直す（今の `.env` の版を起動し直す）こともできます。
+VM に入って手でデプロイし直す（今の `.env` の版を起動し直す）こともできます。イメージは非公開なので、先に ghcr.io にログインします（ユーザー名は GitHub のユーザー名、パスワードは `read:packages` 権限だけの Personal access token (classic)）。通常は「Run workflow」で足ります。
 
 ```sh
 gcloud compute ssh keiri --zone=us-west1-b --tunnel-through-iap
+sudo docker login ghcr.io
 sudo /opt/aoiro-keiri/deploy/gcp/deploy.sh
+sudo docker logout ghcr.io
 ```
 
 ## 6. バックアップの確認と復元

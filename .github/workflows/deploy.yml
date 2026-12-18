@@ -3,7 +3,8 @@ name: Deploy
 # main にマージ → Images ワークフローがイメージを作る → 成功したらこのワークフローが Google Cloud の VM に入れる。
 # 必要な値はすべて GitHub の Settings → Secrets and variables → Actions に置く（docs/deploy-gcp.md）。
 # 変数 GCP_PROJECT_ID が未設定のあいだは何もしない（スキップ）。
-# 前の版に戻すとき: Actions →「Deploy」→「Run workflow」で、戻したいコミットの SHA を入れて実行する。
+# 前の版に戻すとき: Actions →「Deploy」→「Run workflow」で、戻したいコミットの SHA を入れて実行する
+# （main に入ったコミットだけ。スクリプトは main の最新のまま、イメージだけその版にする）。
 on:
   workflow_run:
     workflows: [Images]
@@ -70,7 +71,9 @@ jobs:
           SH
           chmod +x "$RUNNER_TEMP/ssh.sh"
 
-      - name: VM のスクリプトをこの版にする
+      # VM で動かすスクリプトは常に main の最新を使う（古い版に戻すときも、入れ替えるのはイメージだけ）。
+      # 指定された SHA は main に入ったコミットのときだけ受け付ける（PR やフォークのコミットは不可）
+      - name: VM のスクリプトを main の最新にし、版を確かめる
         env:
           SHA: ${{ steps.sha.outputs.sha }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
@@ -82,9 +85,13 @@ jobs:
             apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git > /dev/null
           fi
           [[ -d "$dir/.git" ]] || git clone --quiet "$repo_url" "$dir"
-          git -C "$dir" fetch --quiet origin "$sha"
-          git -C "$dir" checkout --quiet --force --detach FETCH_HEAD
-          echo "VM のスクリプト: $(git -C "$dir" rev-parse HEAD)"
+          git -C "$dir" fetch --quiet origin main
+          if ! git -C "$dir" merge-base --is-ancestor "$sha" origin/main 2> /dev/null; then
+            echo "$sha は main に入ったコミットではありません" >&2
+            exit 1
+          fi
+          git -C "$dir" checkout --quiet --force --detach origin/main
+          echo "VM のスクリプト: $(git -C "$dir" rev-parse HEAD) / デプロイするイメージ: $sha"
           SH
 
       - name: 設定を渡してデプロイ（デプロイ直前に自動バックアップ）

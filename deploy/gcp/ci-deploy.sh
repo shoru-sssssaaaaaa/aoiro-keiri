@@ -86,8 +86,11 @@ if [[ "$(cat "$KEIRI_HOME/.setup-version" 2>/dev/null || true)" != "$SETUP_VERSI
     ts_key_file="$(mktemp)"
     printf '%s' "${in[TAILSCALE_AUTHKEY]}" > "$ts_key_file"
   fi
+  # setup-vm.sh が失敗してもキーのファイルを残さない
+  trap 'rm -f "$ts_key_file"' EXIT
   TS_AUTHKEY_FILE="$ts_key_file" NO_DEPLOY=1 "$HERE/setup-vm.sh"
-  [[ -n "$ts_key_file" ]] && rm -f "$ts_key_file"
+  rm -f "$ts_key_file"
+  trap - EXIT
 fi
 
 # 3. デプロイ。ghcr.io へのログインはこの実行の間だけ
@@ -100,5 +103,6 @@ fi
 
 if command -v tailscale > /dev/null; then
   url="$(tailscale serve status 2>/dev/null | grep -o 'https://[^ ]*' | head -1 || true)"
-  [[ -n "$url" ]] && echo "アプリの URL（Tailscale を入れた端末から）: $url"
+  if [[ -n "$url" ]]; then echo "アプリの URL（Tailscale を入れた端末から）: $url"; fi
 fi
+exit 0

@@ -32,11 +32,14 @@ echo "== デプロイ用サービスアカウント"
 if ! gcloud iam service-accounts describe "$DEPLOYER" > /dev/null 2>&1; then
   gcloud iam service-accounts create "$DEPLOYER_NAME" --display-name="keiri GitHub Actions deployer"
 fi
-# VM を探す（viewer）、IAP のトンネルを通る、OS Login で sudo できるユーザーとして入る
-for role in roles/compute.viewer roles/iap.tunnelResourceAccessor roles/compute.osAdminLogin; do
+# VM を探す（viewer）、IAP のトンネルを通る
+for role in roles/compute.viewer roles/iap.tunnelResourceAccessor; do
   gcloud projects add-iam-policy-binding "$PROJECT_ID" \
     --member="serviceAccount:$DEPLOYER" --role="$role" --condition=None > /dev/null
 done
+# OS Login で sudo できるユーザーとして入れるのは、この VM だけ（プロジェクトのほかの VM には入れない）
+gcloud compute instances add-iam-policy-binding "$VM" --zone="$ZONE" \
+  --member="serviceAccount:$DEPLOYER" --role=roles/compute.osAdminLogin > /dev/null
 # サービスアカウント付きの VM に OS Login で入るのに必要
 gcloud iam service-accounts add-iam-policy-binding "$VM_SA" \
   --member="serviceAccount:$DEPLOYER" --role=roles/iam.serviceAccountUser > /dev/null
