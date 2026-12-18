@@ -61,8 +61,15 @@ export default function CameraCapture({ onCapture, onClose }: { onCapture: (file
         audio: false,
       })
     open(deviceId)
-      // 前回選んだカメラが外されていたら、既定のカメラで開き直す
-      .catch((err) => (deviceId && err instanceof DOMException && (err.name === 'NotFoundError' || err.name === 'OverconstrainedError') ? open('') : Promise.reject(err)))
+      // 選んだカメラが外されている・使用中などで開けなければ、既定のカメラで開き直す（許可がないときは同じなので除く）
+      .then((stream) => {
+        if (deviceId) localStorage.setItem(CAMERA_KEY, deviceId)
+        return stream
+      }, (err) => {
+        if (!deviceId || (err instanceof DOMException && err.name === 'NotAllowedError')) return Promise.reject(err)
+        localStorage.removeItem(CAMERA_KEY)
+        return open('')
+      })
       .then(async (stream) => {
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop())
@@ -81,7 +88,12 @@ export default function CameraCapture({ onCapture, onClose }: { onCapture: (file
         if (!cancelled) setDevices(list.filter((d) => d.kind === 'videoinput'))
       })
       .catch((err) => {
-        if (!cancelled) setPhase({ kind: 'error', message: cameraErrorText(err) })
+        if (cancelled) return
+        setPhase({ kind: 'error', message: cameraErrorText(err) })
+        // 別のカメラなら使えるかもしれないので、選べるようにする
+        void navigator.mediaDevices.enumerateDevices().then((list) => {
+          if (!cancelled) setDevices(list.filter((d) => d.kind === 'videoinput' && d.deviceId))
+        }, () => undefined)
       })
     return () => {
       cancelled = true
@@ -135,7 +147,6 @@ export default function CameraCapture({ onCapture, onClose }: { onCapture: (file
   }
 
   const chooseDevice = (id: string) => {
-    localStorage.setItem(CAMERA_KEY, id)
     setPhase({ kind: 'starting' })
     setDeviceId(id)
   }
@@ -171,6 +182,11 @@ export default function CameraCapture({ onCapture, onClose }: { onCapture: (file
           </>
         ) : phase.kind === 'error' ? (
           <div className="row camera-actions">
+            {devices.length > 1 && (
+              <select aria-label="使うカメラ" value={activeId || deviceId} onChange={(e) => chooseDevice(e.target.value)}>
+                {devices.map((d, i) => <option key={d.deviceId} value={d.deviceId}>{d.label || `カメラ ${i + 1}`}</option>)}
+              </select>
+            )}
             <button type="button" className="secondary big" onClick={onClose}>閉じる</button>
             <button type="button" className="big" onClick={() => { setPhase({ kind: 'starting' }); setAttempt((n) => n + 1) }}>もう一度試す</button>
           </div>
