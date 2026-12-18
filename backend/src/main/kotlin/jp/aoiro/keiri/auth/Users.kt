@@ -251,6 +251,12 @@ class UserRepository(private val db: Database, private val sessionIdle: Duration
         role
     }
 
+    /**
+     * 管理者の人数に関わる変更（システム管理者・有効/無効・会社メンバーの権限や削除）はすべてこのロックを先に取る。
+     * ユーザーを無効にする処理と、別の会社管理者を外す処理が会社ごとの別ロックだけで動くと、
+     * 互いに「もう1人いる」と判断して同時に通り、会社管理者が0人になることがあったため。
+     * 取る順序は常に「このロック → 会社のロック」にしてデッドロックを防ぐ。
+     */
     private fun Connection.lockUsers() {
         query("select pg_advisory_xact_lock(4810100)") { }
     }
@@ -364,7 +370,9 @@ class CompanyRepository(private val db: Database, private val users: UserReposit
         if (others == 0) throw ConflictException("会社管理者が1人もいなくなるため変更できません。先に別の人を会社管理者にしてください")
     }
 
+    /** ユーザー全体のロック（UserRepository.lockUsers と同じキー）を取ってから会社のロックを取る */
     private fun Connection.lockCompany(companyId: Int) {
+        query("select pg_advisory_xact_lock(4810100)") { }
         query("select pg_advisory_xact_lock(4810101, ?)", companyId) { }
     }
 
