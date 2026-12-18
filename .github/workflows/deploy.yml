@@ -1,0 +1,116 @@
+name: Deploy
+
+# main にマージ → Images ワークフローがイメージを作る → 成功したらこのワークフローが Google Cloud の VM に入れる。
+# 必要な値はすべて GitHub の Settings → Secrets and variables → Actions に置く（docs/deploy-gcp.md）。
+# 変数 GCP_PROJECT_ID が未設定のあいだは何もしない（スキップ）。
+# 前の版に戻すとき: Actions →「Deploy」→「Run workflow」で、戻したいコミットの SHA を入れて実行する
+# （main に入ったコミットだけ。スクリプトは main の最新のまま、イメージだけその版にする）。
+on:
+  workflow_run:
+    workflows: [Images]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: デプロイするコミットの SHA（40桁）。空なら main の最新
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  packages: read   # VM が ghcr.io からイメージを取るため（この実行の間だけ有効なトークン）
+  id-token: write  # Google Cloud へ鍵なしでログインするため（Workload Identity 連携）
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      vars.GCP_PROJECT_ID != '' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT_ID }}
+      ZONE: ${{ vars.GCP_ZONE || 'us-west1-b' }}
+      VM: ${{ vars.GCP_VM_NAME || 'keiri' }}
+    steps:
+      - name: デプロイする版を決める
+        id: sha
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          sha="${INPUT_SHA:-${RUN_SHA:-$GITHUB_SHA}}"
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::SHA は40桁の英数字（小文字）で指定してください: $sha"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "デプロイする版: $sha" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: SSH の準備
+        run: |
+          cat > "$RUNNER_TEMP/ssh.sh" <<'SH'
+          #!/usr/bin/env bash
+          # IAP 経由で VM に SSH する。鍵はこの実行のために作り、30分で無効になる
+          exec gcloud compute ssh "$VM" --project="$PROJECT" --zone="$ZONE" \
+            --tunnel-through-iap --quiet --strict-host-key-checking=no \
+            --ssh-key-expire-after=30m --command="$1"
+          SH
+          chmod +x "$RUNNER_TEMP/ssh.sh"
+
+      # VM で動かすスクリプトは常に main の最新を使う（古い版に戻すときも、入れ替えるのはイメージだけ）。
+      # 指定された SHA は main に入ったコミットのときだけ受け付ける（PR やフォークのコミットは不可）
+      - name: VM のスクリプトを main の最新にし、版を確かめる
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+        run: |
+          "$RUNNER_TEMP/ssh.sh" "sudo bash -s -- '$REPO_URL' '$SHA'" <<'SH'
+          set -euo pipefail
+          repo_url="$1"; sha="$2"; dir=/opt/aoiro-keiri
+          if ! command -v git > /dev/null; then
+            apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git > /dev/null
+          fi
+          [[ -d "$dir/.git" ]] || git clone --quiet "$repo_url" "$dir"
+          git -C "$dir" fetch --quiet origin main
+          if ! git -C "$dir" merge-base --is-ancestor "$sha" origin/main 2> /dev/null; then
+            echo "$sha は main に入ったコミットではありません" >&2
+            exit 1
+          fi
+          git -C "$dir" checkout --quiet --force --detach origin/main
+          echo "VM のスクリプト: $(git -C "$dir" rev-parse HEAD) / デプロイするイメージ: $sha"
+          SH
+
+      - name: 設定を渡してデプロイ（デプロイ直前に自動バックアップ）
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+          APP_USERNAME: ${{ vars.APP_USERNAME }}
+          APP_PASSWORD: ${{ secrets.APP_PASSWORD }}
+          BACKUP_BUCKET: ${{ vars.BACKUP_BUCKET }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AI_MODEL: ${{ vars.AI_MODEL }}
+          TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          IMAGE_PREFIX="ghcr.io/${GITHUB_REPOSITORY,,}"
+          IMAGE_TAG="$SHA"
+          keys=(APP_USERNAME APP_PASSWORD BACKUP_BUCKET ANTHROPIC_API_KEY AI_MODEL IMAGE_PREFIX IMAGE_TAG TAILSCALE_AUTHKEY GHCR_TOKEN)
+          for k in "${keys[@]}"; do
+            if [[ "${!k}" == *$'\n'* ]]; then echo "::error::$k に改行が入っています"; exit 1; fi
+          done
+          # 秘密の値はコマンドラインに載せず、標準入力で VM に渡す
+          for k in "${keys[@]}"; do printf '%s=%s\n' "$k" "${!k}"; done \
+            | "$RUNNER_TEMP/ssh.sh" "sudo /opt/aoiro-keiri/deploy/gcp/ci-deploy.sh"

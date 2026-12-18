@@ -1,21 +1,16 @@
 #!/usr/bin/env bash
-# 最新版をデプロイする（最初の起動にも使う）。データは消えない:
+# /srv/keiri/.env の IMAGE_TAG の版でアプリを起動・入れ替える。通常は GitHub Actions の Deploy が
+# ci-deploy.sh 経由で実行する（main へのマージで自動）。データは消えない:
 #   - 帳簿 DB と証憑は永続ディスク上のフォルダ（$DATA_DIR）にあり、コンテナを作り直しても残る
 #   - コンテナは作り直すだけで、ボリュームやフォルダは消さない（docker compose down -v は使わない）
 #   - DB が動いていれば、入れ替える前に必ず Cloud Storage へバックアップする。失敗したらデプロイを中止する
-#   使い方: sudo /opt/aoiro-keiri/deploy/gcp/deploy.sh
-#   特定の版に戻す: /srv/keiri/.env の IMAGE_TAG をコミットの SHA にしてから実行
+#   手で実行（今の .env の版を起動し直す）: sudo /opt/aoiro-keiri/deploy/gcp/deploy.sh
 set -euo pipefail
-SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
-cd "$(dirname "$SELF")"
-
-# スクリプトと compose.yml を最新にしてから、新しいスクリプトで続きを実行する
-if [[ "${KEIRI_UPDATED:-}" != "1" ]]; then
-  git -C ../.. pull --ff-only
-  KEIRI_UPDATED=1 exec "$SELF" "$@"
-fi
-
+cd "$(dirname "$0")"
 source ./common.sh
+
+# 先にイメージを取ってくる（取れなければ、今動いているものには触らずに中止）
+dc pull
 
 if db_running; then
   ./backup-to-gcs.sh predeploy
@@ -23,7 +18,6 @@ else
   echo "DB がまだ動いていないので、デプロイ前のバックアップは省略します（初回の起動）"
 fi
 
-dc pull
 dc up -d --remove-orphans   # DB のスキーマは backend の起動時に自動で更新される
 docker image prune -f > /dev/null
 

@@ -9,6 +9,8 @@
 #   - VM: e2-micro / 標準永続ディスク 30GB / Debian 12（無料枠の米国リージョン）
 #   - 週1回のディスクのスナップショット（4週間保持）
 #   - バックアップ用 Cloud Storage バケット（VM と別リージョン。VM からは追加と読み取りのみ、削除・上書き不可）
+#   - GitHub Actions からデプロイするための設定（setup-github-deploy.sh。鍵ファイルは作らない）
+# 最後に、GitHub に登録する値が表示されます
 set -euo pipefail
 
 : "${PROJECT_ID:?PROJECT_ID=（GCP のプロジェクトID）を指定してください}"
@@ -83,11 +85,6 @@ gcloud compute instances create "$VM" \
 gcloud compute disks add-resource-policies "$VM" \
   --zone="$ZONE" --resource-policies=keiri-weekly
 
-cat <<MSG
-
-できました。次は VM に入って初期設定をします:
-  gcloud compute ssh $VM --zone=$ZONE --tunnel-through-iap
-  （VM の中で）
-  sudo git clone https://github.com/shoru-sssssaaaaaa/aoiro-keiri.git /opt/aoiro-keiri
-  sudo BACKUP_BUCKET=$BUCKET /opt/aoiro-keiri/deploy/gcp/setup-vm.sh
-MSG
+echo "== GitHub Actions からのデプロイ"
+PROJECT_ID="$PROJECT_ID" BUCKET="$BUCKET" REGION="$REGION" ZONE="$ZONE" VM="$VM" \
+  "$(dirname "$0")/setup-github-deploy.sh"

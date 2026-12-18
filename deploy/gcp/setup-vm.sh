@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
-# VM の初期設定（最初に1回だけ、VM の中で実行）:
+# VM の初期設定。通常は GitHub Actions の Deploy が ci-deploy.sh 経由で自動で実行する（初回と、この版が上がったとき）。
+# 手で実行する場合（VM の中で）:
 #   sudo git clone https://github.com/shoru-sssssaaaaaa/aoiro-keiri.git /opt/aoiro-keiri
 #   sudo BACKUP_BUCKET=バケット名 APP_USERNAME=ログインID /opt/aoiro-keiri/deploy/gcp/setup-vm.sh
 # やること: スワップ、OS の自動更新、Docker、Tailscale（HTTPS で中継）、.env 作成、毎晩のバックアップ、初回起動
+# 何度実行しても同じ結果になる（データや .env は消さない）
 set -euo pipefail
 
+# 中身を変えたら数字を上げる。上がると次のデプロイで ci-deploy.sh がもう一度実行する
+SETUP_VERSION=1
+
 if [[ $EUID -ne 0 ]]; then echo "sudo で実行してください" >&2; exit 1; fi
-: "${BACKUP_BUCKET:?BACKUP_BUCKET=（create-infra.sh で作ったバケット名）を指定してください}"
 APP_USERNAME="${APP_USERNAME:-shota}"
 KEIRI_HOME=/srv/keiri
 HERE="$(cd "$(dirname "$0")" && pwd)"
+if [[ ! -f "$KEIRI_HOME/.env" ]]; then
+  : "${BACKUP_BUCKET:?BACKUP_BUCKET=（create-infra.sh で作ったバケット名）を指定してください}"
+fi
 
 echo "== タイムゾーンを日本時間に（cron とバックアップのファイル名のため）"
 timedatectl set-timezone Asia/Tokyo
@@ -76,16 +83,32 @@ cat > /etc/logrotate.d/keiri-backup <<'ROT'
 ROT
 systemctl restart cron
 
-echo "== Tailscale（表示される URL を開いて、自分の Tailscale アカウントでこの VM を登録してください）"
+echo "== Tailscale"
 if ! command -v tailscale > /dev/null; then
   curl -fsSL https://tailscale.com/install.sh | sh
 fi
-tailscale up --hostname=keiri
+if tailscale status > /dev/null 2>&1; then
+  echo "Tailscale には登録済みです"
+elif [[ -n "${TS_AUTHKEY_FILE:-}" ]]; then
+  # GitHub のシークレット TAILSCALE_AUTHKEY で登録する（ci-deploy.sh から。キーはファイル経由で渡し、コマンドラインに出さない）
+  tailscale up --hostname=keiri --auth-key="file:$TS_AUTHKEY_FILE"
+elif [[ -t 0 ]]; then
+  echo "表示される URL を開いて、自分の Tailscale アカウントでこの VM を登録してください"
+  tailscale up --hostname=keiri
+else
+  echo "Tailscale に登録されていません。GitHub のシークレット TAILSCALE_AUTHKEY を設定してください" >&2
+  exit 1
+fi
 # tailnet の中だけに HTTPS で公開する（インターネットには出ない。Funnel は使わない）
 tailscale serve --bg --https=443 http://127.0.0.1:8000
 
+echo "$SETUP_VERSION" > "$KEIRI_HOME/.setup-version"
+
+if [[ -n "${NO_DEPLOY:-}" ]]; then
+  exit 0
+fi
 echo "== アプリの初回起動"
-KEIRI_UPDATED=1 "$HERE/deploy.sh"
+"$HERE/deploy.sh"
 
 cat <<MSG
 
