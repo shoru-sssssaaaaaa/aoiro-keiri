@@ -13,6 +13,9 @@
 - 科目ごとの事業割合（`accounts.business_ratio`）は按分ルールに移行（DB マイグレーション V5）
 - Google Cloud へのデプロイ一式（`deploy/gcp/`、手順は `docs/deploy-gcp.md`）。無料枠の e2-micro VM ＋ Tailscale、毎晩とデプロイ直前に Cloud Storage へバックアップ。main へのマージで本番用イメージを ghcr.io に作る（`.github/workflows/images.yml`）
 
+- 修正: 地代家賃の内訳で、端数の配り方によって支払先の家事分がマイナス（必要経費が支払額より多い）になることがあった
+- 修正: ユーザーの無効化と別の会社管理者の削除・権限変更が同時に行われると、会社管理者が0人になることがあった
+
 ## 1.0.0（2026-12-14）
 
 最初のリリース。

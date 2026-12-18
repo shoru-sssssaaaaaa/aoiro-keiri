@@ -2,6 +2,7 @@ package jp.aoiro.keiri.domain
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class HouseholdAllocatorTest {
     @Test
@@ -91,5 +92,33 @@ class RentBreakdownTest {
         val lines = listOf("A" to ExpenseLine(rent, 100_000, ""), "B" to ExpenseLine(rent, 300_000, ""))
         val rows = RentBreakdown.distribute(lines, emptyList(), 100_000)
         assertEquals(listOf(75_000L, 225_000L), rows.map { it.deductible })
+    }
+
+    @Test
+    fun `四捨五入の端数で最後の支払先の家事分がマイナスにならない`() {
+        // 以前は A・B が四捨五入で 2円ずつ取り、事業100%の C に −1円が寄っていた
+        val lines = listOf(
+            "A" to ExpenseLine(rent, 3, "A 家賃"),
+            "B" to ExpenseLine(rent, 3, "B 家賃"),
+            "C" to ExpenseLine(rent, 10, "C 倉庫"),
+        )
+        val rules = listOf(AllocationRule(1, "家賃", rent, "家賃", 50.0))
+        val rows = RentBreakdown.distribute(lines, rules, 3).associateBy { it.partner }
+        assertEquals(10, rows.getValue("C").deductible)
+        rows.values.forEach { assertTrue(it.deductible <= it.total, "${it.partner} の必要経費が支払額を超えた") }
+        assertEquals(16L - 3, rows.values.sumOf { it.deductible })
+    }
+
+    @Test
+    fun `端数の配分は合計が一致し、どの取り分もマイナスにならない`() {
+        val random = java.util.Random(42)
+        repeat(2_000) {
+            val weights = List(1 + random.nextInt(6)) { if (random.nextInt(4) == 0) 0.0 else random.nextInt(1_000).toDouble() }
+            val amount = random.nextInt(10_000).toLong()
+            val shares = RentBreakdown.apportion(amount, weights)
+            assertEquals(amount, shares.sum())
+            assertTrue(shares.all { it >= 0 }, "$weights / $amount → $shares")
+            if (weights.sum() > 0) weights.indices.filter { weights[it] == 0.0 }.forEach { assertEquals(0L, shares[it]) }
+        }
     }
 }

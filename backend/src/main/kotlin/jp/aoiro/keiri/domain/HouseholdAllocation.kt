@@ -72,7 +72,10 @@ object HouseholdAllocator {
  * 地代家賃の内訳（支払先ごとの必要経費算入額）。
  * 実際に記帳した家事分（householdCredit）を、各支払先の明細に当てはまるルールの家事割合で重み付けして配る。
  * こうすると「家賃 30%・管理費 50%」のように割合が違っても支払先ごとの経費が正しくなり、
- * 合計は損益計算書の地代家賃と一致する（端数は最後の支払先で調整）。
+ * 合計は損益計算書の地代家賃と一致する。
+ * 端数は最大剰余法で配る（切り捨てたあと、切り捨てた端数が大きい支払先から1円ずつ足す）。
+ * 以前は先頭から四捨五入して残りを最後の支払先に寄せていたため、四捨五入で配りすぎると
+ * 最後の支払先の家事分がマイナス（＝必要経費が支払額より多い）になることがあった。
  */
 object RentBreakdown {
     data class Row(val partner: String, val total: Long, val deductible: Long)
@@ -83,25 +86,39 @@ object RentBreakdown {
         val active = partners.filter { totals.getValue(it) != 0L }
         if (active.isEmpty()) return emptyList()
         // 家事分の重み: 明細ごとに（100 − 事業割合）%
-        val weights = active.associateWith { p ->
+        val ruleWeights = active.map { p ->
             lines.filter { it.first == p }.sumOf { (_, line) ->
                 val ratio = HouseholdAllocator.matchRule(line, rules)?.businessRatio ?: 100.0
                 line.amount * (100.0 - ratio) / 100.0
             }.coerceAtLeast(0.0)
         }
-        val weightSum = weights.values.sum()
-        val grand = active.sumOf { totals.getValue(it) }
-        var allocated = 0L
-        return active.mapIndexed { i, p ->
-            val private = when {
-                i == active.lastIndex -> householdCredit - allocated
-                weightSum > 0 -> Math.round(householdCredit * weights.getValue(p) / weightSum)
-                // ルールを消したあとなど重みが取れないときは、支払額の比で配る
-                grand != 0L -> householdCredit * totals.getValue(p) / grand
-                else -> 0
-            }
-            allocated += private
-            Row(p, totals.getValue(p), totals.getValue(p) - private)
+        // ルールを消したあとなど重みが取れないときは、支払額（プラスの分）の比で配る
+        val weights = if (ruleWeights.sum() > 0) ruleWeights else active.map { totals.getValue(it).coerceAtLeast(0L).toDouble() }
+        val privates = apportion(householdCredit, weights)
+        return active.mapIndexed { i, p -> Row(p, totals.getValue(p), totals.getValue(p) - privates[i]) }
+    }
+
+    /**
+     * amount を重みの比で整数に分ける（最大剰余法）。合計は必ず amount に一致し、
+     * 各取り分は amount と同じ符号（0 を含む）になる。重みが 0 の相手には配らない。
+     */
+    fun apportion(amount: Long, weights: List<Double>): List<Long> {
+        val sum = weights.sum()
+        if (weights.isEmpty()) return emptyList()
+        if (sum <= 0.0) return weights.map { 0L }.toMutableList().also { it[it.lastIndex] = amount }
+        val sign = if (amount < 0) -1L else 1L
+        val abs = Math.abs(amount)
+        val exact = weights.map { abs.toDouble() * it / sum }
+        val floors = exact.map { Math.floor(it).toLong() }.toMutableList()
+        var rest = abs - floors.sum()
+        // 端数が大きい順（同じなら先の支払先）に1円ずつ。重み 0 の相手は対象外
+        val order = exact.indices.filter { weights[it] > 0.0 }.sortedWith(compareByDescending<Int> { exact[it] - floors[it] }.thenBy { it })
+        var k = 0
+        while (rest > 0 && order.isNotEmpty()) {
+            floors[order[k % order.size]] += 1
+            rest--
+            k++
         }
+        return floors.map { it * sign }
     }
 }
