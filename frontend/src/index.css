@@ -339,6 +339,40 @@ table.raw td { color: var(--text-2); }
 .capture-preview img { display: block; width: 100%; max-height: 420px; object-fit: contain; }
 .capture-preview .pdf { padding: 2rem; text-align: center; color: var(--text-2); }
 .capture-preview .remove { position: absolute; top: 0.5rem; right: 0.5rem; background: rgb(0 0 0 / 0.55); color: #fff; border-radius: 50%; width: 34px; height: 34px; min-height: 0; padding: 0; }
+.camera-open { margin-top: 0.75rem; }
+/* スマホはファイル選択からそのままカメラが開くので、PC 用のボタンは出さない */
+@media (pointer: coarse) { .camera-open { display: none; } }
+
+/* ===== モーダル（カメラ撮影） ===== */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center;
+  padding: 1rem; background: rgb(61 42 77 / 0.55); animation: fade-in 0.15s ease-out;
+}
+.modal {
+  background: var(--surface); border: 2px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lg);
+  padding: 1.1rem 1.3rem 1.3rem; width: min(720px, 100%); max-height: calc(100dvh - 2rem); overflow: auto;
+  animation: pop-in 0.25s cubic-bezier(.34,1.56,.64,1);
+}
+.modal-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.75rem; }
+.modal-head h3 { margin: 0; font-size: 1.15rem; }
+.camera-view {
+  position: relative; aspect-ratio: 4 / 3; border-radius: var(--radius-sm); overflow: hidden;
+  background: #2a1d35; border: 3px solid var(--pop-pink);
+}
+.camera-view video, .camera-view img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #2a1d35; }
+.camera-view video[hidden] { display: none; }
+.camera-status {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.6rem;
+  padding: 1.5rem; text-align: center; color: #fff;
+}
+.camera-status.error { background: var(--surface-2); color: var(--bad); }
+.camera-status.error p { margin: 0; color: var(--text); }
+.camera-actions { justify-content: center; flex-wrap: wrap; gap: 0.75rem; }
+.camera-actions button { min-width: 140px; }
+.camera-actions select { width: auto; max-width: 100%; }
+.shutter { min-width: 180px; }
+@keyframes fade-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .modal, .modal-backdrop { animation: none; } }
 .form-stack { display: flex; flex-direction: column; gap: 0.9rem; }
 .form-row { display: grid; gap: 0.75rem; grid-template-columns: 1fr 1fr; }
 .field-label { font-size: 0.82rem; color: var(--text-2); font-weight: 500; margin-bottom: 0.3rem; display: flex; justify-content: space-between; }
