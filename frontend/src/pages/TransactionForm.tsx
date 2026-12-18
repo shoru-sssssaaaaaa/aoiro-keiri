@@ -4,6 +4,8 @@ import { api, ApiError, today, yen, type Account, type JournalEntry, type Receip
 import { prepareForAi } from '../receiptImage'
 import AmountInput from '../components/AmountInput'
 import Icon from '../components/Icon'
+import CameraCapture from '../components/CameraCapture'
+import { cameraSupported } from '../camera'
 import { useToast } from '../components/Toast'
 import { Term, Tip, PageGuide } from '../components/Term'
 
@@ -64,6 +66,7 @@ export default function TransactionForm() {
   const [description, setDescription] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string>()
+  const [cameraOpen, setCameraOpen] = useState(false)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   // 仕訳は登録済みでレシートだけ失敗したとき、その仕訳に再送信する
@@ -344,6 +347,12 @@ export default function TransactionForm() {
               <input type="file" accept="image/*,application/pdf" capture="environment" onChange={(e) => chooseFile(e.target.files?.[0] ?? null)} />
             </label>
           )}
+          {!file && cameraSupported() && (
+            <button type="button" className="secondary block camera-open" onClick={() => setCameraOpen(true)}>
+              <Icon name="camera" size={18} />パソコンのカメラで撮影
+            </button>
+          )}
+          {cameraOpen && <CameraCapture onCapture={chooseFile} onClose={() => setCameraOpen(false)} />}
           {ai.status === 'loading' && (
             <div className="ai-banner loading" role="status"><span className="spinner" aria-hidden="true" />AIがレシートを読み取っています…</div>
           )}
