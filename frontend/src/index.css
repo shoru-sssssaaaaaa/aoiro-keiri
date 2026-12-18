@@ -435,7 +435,8 @@ details.more[open] summary { margin-bottom: 0.6rem; }
 }
 .tip-trigger { width: 18px; height: 18px; min-height: 0; padding: 0; margin-left: 4px; font-size: 11px; border: none; cursor: help; }
 .tip-trigger:hover { background: var(--accent); color: var(--on-accent); }
-.term-trigger, .tip-trigger, .guide-reopen, .capture-preview .remove { box-shadow: none; }
+.term-trigger, .tip-trigger, .guide-reopen, .capture-preview .remove, .toast-action, .toast-close { box-shadow: none; }
+.term-trigger:hover, .term-trigger:active, .tip-trigger:hover, .tip-trigger:active, .guide-reopen:hover, .guide-reopen:active, .toast-action:hover, .toast-close:hover { transform: none; }
 .term-pop {
   position: fixed; z-index: 40; width: max-content; max-width: min(320px, calc(100vw - 16px)); display: flex; flex-direction: column; gap: 0.3rem;
   background: var(--text); color: var(--surface); padding: 0.65rem 0.8rem; border-radius: 10px; box-shadow: var(--shadow-lg);
