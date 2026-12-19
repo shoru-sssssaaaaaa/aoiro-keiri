@@ -386,6 +386,12 @@ export default function TransactionForm() {
               maxLength={200}
               enterKeyHint="next"
               onChange={(e) => setDescription(e.target.value)}
+              onKeyDown={(e) => {
+                // Enter（スマホの「次へ」）で登録せず、金額の欄へ進む
+                if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+                e.preventDefault()
+                e.currentTarget.form?.querySelector<HTMLInputElement>('.amount-input input')?.focus()
+              }}
             />
           </label>
 
