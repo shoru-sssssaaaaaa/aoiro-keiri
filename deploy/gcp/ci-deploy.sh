@@ -23,6 +23,9 @@ while IFS= read -r line || [[ -n "$line" ]]; do
 done
 
 : "${in[BACKUP_BUCKET]:?GitHub の変数 BACKUP_BUCKET が空です}"
+# gs:// や末尾の / が付いていても受け付ける
+in[BACKUP_BUCKET]="${in[BACKUP_BUCKET]#gs://}"
+in[BACKUP_BUCKET]="${in[BACKUP_BUCKET]%/}"
 : "${in[IMAGE_TAG]:?IMAGE_TAG が空です}"
 
 for key in "${!in[@]}"; do

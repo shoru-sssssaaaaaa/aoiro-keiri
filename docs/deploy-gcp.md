@@ -71,19 +71,21 @@
 
 ## 2. Google Cloud にリソースを作る（Cloud Shell で1回）
 
-コンソール右上の「Cloud Shell をアクティブにする（>_）」を開いて実行します。バケット名は世界で一意にする必要があるので、末尾にランダムな文字を付けてください。
+コンソール右上の「Cloud Shell をアクティブにする（>_）」を開いて実行します。バックアップ用バケットの名前（`keiri-backup-ランダムな文字`）は自動で決まります。
 
 ```sh
 git clone https://github.com/shoru-sssssaaaaaa/aoiro-keiri.git && cd aoiro-keiri
-PROJECT_ID=あなたのプロジェクトID BUCKET=keiri-backup-$(openssl rand -hex 4) deploy/gcp/create-infra.sh
+PROJECT_ID=あなたのプロジェクトID deploy/gcp/create-infra.sh
 ```
+
+途中でエラーになったり Ctrl+C で止めてしまったりしても、同じコマンドをもう一度実行すれば続きから作ります（できているものは作り直しません。バケットもこのプロジェクトの `keiri-backup-…` をそのまま使います）。すでに `aoiro-keiri` フォルダがあるときは、`cd aoiro-keiri && git pull` してから2行目だけを実行します。
 
 VM・ネットワーク・バックアップ用バケットに加えて、GitHub Actions からデプロイするための設定（デプロイ用サービスアカウントと Workload Identity 連携）を作ります。最後に **GitHub に登録する値の一覧**が表示されるので控えてください。リージョンを変えるときは `REGION=us-central1 BUCKET_LOCATION=us-east1` のように指定します（無料枠は us-west1 / us-central1 / us-east1 だけ）。
 
 一覧をもう一度出したいとき（または、以前の版の create-infra.sh で VM を作ってあるとき）は、次を実行します。何度実行しても大丈夫です。
 
 ```sh
-PROJECT_ID=あなたのプロジェクトID BUCKET=作ったバケット名 deploy/gcp/setup-github-deploy.sh
+PROJECT_ID=あなたのプロジェクトID BUCKET=作ったバケット名 deploy/gcp/setup-github-deploy.sh   # バケット名は gcloud storage buckets list --format="value(name)" で確認できます
 ```
 
 ## 3. GitHub に値を登録する（1回）
