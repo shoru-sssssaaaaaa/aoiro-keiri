@@ -85,7 +85,7 @@ VM・ネットワーク・バックアップ用バケットに加えて、GitHub
 一覧をもう一度出したいとき（または、以前の版の create-infra.sh で VM を作ってあるとき）は、次を実行します。何度実行しても大丈夫です。
 
 ```sh
-PROJECT_ID=あなたのプロジェクトID BUCKET=作ったバケット名 deploy/gcp/setup-github-deploy.sh   # バケット名は gcloud storage ls で確認できます
+PROJECT_ID=あなたのプロジェクトID BUCKET=作ったバケット名 deploy/gcp/setup-github-deploy.sh   # バケット名は gcloud storage buckets list --format="value(name)" で確認できます
 ```
 
 ## 3. GitHub に値を登録する（1回）

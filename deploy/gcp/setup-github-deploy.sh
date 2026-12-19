@@ -34,6 +34,10 @@ retry() {
   "$@" > /dev/null
 }
 
+BUCKET="${BUCKET:-}"
+BUCKET="${BUCKET#gs://}"
+BUCKET="${BUCKET%/}"
+
 gcloud config set project "$PROJECT_ID" > /dev/null
 PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
 gcloud services enable iamcredentials.googleapis.com sts.googleapis.com oslogin.googleapis.com \

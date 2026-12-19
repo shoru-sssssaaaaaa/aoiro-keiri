@@ -34,10 +34,34 @@ gcloud services enable compute.googleapis.com storage.googleapis.com iap.googlea
 
 # すでにあれば作らない（2回目以降の実行・途中で止まったあとの再実行のため）
 exists() { "$@" > /dev/null 2>&1; }
+# 作ったばかりのサービスアカウントは数十秒ほど権限の付与に使えないことがあるので、少し待ってやり直す
+retry() {
+  local i
+  for i in 1 2 3 4 5 6; do
+    if "$@"; then return 0; fi
+    echo "  …少し待ってやり直します（$i/6）" >&2
+    sleep 10
+  done
+  "$@"
+}
 
-if [[ -z "${BUCKET:-}" ]]; then
-  BUCKET="$(gcloud storage buckets list --format='value(name)' 2>/dev/null | grep '^keiri-backup-' | head -1 || true)"
-  BUCKET="${BUCKET:-keiri-backup-$(openssl rand -hex 4)}"
+# バケット名（gs:// や末尾の / が付いていても受け付ける）
+BUCKET="${BUCKET:-}"
+BUCKET="${BUCKET#gs://}"
+BUCKET="${BUCKET%/}"
+if [[ -z "$BUCKET" ]]; then
+  # 一覧が取れなかったときに「まだない」と思って2つ目を作らないよう、失敗したら止める
+  if ! all_buckets="$(gcloud storage buckets list --format='value(name)')"; then
+    echo "バケットの一覧を取れませんでした。少し待ってから、もう一度実行してください" >&2
+    exit 1
+  fi
+  found="$(grep '^keiri-backup-' <<< "$all_buckets" || true)"
+  if [[ "$(grep -c . <<< "$found")" -gt 1 ]]; then
+    echo "keiri-backup- で始まるバケットが複数あります。使うものを BUCKET=名前 で指定してください:" >&2
+    echo "$found" >&2
+    exit 1
+  fi
+  BUCKET="${found:-keiri-backup-$(openssl rand -hex 4)}"
 fi
 echo "バックアップ用バケット: $BUCKET"
 
@@ -75,10 +99,10 @@ JSON
 gcloud storage buckets update "gs://$BUCKET" --lifecycle-file="$lifecycle"
 rm -f "$lifecycle"
 # objectCreator は追加だけ（削除・上書きはできない）。objectViewer は同期と復元のための読み取り
-gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
-  --member="serviceAccount:$SA" --role=roles/storage.objectCreator
-gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
-  --member="serviceAccount:$SA" --role=roles/storage.objectViewer
+retry gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
+  --member="serviceAccount:$SA" --role=roles/storage.objectCreator > /dev/null
+retry gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
+  --member="serviceAccount:$SA" --role=roles/storage.objectViewer > /dev/null
 
 echo "== スナップショットのスケジュール（毎週日曜 18:00 UTC = 月曜 3:00 JST、4週間保持）"
 exists gcloud compute resource-policies describe keiri-weekly --region="$REGION" \
@@ -89,7 +113,7 @@ exists gcloud compute resource-policies describe keiri-weekly --region="$REGION"
 echo "== VM"
 # 外部 IP は Tailscale と OS 更新の外向き通信のため（受信はファイアウォールで閉じている）
 exists gcloud compute instances describe "$VM" --zone="$ZONE" \
-  || gcloud compute instances create "$VM" \
+  || retry gcloud compute instances create "$VM" \
        --zone="$ZONE" --machine-type=e2-micro \
        --subnet=keiri-subnet \
        --image-family=debian-12 --image-project=debian-cloud \
