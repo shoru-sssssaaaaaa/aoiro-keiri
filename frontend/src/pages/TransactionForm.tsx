@@ -188,8 +188,8 @@ export default function TransactionForm() {
       hintedInvoice.current = sg.invoiceNo
       filled.push('登録番号')
     }
-    if (sg.description && !description) { setDescription(sg.description); filled.push('摘要') }
-    if (filled.some((f) => f === '登録番号' || f === '摘要' || f === '税区分')) setDetailsOpen(true)
+    if (sg.description && !description) { setDescription(sg.description); filled.push('品名') }
+    if (filled.some((f) => f === '登録番号' || f === '税区分')) setDetailsOpen(true)
     setAi({ status: 'done', filled, notes: sg.notes })
   }
   // 読み取りは数秒かかるので、結果は届いた時点の入力内容に対して当てはめる
@@ -296,7 +296,7 @@ export default function TransactionForm() {
           return
         }
       }
-      const name = accounts.find((a) => a.id === accountId)?.name ?? ''
+      const name = description.trim() || accounts.find((a) => a.id === accountId)?.name || ''
       toast('success', `${name} ${yen(amountValue)} を登録しました${file ? '（証憑あり）' : ''}`, {
         label: '取り消す',
         run: () => api.deleteEntry(entry.id, entry.version)
@@ -328,7 +328,7 @@ export default function TransactionForm() {
       </div>
 
       <PageGuide id="entry" title="はじめての方へ">
-        <p>レシートを撮る（または金額を入れる）→ <Term name="勘定科目">科目</Term>を選ぶ → 支払方法を選ぶ、の3ステップで登録できます。<Term name="仕訳" />はアプリが自動で作ります。</p>
+        <p>レシートを撮る → 品名と金額を入れる → <Term name="勘定科目">科目</Term>と支払方法を選ぶ、で登録できます。品名は仕訳帳の見出しになるので「何を買ったか」が後からすぐ分かります。<Term name="仕訳" />はアプリが自動で作ります。</p>
         <p>家賃や電気代など私用と共用の支払いも、まずは全額で登録してください。仕事の割合は<Link to="/household">家事按分</Link>で年末にまとめて調整します。</p>
       </PageGuide>
 
@@ -378,6 +378,23 @@ export default function TransactionForm() {
         </div>
 
         <div className="card form-stack">
+          <label>
+            <span><Term name="品名">{kind === 'expense' ? '品名（何を買った？）' : '内容（何の売上？）'}</Term></span>
+            <input
+              value={description}
+              placeholder={kind === 'expense' ? '例: コピー用紙 A4 500枚' : '例: 12月分 Webサイト制作'}
+              maxLength={200}
+              enterKeyHint="next"
+              onChange={(e) => setDescription(e.target.value)}
+              onKeyDown={(e) => {
+                // Enter（スマホの「次へ」）で登録せず、金額の欄へ進む
+                if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+                e.preventDefault()
+                e.currentTarget.form?.querySelector<HTMLInputElement>('.amount-input input')?.focus()
+              }}
+            />
+          </label>
+
           <div>
             <div className="field-label"><span>金額（税込）</span></div>
             <AmountInput large value={amount} onChange={setAmount} />
@@ -421,7 +438,7 @@ export default function TransactionForm() {
           </label>
 
           <details className="more" open={detailsOpen} onToggle={(e) => setDetailsOpen(e.currentTarget.open)}>
-            <summary>登録番号・税区分・摘要</summary>
+            <summary>登録番号・税区分</summary>
             <div className="form-stack">
               <label>
                 <span><Term name="登録番号" />（<Term name="インボイス" />）</span>
@@ -434,7 +451,6 @@ export default function TransactionForm() {
                   {taxes.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
                 </select>
               </label>
-              <label><span><Term name="摘要" /></span><input value={description} placeholder="例: 打合せ" onChange={(e) => setDescription(e.target.value)} /></label>
             </div>
           </details>
 

@@ -45,39 +45,38 @@
   --on-accent: #ffffff;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --bg: #1d1626;
-    --dot: #2a2036;
-    --surface: #271e33;
-    --surface-2: #30253e;
-    --border: #3b2f4b;
-    --border-strong: #4d3e60;
-    --text: #fbeef6;
-    --text-2: #d2bfdc;
-    --text-3: #a592b2;
-    --accent: #ff7aa8;
-    --accent-hover: #ff96bb;
-    --accent-soft: #48233c;
-    --accent-deep: #b8336a;
-    --good: #5fe0b5;
-    --good-soft: #193a30;
-    --warn: #ffcc5c;
-    --warn-soft: #3d3118;
-    --bad: #ff7b8f;
-    --bad-soft: #45202a;
-    --tint-pink: #3a2337;
-    --tint-sky: #1f2c40;
-    --tint-mint: #1b3532;
-    --tint-lemon: #393220;
-    --tint-lilac: #2e2747;
-    --series-1: #59b8f5;
-    --series-2: #ff7fa8;
-    --shadow: 0 2px 0 rgb(0 0 0 / 0.35), 0 6px 18px rgb(0 0 0 / 0.25);
-    --shadow-lg: 0 14px 36px rgb(0 0 0 / 0.5);
-  }
-  :root { --on-accent: #2a1430; }
+/* ダークモード: data-theme は theme.ts（と index.html の先読み）が OS 設定か利用者の選択で付ける */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1d1626;
+  --dot: #2a2036;
+  --surface: #271e33;
+  --surface-2: #30253e;
+  --border: #3b2f4b;
+  --border-strong: #4d3e60;
+  --text: #fbeef6;
+  --text-2: #d2bfdc;
+  --text-3: #a592b2;
+  --accent: #ff7aa8;
+  --accent-hover: #ff96bb;
+  --accent-soft: #48233c;
+  --accent-deep: #b8336a;
+  --good: #5fe0b5;
+  --good-soft: #193a30;
+  --warn: #ffcc5c;
+  --warn-soft: #3d3118;
+  --bad: #ff7b8f;
+  --bad-soft: #45202a;
+  --tint-pink: #3a2337;
+  --tint-sky: #1f2c40;
+  --tint-mint: #1b3532;
+  --tint-lemon: #393220;
+  --tint-lilac: #2e2747;
+  --series-1: #59b8f5;
+  --series-2: #ff7fa8;
+  --shadow: 0 2px 0 rgb(0 0 0 / 0.35), 0 6px 18px rgb(0 0 0 / 0.25);
+  --shadow-lg: 0 14px 36px rgb(0 0 0 / 0.5);
+  --on-accent: #2a1430;
 }
 
 * { box-sizing: border-box; }
@@ -430,7 +429,7 @@ details.more[open] summary { margin-bottom: 0.6rem; }
 @media print {
   .sidebar, .topbar, .bottom-nav, .no-print, .toasts { display: none !important; }
   .shell { padding: 0 !important; }
-  :root { --bg: #fff; --surface: #fff; --surface-2: #f6f7f9; --text: #1b1f24; --text-2: #5b6472; --text-3: #8b94a3; --border: #e4e7ec; --accent: #1e5fd8; color-scheme: light; }
+  :root, :root[data-theme] { --bg: #fff; --surface: #fff; --surface-2: #f6f7f9; --text: #1b1f24; --text-2: #5b6472; --text-3: #8b94a3; --border: #e4e7ec; --accent: #1e5fd8; color-scheme: light; }
   .content { max-width: none; padding: 0; }
   .card { border: none; padding: 0; box-shadow: none; }
   body { background-image: none; }
@@ -550,3 +549,8 @@ label.button { flex-direction: row; display: inline-flex; color: var(--text); fo
 .login-page { position: relative; isolation: isolate; }
 .login-card .brand { padding: 0 0 0.25rem; }
 .boot { min-height: 100vh; display: grid; place-items: center; color: var(--text-2); }
+
+/* ===== ライト／ダーク切り替え ===== */
+.brand .theme-toggle { margin-left: auto; }
+.topbar .theme-toggle { margin-left: auto; }
+.topbar .topbar-company + .theme-toggle { margin-left: 0; }

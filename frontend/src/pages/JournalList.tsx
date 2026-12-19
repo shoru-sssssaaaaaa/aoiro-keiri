@@ -79,7 +79,9 @@ export default function JournalList() {
   }
   const filtering = query || month || accountId || noReceipt
 
-  const title = (e: JournalEntry) => KIND_LABEL[e.kind] ?? (e.partner || e.description || e.lines.filter((l) => l.side === 'D').map((l) => l.accountName).join('、'))
+  // 見出しは品名（摘要）を優先し、取引先は下に小さく出す
+  const title = (e: JournalEntry) => KIND_LABEL[e.kind] ?? (e.description || e.partner || e.lines.filter((l) => l.side === 'D').map((l) => l.accountName).join('、'))
+  const subtitle = (e: JournalEntry) => (e.kind !== 'NORMAL' ? e.description : e.description && e.partner) || ''
 
   return (
     <section>
@@ -95,7 +97,7 @@ export default function JournalList() {
         <div className="search journal-filters">
           <label className="span-all">
             検索
-            <input type="search" value={query} placeholder="取引先・摘要・科目・金額" onChange={(e) => setQuery(e.target.value)} />
+            <input type="search" value={query} placeholder="品名・取引先・科目・金額" onChange={(e) => setQuery(e.target.value)} />
           </label>
           <YearSelect year={year} onChange={setYear} />
           <label>
@@ -142,7 +144,7 @@ export default function JournalList() {
               <div className="table-wrap">
                 <table>
                   <thead>
-                    <tr><th>日付</th><th>取引先・摘要</th><th><Term name="借方" /></th><th><Term name="貸方" /></th><th className="num">金額</th><th></th><th></th></tr>
+                    <tr><th>日付</th><th>品名・取引先</th><th><Term name="借方" /></th><th><Term name="貸方" /></th><th className="num">金額</th><th></th><th></th></tr>
                   </thead>
                   <tbody>
                     {list.map((e) => (
@@ -151,7 +153,7 @@ export default function JournalList() {
                         <td>
                           <Link to={`/journal/${e.id}`} style={{ color: 'inherit', textDecoration: 'none', fontWeight: 600 }}>{title(e)}</Link>
                           {e.kind !== 'NORMAL' && <span className="badge accent">自動</span>}
-                          {e.partner && e.description && <div className="hint" style={{ margin: 0 }}>{e.description}</div>}
+                          {subtitle(e) && <div className="hint" style={{ margin: 0 }}>{subtitle(e)}</div>}
                         </td>
                         <td>{e.lines.filter((l) => l.side === 'D').map((l) => l.accountName).join('、')}</td>
                         <td>{e.lines.filter((l) => l.side === 'C').map((l) => l.accountName).join('、')}</td>
@@ -177,7 +179,7 @@ export default function JournalList() {
                   <div className="main">
                     <div className="title">{title(e)}</div>
                     <div className="sub">
-                      {e.entryDate.slice(5).replace('-', '/')} ・ {e.lines.filter((l) => l.side === 'D').map((l) => l.accountName).join('、')}
+                      {e.entryDate.slice(5).replace('-', '/')}{subtitle(e) && ` ・ ${subtitle(e)}`} ・ {e.lines.filter((l) => l.side === 'D').map((l) => l.accountName).join('、')}
                       {e.receiptIds.length > 0 ? ' ・ 📎' : isExpense(e) ? ' ・ 証憑なし' : ''}
                     </div>
                   </div>

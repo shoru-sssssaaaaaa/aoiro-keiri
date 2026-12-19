@@ -42,7 +42,7 @@ class ClaudeReceiptAnalyzer(private val claude: ClaudeStructured) : ReceiptAnaly
                 "amount_10_percent" to nullable("integer", "標準税率10%対象の税込金額。記載がなければ null"),
                 "amount_8_percent" to nullable("integer", "軽減税率8%対象の税込金額。記載がなければ null"),
                 "account_code" to nullable("string", "最も当てはまる経費の勘定科目コード（一覧から選ぶ）"),
-                "description" to nullable("string", "摘要。何を買ったかを20字程度で"),
+                "description" to nullable("string", "品名（何を買ったか）を20字程度で。品物が複数なら代表的なものに「ほか」を付ける（例: コピー用紙ほか）"),
             ),
         )
     }

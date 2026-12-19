@@ -100,10 +100,10 @@ export default function JournalEditor() {
         {entry?.deleted && <p className="error">この仕訳は削除済みです。</p>}
         {entry && entry.kind !== 'NORMAL' && !entry.deleted && <p className="info">自動作成された仕訳（期首残高・家事按分・減価償却）は、各画面で作り直してください。</p>}
         <div className="search">
+          <label><span><Term name="品名">品名・摘要</Term></span><input value={description} placeholder="例: コピー用紙 A4 500枚" maxLength={200} onChange={(e) => setDescription(e.target.value)} /></label>
           <label>日付<input type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></label>
           <label><span><Term name="取引先" /></span><input value={partner} onChange={(e) => setPartner(e.target.value)} /></label>
           <label><span><Term name="登録番号" /></span><input value={invoiceNo} placeholder="T1234567890123" onChange={(e) => setInvoiceNo(e.target.value)} /></label>
-          <label><span><Term name="摘要" /></span><input value={description} onChange={(e) => setDescription(e.target.value)} /></label>
         </div>
         <table>
           <thead><tr><th><Term name="借方">借</Term>/<Term name="貸方">貸</Term></th><th><Term name="勘定科目">科目</Term></th><th className="num">金額</th><th><Term name="税区分" /></th><th>メモ</th><th></th></tr></thead>

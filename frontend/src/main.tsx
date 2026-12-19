@@ -6,6 +6,9 @@ import '@fontsource/zen-maru-gothic/700.css'
 import './index.css'
 import App from './App.tsx'
 import { SessionProvider } from './session'
+import { initTheme } from './theme'
+
+initTheme()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
