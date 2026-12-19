@@ -121,8 +121,8 @@ export default function Home() {
                 return (
                   <Link key={e.id} to={`/journal/${e.id}`}>
                     <span>
-                      {e.partner || e.description || debit.map((l) => l.accountName).join('、')}
-                      <small>{e.entryDate.replaceAll('-', '/')} ・ {isIncome ? '売上' : debit.map((l) => l.accountName).join('、')}{e.receiptIds.length > 0 && ' ・ 証憑あり'}</small>
+                      {e.description || e.partner || debit.map((l) => l.accountName).join('、')}
+                      <small>{e.entryDate.replaceAll('-', '/')}{e.description && e.partner && ` ・ ${e.partner}`} ・ {isIncome ? '売上' : debit.map((l) => l.accountName).join('、')}{e.receiptIds.length > 0 && ' ・ 証憑あり'}</small>
                     </span>
                     <strong className={isIncome ? 'ok' : ''}>{isIncome ? '+' : ''}{yen(debit.reduce((s, l) => s + l.amount, 0))}</strong>
                   </Link>

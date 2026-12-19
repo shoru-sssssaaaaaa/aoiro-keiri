@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
+import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import Icon, { type IconName } from './components/Icon'
 import { ToastProvider } from './components/Toast'
+import ThemeToggle from './components/ThemeToggle'
 import Home from './pages/Home'
 import TransactionForm from './pages/TransactionForm'
 import JournalList from './pages/JournalList'
@@ -71,6 +72,12 @@ function NoCompany() {
   )
 }
 
+/** システム管理はシステム管理者だけ。ほかの人が URL を直接開いてもホームに戻す */
+function AdminOnly() {
+  const { me } = useSession()
+  return me.user.superAdmin ? <SystemAdmin /> : <Navigate to="/" replace />
+}
+
 const TITLES: Record<string, string> = Object.fromEntries(NAV.map((n) => [n.to, n.label]))
 
 function SideNav({ onNavigate }: { onNavigate?: () => void }) {
@@ -112,6 +119,7 @@ export default function App() {
           <div className="brand">
             <span className="brand-mark">青</span>
             <span>青色経理</span>
+            <ThemeToggle />
           </div>
           <SideNav />
         </aside>
@@ -120,6 +128,7 @@ export default function App() {
           <span className="brand-mark small">青</span>
           <h1>{title}</h1>
           {company && <span className="topbar-company">{company.name}</span>}
+          <ThemeToggle />
         </header>
 
         {/* 会社を切り替えたら、前の会社のデータを持った画面を作り直す */}
@@ -138,10 +147,10 @@ export default function App() {
             <Route path="/household" element={<Household />} />
             <Route path="/guide" element={<Guide />} />
             <Route path="/company" element={<CompanySettings />} />
-            <Route path="/admin" element={<SystemAdmin />} />
+            <Route path="/admin" element={<AdminOnly />} />
             <Route path="/account" element={<Account />} />
           </Routes> : <Routes>
-            <Route path="/admin" element={<SystemAdmin />} />
+            <Route path="/admin" element={<AdminOnly />} />
             <Route path="/account" element={<Account />} />
             <Route path="/guide" element={<Guide />} />
             <Route path="*" element={<NoCompany />} />

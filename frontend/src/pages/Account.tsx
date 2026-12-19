@@ -2,6 +2,13 @@ import { useState, type FormEvent } from 'react'
 import { auth, ROLE_LABEL } from '../api'
 import { useToast } from '../components/Toast'
 import { useSession } from '../session'
+import { setThemePreference, useTheme, type ThemePreference } from '../theme'
+
+const THEMES: { value: ThemePreference; label: string }[] = [
+  { value: 'auto', label: '自動' },
+  { value: 'light', label: 'ライト' },
+  { value: 'dark', label: 'ダーク' },
+]
 
 /** 自分のアカウント: 使える会社と権限、パスワード変更、ログアウト */
 export default function Account() {
@@ -9,6 +16,7 @@ export default function Account() {
   const toast = useToast()
   const [form, setForm] = useState({ current: '', next: '', confirm: '' })
   const [error, setError] = useState('')
+  const { preference } = useTheme()
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -52,6 +60,16 @@ export default function Account() {
             </tbody>
           </table>
         )}
+      </div>
+
+      <div className="card">
+        <h2>画面の明るさ</h2>
+        <div className="segmented" role="group" aria-label="画面の明るさ" style={{ maxWidth: 360 }}>
+          {THEMES.map((t) => (
+            <button key={t.value} type="button" className={preference === t.value ? 'active' : ''} aria-pressed={preference === t.value} onClick={() => setThemePreference(t.value)}>{t.label}</button>
+          ))}
+        </div>
+        <p className="hint" style={{ marginBottom: 0 }}>「自動」はパソコンやスマホの設定（ダークモード）に合わせます。この端末のブラウザに保存されます。</p>
       </div>
 
       <form className="card form-stack" onSubmit={submit}>
