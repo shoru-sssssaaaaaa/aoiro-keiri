@@ -111,6 +111,10 @@ jobs:
           for k in "${keys[@]}"; do
             if [[ "${!k}" == *$'\n'* ]]; then echo "::error::$k に改行が入っています"; exit 1; fi
           done
+          # どの値が GitHub から届いているかを表示する（中身は出さない）
+          for k in APP_USERNAME APP_PASSWORD BACKUP_BUCKET ANTHROPIC_API_KEY AI_MODEL TAILSCALE_AUTHKEY; do
+            if [[ -n "${!k}" ]]; then echo "$k: 設定あり"; else echo "$k: 未設定"; fi
+          done
           # 秘密の値はコマンドラインに載せず、標準入力で VM に渡す
           for k in "${keys[@]}"; do printf '%s=%s\n' "$k" "${!k}"; done \
             | "$RUNNER_TEMP/ssh.sh" "sudo /opt/aoiro-keiri/deploy/gcp/ci-deploy.sh"

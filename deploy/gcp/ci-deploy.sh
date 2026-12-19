@@ -55,13 +55,16 @@ fi
 # 初回の起動（DB がまだ空）では、最初のシステム管理者を作るためにパスワードが要る
 if [[ "$has_data" == false ]]; then
   pw="${in[APP_PASSWORD]:-}"
-  if (( ${#pw} < 10 )); then
-    echo "初回の起動には GitHub のシークレット APP_PASSWORD（10文字以上）が必要です" >&2
+  if [[ -z "$pw" ]]; then
+    echo "初回の起動には GitHub のシークレット APP_PASSWORD（10文字以上）が必要ですが、空でした" >&2
+    exit 1
+  elif (( ${#pw} < 10 )); then
+    echo "GitHub のシークレット APP_PASSWORD が短すぎます（${#pw}文字）。10文字以上にしてください" >&2
     exit 1
   fi
   user="${in[APP_USERNAME]:-}"
   if (( ${#user} < 3 )); then
-    echo "初回の起動には GitHub の変数 APP_USERNAME（3文字以上）が必要です" >&2
+    echo "初回の起動には GitHub の変数 APP_USERNAME（3文字以上。Secrets ではなく Variables タブ）が必要です（今は${#user}文字）" >&2
     exit 1
   fi
 fi
