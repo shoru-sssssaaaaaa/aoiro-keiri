@@ -23,6 +23,17 @@ DEPLOYER="${DEPLOYER_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 POOL="github"
 PROVIDER="github"
 
+# 作ったばかりのサービスアカウントは数十秒ほど権限の付与に使えないことがあるので、少し待ってやり直す
+retry() {
+  local i
+  for i in 1 2 3 4 5 6; do
+    if "$@" > /dev/null; then return 0; fi
+    echo "  …少し待ってやり直します（$i/6）" >&2
+    sleep 10
+  done
+  "$@" > /dev/null
+}
+
 gcloud config set project "$PROJECT_ID" > /dev/null
 PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
 gcloud services enable iamcredentials.googleapis.com sts.googleapis.com oslogin.googleapis.com \
@@ -34,15 +45,15 @@ if ! gcloud iam service-accounts describe "$DEPLOYER" > /dev/null 2>&1; then
 fi
 # VM を探す（viewer）、IAP のトンネルを通る
 for role in roles/compute.viewer roles/iap.tunnelResourceAccessor; do
-  gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-    --member="serviceAccount:$DEPLOYER" --role="$role" --condition=None > /dev/null
+  retry gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+    --member="serviceAccount:$DEPLOYER" --role="$role" --condition=None
 done
 # OS Login で sudo できるユーザーとして入れるのは、この VM だけ（プロジェクトのほかの VM には入れない）
-gcloud compute instances add-iam-policy-binding "$VM" --zone="$ZONE" \
-  --member="serviceAccount:$DEPLOYER" --role=roles/compute.osAdminLogin > /dev/null
+retry gcloud compute instances add-iam-policy-binding "$VM" --zone="$ZONE" \
+  --member="serviceAccount:$DEPLOYER" --role=roles/compute.osAdminLogin
 # サービスアカウント付きの VM に OS Login で入るのに必要
-gcloud iam service-accounts add-iam-policy-binding "$VM_SA" \
-  --member="serviceAccount:$DEPLOYER" --role=roles/iam.serviceAccountUser > /dev/null
+retry gcloud iam service-accounts add-iam-policy-binding "$VM_SA" \
+  --member="serviceAccount:$DEPLOYER" --role=roles/iam.serviceAccountUser
 
 echo "== Workload Identity 連携（GitHub Actions → Google Cloud）"
 if ! gcloud iam workload-identity-pools describe "$POOL" --location=global > /dev/null 2>&1; then
@@ -61,10 +72,9 @@ else
     --location=global --workload-identity-pool="$POOL" \
     --attribute-mapping="$mapping" --attribute-condition="$condition" > /dev/null
 fi
-gcloud iam service-accounts add-iam-policy-binding "$DEPLOYER" \
+retry gcloud iam service-accounts add-iam-policy-binding "$DEPLOYER" \
   --role=roles/iam.workloadIdentityUser \
-  --member="principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/${POOL}/attribute.repository/${GITHUB_REPO}" \
-  > /dev/null
+  --member="principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/${POOL}/attribute.repository/${GITHUB_REPO}"
 
 cat <<MSG
 
