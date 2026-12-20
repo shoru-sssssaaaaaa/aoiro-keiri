@@ -238,6 +238,77 @@ export interface ImportRow {
   importKey: string
 }
 
+/** 請求元（自分）の情報と振込先 */
+export interface InvoiceIssuer {
+  name: string
+  address: string
+  phone: string
+  email: string
+  registrationNo: string
+  bankName: string
+  branchName: string
+  accountType: string
+  accountNumber: string
+  accountHolder: string
+  feeBearer: string
+}
+
+export interface InvoiceItem {
+  name: string
+  amount: number
+}
+
+export type InvoiceTaxMode = 'EXCLUSIVE' | 'INCLUSIVE'
+
+export interface InvoiceInput {
+  invoiceNo: string
+  title: string
+  issueDate: string
+  clientName: string
+  clientHonorific: string
+  periodFrom: string | null
+  periodTo: string | null
+  items: InvoiceItem[]
+  taxMode: InvoiceTaxMode
+  taxRate: number
+  withholding: boolean
+  withholdingAmount: number | null
+  dueDate: string | null
+  notes: string
+  issuer: InvoiceIssuer
+}
+
+export interface InvoiceTotals {
+  subtotal: number
+  tax: number
+  total: number
+  withholdingTax: number
+  billed: number
+}
+
+export interface InvoiceEntryRef {
+  id: number
+  entryDate: string
+  amount: number
+  deleted: boolean
+  /** 売掛金（後日入金）で記帳した額。0 なら入金済みとして記帳してある */
+  receivable: number
+}
+
+export interface Invoice {
+  id: number
+  input: InvoiceInput
+  totals: InvoiceTotals
+  version: number
+  issued: boolean
+  receiptId: number | null
+  receiptCount: number
+  entry: InvoiceEntryRef | null
+  paidEntry: InvoiceEntryRef | null
+  createdAt: string
+  updatedAt: string
+}
+
 export class ApiError extends Error {
   status: number
   errors: string[]
@@ -607,6 +678,25 @@ export const api = {
     cr<ConsumptionTaxInputs>(`/consumption-tax-return/${year}/inputs`, json('PUT', inputs)),
   consumptionTaxXtx: (year: number, myNumber: string) =>
     download(companyPath(`/consumption-tax-return/${year}/xtx`), json('POST', { myNumber: myNumber || null })),
+
+  invoices: () => cr<Invoice[]>('/invoices'),
+  invoice: (id: number) => cr<Invoice>(`/invoices/${id}`),
+  nextInvoiceNumber: () => cr<{ invoiceNo: string }>('/invoices/next-number'),
+  invoiceIssuer: () => cr<InvoiceIssuer>('/invoices/issuer'),
+  createInvoice: (invoice: InvoiceInput, saveIssuer: boolean) => cr<Invoice>('/invoices', json('POST', { invoice, saveIssuer })),
+  updateInvoice: (id: number, version: number, invoice: InvoiceInput, saveIssuer: boolean) =>
+    cr<Invoice>(`/invoices/${id}`, json('PUT', { invoice, version, saveIssuer })),
+  deleteInvoice: (id: number) => cr<void>(`/invoices/${id}`, { method: 'DELETE' }),
+  /** 保存せずに PDF を作る（確認用） */
+  previewInvoice: (invoice: InvoiceInput) => download(companyPath('/invoices/preview'), json('POST', invoice)),
+  /** PDF を作って証憑として保存する */
+  issueInvoice: (id: number) => cr<Invoice>(`/invoices/${id}/issue`, { method: 'POST' }),
+  bookInvoice: (id: number, entryDate: string, payment: 'RECEIVABLE' | 'BANK' | 'CASH') =>
+    cr<Invoice>(`/invoices/${id}/book`, json('POST', { entryDate, payment })),
+  linkInvoice: (id: number, entryId: number) => cr<Invoice>(`/invoices/${id}/entry`, json('PUT', { entryId })),
+  unlinkInvoice: (id: number) => cr<Invoice>(`/invoices/${id}/entry`, { method: 'DELETE' }),
+  invoicePayment: (id: number, entryDate: string, account: 'BANK' | 'CASH') =>
+    cr<Invoice>(`/invoices/${id}/payment`, json('POST', { entryDate, account })),
 
   fixedAssets: () => cr<FixedAsset[]>('/fixed-assets'),
   createFixedAsset: (input: Omit<FixedAsset, 'id' | 'disposedOn'>) =>
