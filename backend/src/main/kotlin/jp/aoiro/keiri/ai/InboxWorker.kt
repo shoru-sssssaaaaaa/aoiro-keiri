@@ -34,7 +34,24 @@ class InboxWorker(
     /** 起動時: 前回の途中で止まった読み取りをやり直す。取りこぼしに備えて1分ごとにも見る */
     fun start() {
         db.tx { update("update receipt_inbox set status = 'PENDING' where status = 'ANALYZING'") }
-        executor.scheduleWithFixedDelay({ drain() }, 0, 60, TimeUnit.SECONDS)
+        executor.scheduleWithFixedDelay({ sweep(); drain() }, 0, 60, TimeUnit.SECONDS)
+    }
+
+    /** 結果を書けずに「読み取り中」のまま残ったものを、もう一度読み取る（3回目で失敗にする） */
+    private fun sweep() {
+        try {
+            db.tx {
+                update(
+                    """update receipt_inbox
+                       set status = case when attempts >= $MAX_ATTEMPTS then 'FAILED' else 'PENDING' end,
+                           error = case when attempts >= $MAX_ATTEMPTS then '読み取れませんでした' else error end,
+                           updated_at = now()
+                       where status = 'ANALYZING' and updated_at < now() - interval '$STALE_MINUTES minutes'""",
+                )
+            }
+        } catch (e: Exception) {
+            log.error("受信箱の見直しに失敗", e)
+        }
     }
 
     /** 新しいレシートが届いたら呼ぶ */
@@ -79,6 +96,8 @@ class InboxWorker(
             }
             analyzer.analyze(bytes, type, accounts(), LocalDate.now(ZoneId.of("Asia/Tokyo")))
         }
+        // 停止（デプロイ・再起動）で中断したときは何も書かない。起動時に読み取り待ちへ戻る
+        if (result.exceptionOrNull()?.let(::interrupted) == true || Thread.currentThread().isInterrupted) return
         result.fold(
             onSuccess = { suggestion ->
                 db.tx {
@@ -106,6 +125,9 @@ class InboxWorker(
         )
     }
 
+    private fun interrupted(e: Throwable): Boolean =
+        generateSequence(e) { it.cause }.any { it is InterruptedException || it is java.io.InterruptedIOException }
+
     override fun close() {
         executor.shutdownNow()
     }
@@ -113,5 +135,7 @@ class InboxWorker(
     companion object {
         /** Claude API の画像1枚あたりの上限（Base64 にした後） */
         const val MAX_AI_IMAGE_BYTES = 5 * 1024 * 1024
+        private const val MAX_ATTEMPTS = 3
+        private const val STALE_MINUTES = 10
     }
 }

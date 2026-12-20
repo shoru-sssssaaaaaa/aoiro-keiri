@@ -49,3 +49,12 @@ describe('draftProblem', () => {
     expect(draftProblem({ ...ok, amount: '1.5' })).toBe('金額を入れてください')
   })
 })
+
+describe('withFileType', () => {
+  it('種類のないHEICは拡張子から補う', async () => {
+    const { withFileType } = await import('./receiptImage')
+    expect(withFileType(new File(['x'], 'IMG_1.HEIC', { type: '' })).type).toBe('image/heic')
+    expect(withFileType(new File(['x'], 'a.pdf', { type: 'application/octet-stream' })).type).toBe('application/pdf')
+    expect(withFileType(new File(['x'], 'a.jpg', { type: 'image/png' })).type).toBe('image/png')
+  })
+})

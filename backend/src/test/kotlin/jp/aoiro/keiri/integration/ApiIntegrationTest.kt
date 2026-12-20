@@ -411,6 +411,25 @@ class ApiIntegrationTest {
             assertEquals(listOf(id), get(inbox).jsonArray.map { it.jsonObject.long("id") })
             // 証憑は消えずに残る（電子帳簿保存法）
             assertEquals(4, get("/api/companies/1/receipts").jsonArray.size)
+            // 登録後に証憑を別の仕訳へひも付け直しても、取り消しで消えるのは「OK」で作った仕訳だけ
+            val again = send(HttpMethod.Post, "$inbox/$id/post", entry, HttpStatusCode.OK)!!.jsonObject.getValue("entry").jsonObject
+            val other = send(HttpMethod.Post, "/api/companies/1/journal-entries", entry.substringAfter("{\"entry\":").dropLast(1), HttpStatusCode.Created)!!.long("id")
+            send(HttpMethod.Put, "/api/companies/1/receipts/$receiptId/entry", """{"entryId":$other}""", HttpStatusCode.NoContent)
+            send(HttpMethod.Post, "$inbox/$id/undo", """{"version":${again.long("version")}}""", HttpStatusCode.OK)
+            assertEquals(false, get("/api/companies/1/journal-entries/$other").jsonObject.getValue("deleted").jsonPrimitive.boolean)
+            assertEquals(true, get("/api/companies/1/journal-entries/${again.long("id")}").jsonObject.getValue("deleted").jsonPrimitive.boolean)
+            assertEquals(other, get("/api/companies/1/receipts/$receiptId").long("entryId"))
+
+            // 種類が octet-stream で届いた HEIC も、拡張子から判定して保存する
+            val octet = http.submitFormWithBinaryData(inbox, formData {
+                append("file", byteArrayOf(4, 4), Headers.build {
+                    append(HttpHeaders.ContentType, "application/octet-stream")
+                    append(HttpHeaders.ContentDisposition, "filename=IMG_0002.HEIC")
+                })
+            })
+            assertEquals(HttpStatusCode.Created, octet.status, octet.bodyAsText())
+            assertEquals("image/heic", Json.parseToJsonElement(octet.bodyAsText()).jsonObject.getValue("contentType").jsonPrimitive.content)
+
             // 別の会社からは見えない
             val company2 = send(HttpMethod.Post, "/api/admin/companies", """{"name":"副業"}""", HttpStatusCode.Created)!!.obj.getValue("id").jsonPrimitive.int
             assertEquals(true, get("/api/companies/$company2/inbox").jsonArray.isEmpty())

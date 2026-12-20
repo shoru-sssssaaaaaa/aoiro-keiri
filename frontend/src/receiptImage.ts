@@ -25,3 +25,14 @@ export async function prepareForAi(file: File): Promise<{ blob: Blob; name: stri
   if (!blob) throw new Error('画像を処理できませんでした')
   return { blob, name: 'receipt.jpg' }
 }
+
+const TYPES_BY_EXT: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif', pdf: 'application/pdf',
+}
+
+/** ブラウザや共有元によっては種類が空や octet-stream になる（HEIC など）ので、拡張子から補う */
+export function withFileType(file: File): File {
+  if (file.type && file.type !== 'application/octet-stream') return file
+  const type = TYPES_BY_EXT[file.name.split('.').pop()?.toLowerCase() ?? '']
+  return type ? new File([file], file.name, { type, lastModified: file.lastModified }) : file
+}

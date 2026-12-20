@@ -46,6 +46,20 @@ private const val MAX_AI_IMAGE_BYTES = 5 * 1024 * 1024
 private const val MAX_RETURN_FILES = 10
 private const val MAX_RETURN_TEXT_BYTES = 500 * 1024
 
+/** 証憑の種類。ブラウザや共有元によっては種類が空や octet-stream で届く（HEIC など）ので、拡張子からも判定する */
+internal fun receiptFileType(name: String, contentType: String): String {
+    if (contentType.isNotBlank() && contentType != "application/octet-stream") return contentType
+    return when (name.substringAfterLast('.', "").lowercase()) {
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        "webp" -> "image/webp"
+        "heic" -> "image/heic"
+        "heif" -> "image/heif"
+        "pdf" -> "application/pdf"
+        else -> contentType
+    }
+}
+
 /** 申告書類の種類をファイル名からも判定する（CSV・e-Tax の XML はブラウザによって種類が付かない） */
 internal fun returnFileType(name: String, contentType: String): String {
     val ext = name.substringAfterLast('.', "").lowercase()
@@ -162,6 +176,7 @@ fun Route.apiRoutes(s: Services) {
                 part.dispose()
             }
             val data = bytes ?: throw IllegalArgumentException("ファイルがありません")
+            contentType = receiptFileType(fileName, contentType)
             // AI 用の画像は読める形式・大きさのときだけ使い、そうでなければ原本を読ませる
             val preview = aiImage?.takeIf {
                 it.contentType in ClaudeStructured.IMAGE_TYPES && it.bytes.isNotEmpty() &&

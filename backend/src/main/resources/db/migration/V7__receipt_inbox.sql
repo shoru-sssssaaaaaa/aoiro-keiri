@@ -12,6 +12,8 @@ create table receipt_inbox (
     ai_image      bytea,
     ai_image_type text,
     attempts      int         not null default 0,
+    -- 「OK」で作った仕訳（取り消しで消す対象）
+    posted_entry_id bigint references journal_entries (id),
     created_by    int references users (id),
     created_at    timestamptz not null default now(),
     updated_at    timestamptz not null default now()

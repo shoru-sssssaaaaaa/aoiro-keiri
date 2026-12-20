@@ -55,6 +55,11 @@ class Services(
     /** 1つの会社の帳簿だけを扱うリポジトリ群。すべての読み書きに company_id の条件が付く */
     fun forCompany(companyId: Int) = CompanyServices(db, storage, companyId)
 
+    /** AI が無効なときに、読み取り待ち・読み取り中のまま残った受信箱を確認待ちにする */
+    fun releaseInboxWithoutAi() {
+        db.tx { update("update receipt_inbox set status = 'READY', updated_at = now() where status in ('PENDING', 'ANALYZING')") }
+    }
+
     /** 最初の起動時（ユーザーが1人もいないとき）に、APP_USERNAME / APP_PASSWORD でシステム管理者を作る */
     fun bootstrap(config: AppConfig, log: org.slf4j.Logger) {
         if (users.count() > 0) return
@@ -159,9 +164,13 @@ fun Application.module(services: Services, config: AppConfig) {
     // 他のサイトからの書き込み（CSRF）を防ぐ。Cookie の SameSite=Strict に加え、画面からの呼び出しにだけ付くヘッダーを確認する
     install(CsrfHeaderCheck)
     services.bootstrap(config, environment.log)
-    services.inboxWorker?.let { worker ->
+    val worker = services.inboxWorker
+    if (worker != null) {
         worker.start()
         monitor.subscribe(ApplicationStopped) { worker.close() }
+    } else {
+        // AI を止めたときは、読み取り待ちのものを手入力できるようにする
+        services.releaseInboxWithoutAi()
     }
     routing {
         get("/health") { call.respondText("ok") }

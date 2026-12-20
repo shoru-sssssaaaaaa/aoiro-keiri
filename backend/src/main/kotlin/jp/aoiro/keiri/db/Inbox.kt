@@ -84,19 +84,22 @@ class InboxRepository(
                returning id""",
             entry.id, Date.valueOf(parseDate(input.entryDate)), amount, input.partner?.ifBlank { null }, id, companyId,
         ) { it.getLong(1) }.singleOrNull() ?: throw ConflictException("このレシートはもう別の仕訳にひも付いています")
-        update("update receipt_inbox set status = 'DONE', ai_image = null, updated_at = now() where id = ?", id)
+        update("update receipt_inbox set status = 'DONE', posted_entry_id = ?, ai_image = null, updated_at = now() where id = ?", entry.id, id)
         InboxPostResult(getIn(this, id)!!, entry.copy(receiptIds = entry.receiptIds + receiptId))
     }
 
     /** 登録の取り消し: 仕訳を削除し（履歴は残る）、受信箱の確認待ちに戻す */
     fun undo(id: Long, entryVersion: Int): InboxItem = db.tx {
         if (lockStatus(id) != "DONE") throw ConflictException("取り消せるのは登録済みのレシートだけです")
-        val entryId = query(
-            "select r.entry_id from receipt_inbox i join receipts r on r.id = i.receipt_id where i.id = ?", id,
-        ) { it.getLongOrNull("entry_id") }.single() ?: throw ConflictException("仕訳がありません")
+        // 「OK」で作った仕訳だけを消す（その後に証憑を別の仕訳へひも付け直していても、そちらは消さない）
+        val entryId = query("select posted_entry_id from receipt_inbox where id = ?", id) { it.getLongOrNull("posted_entry_id") }.single()
+            ?: throw ConflictException("取り消せる仕訳がありません")
         journals.deleteIn(this, entryId, entryVersion)
-        update("update receipts set entry_id = null where id = (select receipt_id from receipt_inbox where id = ?) and company_id = ?", id, companyId)
-        update("update receipt_inbox set status = 'READY', updated_at = now() where id = ?", id)
+        update(
+            "update receipts set entry_id = null where id = (select receipt_id from receipt_inbox where id = ?) and company_id = ? and entry_id = ?",
+            id, companyId, entryId,
+        )
+        update("update receipt_inbox set status = 'READY', posted_entry_id = null, updated_at = now() where id = ?", id)
         getIn(this, id)!!
     }
 

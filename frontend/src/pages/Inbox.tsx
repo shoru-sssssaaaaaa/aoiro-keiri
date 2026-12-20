@@ -10,7 +10,7 @@ import { useToast } from '../components/Toast'
 import { cameraSupported } from '../camera'
 import { LAST_PAYMENT_KEY, lastPayment, PAYMENTS } from '../payments'
 import { canInstall, install, isIos, isStandalone, onInstallChange, takeSharedFiles } from '../pwa'
-import { prepareForAi } from '../receiptImage'
+import { prepareForAi, withFileType } from '../receiptImage'
 import { draftFrom, draftProblem, type Draft } from '../inboxDraft'
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024
@@ -80,7 +80,7 @@ export default function Inbox() {
   const send = useCallback(async (u: Upload) => {
     setUploads((list) => list.map((x) => (x.key === u.key ? { ...x, state: 'sending', message: undefined } : x)))
     try {
-      const f = u.file
+      const f = withFileType(u.file)
       if (f.size > MAX_FILE_BYTES) throw new Error('ファイルが大きすぎます（20MBまで）')
       if (!f.type.startsWith('image/') && f.type !== 'application/pdf') throw new Error('画像かPDFを選んでください')
       // AI には縮小した画像を送る（原本はそのまま証憑として保存）。縮小できない形式は原本だけ送る
@@ -364,6 +364,9 @@ function InboxCard({ item, draft, accounts, taxes, busy, aiEnabled, onChange, on
         {thumb}
         <div className="inbox-body">
           <div className="ai-banner loading" role="status"><span className="spinner" aria-hidden="true" />AIが読み取っています…（画面を閉じても続きます）</div>
+          <div className="inbox-actions">
+            <button type="button" className="secondary" disabled={busy} onClick={onDismiss}>経費にしない</button>
+          </div>
         </div>
       </div>
     )
