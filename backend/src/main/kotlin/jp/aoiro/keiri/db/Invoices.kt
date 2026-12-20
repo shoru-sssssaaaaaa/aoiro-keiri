@@ -10,7 +10,14 @@ import java.sql.ResultSet
 
 /** 請求書にひも付いた仕訳の要約。amount は売上（収益の科目の貸方）の合計、入金の仕訳なら入金額 */
 @Serializable
-data class InvoiceEntryRef(val id: Long, val entryDate: String, val amount: Long, val deleted: Boolean)
+data class InvoiceEntryRef(
+    val id: Long,
+    val entryDate: String,
+    val amount: Long,
+    val deleted: Boolean,
+    /** 売掛金（後日入金）で記帳した額。0 なら入金済みとして記帳してある */
+    val receivable: Long = 0,
+)
 
 @Serializable
 data class Invoice(
@@ -304,8 +311,12 @@ class InvoiceRepository(
         } else {
             "coalesce((select sum(l.amount) from journal_lines l where l.entry_id = e.id and l.side = 'D'), 0)"
         }
-        return query("select e.id, e.entry_date, e.deleted_at is not null as deleted, $amountSql as amount from journal_entries e where e.id = ? and e.company_id = ?", entryId, companyId) {
-            InvoiceEntryRef(it.getLong("id"), it.getDate("entry_date").toString(), it.getLong("amount"), it.getBoolean("deleted"))
+        val receivableSql = "coalesce((select sum(l.amount) from journal_lines l join accounts a on a.id = l.account_id where l.entry_id = e.id and l.side = 'D' and a.code = '103'), 0)"
+        return query(
+            "select e.id, e.entry_date, e.deleted_at is not null as deleted, $amountSql as amount, $receivableSql as receivable from journal_entries e where e.id = ? and e.company_id = ?",
+            entryId, companyId,
+        ) {
+            InvoiceEntryRef(it.getLong("id"), it.getDate("entry_date").toString(), it.getLong("amount"), it.getBoolean("deleted"), if (revenue) it.getLong("receivable") else 0)
         }.singleOrNull()
     }
 

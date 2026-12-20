@@ -9,6 +9,8 @@ import JournalList from './pages/JournalList'
 import JournalEditor from './pages/JournalEditor'
 import Import from './pages/Import'
 import Receipts from './pages/Receipts'
+import Invoices from './pages/Invoices'
+import InvoiceEditor from './pages/InvoiceEditor'
 import Inbox from './pages/Inbox'
 import Reports from './pages/Reports'
 import Closing from './pages/Closing'
@@ -28,6 +30,7 @@ const NAV: { to: string; label: string; icon: IconName; group: string; show?: Vi
   { to: '/', label: 'ホーム', icon: 'home', group: '日々の記帳' },
   { to: '/inbox', label: '受信箱', icon: 'inbox', group: '日々の記帳' },
   { to: '/new', label: '取引登録', icon: 'plus', group: '日々の記帳' },
+  { to: '/invoices', label: '請求書', icon: 'doc', group: '日々の記帳' },
   { to: '/journal', label: '仕訳帳', icon: 'list', group: '日々の記帳' },
   { to: '/import', label: '明細取込', icon: 'upload', group: '日々の記帳' },
   { to: '/receipts', label: '証憑', icon: 'receipt', group: '日々の記帳' },
@@ -111,7 +114,7 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const location = useLocation()
   const { company } = useSession()
-  const title = location.pathname.startsWith('/journal/') ? '仕訳' : TITLES[location.pathname] ?? '青色経理'
+  const title = location.pathname.startsWith('/journal/') ? '仕訳' : location.pathname.startsWith('/invoices/') ? '請求書' : TITLES[location.pathname] ?? '青色経理'
 
   useEffect(() => {
     document.title = `${title} | 青色経理`
@@ -157,6 +160,9 @@ export default function App() {
             <Route path="/journal/:id" element={<JournalEditor />} />
             <Route path="/import" element={<Import />} />
             <Route path="/receipts" element={<Receipts />} />
+            <Route path="/invoices" element={<Invoices />} />
+            <Route path="/invoices/new" element={<InvoiceEditor />} />
+            <Route path="/invoices/:id" element={<InvoiceEditor />} />
             <Route path="/reports" element={<Reports />} />
             <Route path="/closing" element={<Closing />} />
             <Route path="/statement" element={<BlueReturn />} />

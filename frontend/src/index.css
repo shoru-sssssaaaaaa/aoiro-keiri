@@ -609,3 +609,31 @@ label.button { flex-direction: row; display: inline-flex; color: var(--text); fo
 .check-list li.bad { background: var(--bad-soft); color: var(--bad); }
 .check-list li.info { background: var(--accent-soft); color: var(--accent); }
 .check-list li .hint { color: var(--text-2); }
+
+/* ---- 請求書 ---- */
+button.small, a.button.small { min-height: 32px; padding: 0.25rem 0.75rem; font-size: 0.82rem; }
+.invoice-list { padding: 0.25rem 1rem; }
+.invoice-row { display: flex; gap: 0.75rem; align-items: center; padding: 0.8rem 0; border-bottom: 2px dotted var(--border); }
+.invoice-row:last-child { border-bottom: none; }
+.invoice-main { flex: 1; min-width: 0; color: inherit; text-decoration: none; display: flex; flex-direction: column; gap: 0.25rem; }
+.invoice-main .title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.invoice-main .title .hint { margin: 0 0 0 0.5rem; font-weight: 500; }
+.invoice-main .sub { display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; font-size: 0.8rem; color: var(--text-2); }
+.invoice-main .sub .badge { margin-left: 0; }
+.invoice-side { display: flex; flex-direction: column; align-items: flex-end; gap: 0.4rem; }
+.invoice-side strong { font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.invoice-items { display: flex; flex-direction: column; gap: 0.5rem; }
+.invoice-item { display: grid; grid-template-columns: 1fr 170px auto; gap: 0.5rem; align-items: center; }
+.invoice-totals { display: flex; flex-direction: column; gap: 0.3rem; align-self: flex-end; min-width: min(100%, 320px); padding: 0.75rem 1rem; border-radius: var(--radius-sm); background: var(--surface-2); }
+.invoice-totals div { display: flex; justify-content: space-between; gap: 1.5rem; font-size: 0.9rem; color: var(--text-2); }
+.invoice-totals strong { font-variant-numeric: tabular-nums; color: var(--text); }
+.invoice-totals .big { font-size: 1.05rem; font-weight: 800; color: var(--text); }
+.invoice-after .badge { margin-left: 0; }
+.page-head p .badge:first-child { margin-left: 0; }
+.invoice-actions { margin: 0.5rem 0 2rem; }
+@media (max-width: 599px) {
+  .invoice-item { grid-template-columns: 1fr auto; padding-bottom: 0.5rem; border-bottom: 2px dotted var(--border); }
+  .invoice-item > input { grid-column: 1 / -1; }
+  .invoice-totals { align-self: stretch; }
+  .invoice-actions button.big { flex: 1; }
+}
