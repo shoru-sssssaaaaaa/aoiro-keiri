@@ -6,12 +6,13 @@ import kotlinx.serialization.Serializable
 object BlueDeduction {
     val allowedMaximums = listOf(750_000L, 650_000L, 550_000L, 100_000L)
 
-    /** 75万円控除（優良な電子帳簿＋e-Tax）は令和8年度改正で令和9年（2027年）分から */
+    /** 75万円控除（優良な電子帳簿＋e-Tax）は令和8年度改正で令和9年（2027年）分から。同じ年分から紙で出す55万円控除はなくなる */
     const val FIRST_YEAR_OF_750K = 2027
 
     fun amount(incomeBeforeDeduction: Long, maximum: Long, year: Int): Long {
         require(maximum in allowedMaximums) { "青色申告特別控除の上限は ${allowedMaximums.joinToString("・")} 円のいずれかです" }
         require(maximum != 750_000L || year >= FIRST_YEAR_OF_750K) { "75万円の控除は${FIRST_YEAR_OF_750K}年分からです" }
+        require(maximum != 550_000L || year < FIRST_YEAR_OF_750K) { "55万円の控除は${FIRST_YEAR_OF_750K - 1}年分までです（${FIRST_YEAR_OF_750K}年分からは紙で出すと10万円）" }
         return incomeBeforeDeduction.coerceIn(0, maximum)
     }
 }
@@ -28,12 +29,14 @@ data class OpeningBalance(val accountId: Int, val amount: Long)
  */
 object OpeningCarryForward {
     const val OWNER_DRAW_CODE = "190"
+    /** 源泉所得税（事業主貸の一種。翌年には繰り越さない） */
+    const val WITHHOLDING_CODE = "192"
     const val OWNER_CONTRIBUTION_CODE = "290"
     const val CAPITAL_CODE = "301"
 
     fun fromClosing(closing: List<ClosingBalance>): List<OpeningBalance> = closing
         .filter { it.category == "ASSET" || it.category == "LIABILITY" }
-        .filter { it.code != OWNER_DRAW_CODE && it.code != OWNER_CONTRIBUTION_CODE }
+        .filter { it.code != OWNER_DRAW_CODE && it.code != WITHHOLDING_CODE && it.code != OWNER_CONTRIBUTION_CODE }
         .filter { it.balance != 0L }
         .map { OpeningBalance(it.accountId, it.balance) }
 

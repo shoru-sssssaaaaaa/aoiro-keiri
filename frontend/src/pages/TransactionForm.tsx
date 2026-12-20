@@ -7,6 +7,7 @@ import Icon from '../components/Icon'
 import CameraCapture from '../components/CameraCapture'
 import { cameraSupported } from '../camera'
 import { PAYMENTS, LAST_PAYMENT_KEY } from '../payments'
+import { withholdingTaxOn } from '../withholding'
 import { useToast } from '../components/Toast'
 import { Term, Tip, PageGuide } from '../components/Term'
 
@@ -57,6 +58,10 @@ export default function TransactionForm() {
   // 利用者が自分で選んだ欄（AIの提案で上書きしない）
   const touched = useRef({ date: false, account: false, tax: false })
   const [description, setDescription] = useState('')
+  // 売上から源泉徴収された（入金は差し引かれた額）
+  const [withheld, setWithheld] = useState(false)
+  const [withholding, setWithholding] = useState('')
+  const [withholdingEdited, setWithholdingEdited] = useState(false)
   const [file, setFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string>()
   const [cameraOpen, setCameraOpen] = useState(false)
@@ -132,6 +137,9 @@ export default function TransactionForm() {
     // 読み取り中に区分を変えたら、その結果は使わない
     aiRequest.current++
     setAi({ status: 'idle' })
+    setWithheld(false)
+    setWithholding('')
+    setWithholdingEdited(false)
     if (kind === 'income') setPaymentCode('102')
     else setPaymentCode(localStorage.getItem(LAST_PAYMENT_KEY) ?? '290')
     // frequent は履歴の読み込みで変わるが、そのたびに選択を上書きしない
@@ -219,6 +227,9 @@ export default function TransactionForm() {
     setInvoiceNo('')
     hintedInvoice.current = ''
     setDescription('')
+    setWithheld(false)
+    setWithholding('')
+    setWithholdingEdited(false)
     setFile(null)
     aiRequest.current++
     setAi({ status: 'idle' })
@@ -233,6 +244,10 @@ export default function TransactionForm() {
   const taxRate = taxes.find((t) => t.code === taxCode)?.rate ?? 0
   const includedTax = taxRate > 0 && amountValue > 0 ? Math.floor((amountValue * taxRate) / (100 + taxRate)) : 0
   const payments = kind === 'expense' ? PAYMENTS : INCOME_PAYMENTS
+  // 源泉徴収は、請求書で消費税が分けて書かれていれば税抜の金額にかかる
+  const withholdingBase = amountValue > 0 ? amountValue - includedTax : 0
+  const suggestedWithholding = withholdingBase > 0 ? withholdingTaxOn(withholdingBase) : 0
+  const withholdingValue = kind === 'income' && withheld ? (withholdingEdited ? Number(withholding) : suggestedWithholding) : 0
 
   const retryReceipt = async () => {
     if (!pendingReceipt || !file) return
@@ -260,6 +275,19 @@ export default function TransactionForm() {
       setError('登録番号は T と13桁の数字です')
       return
     }
+    if (withholdingValue !== 0 && (!Number.isInteger(withholdingValue) || withholdingValue < 0 || withholdingValue >= amountValue)) {
+      setError('源泉徴収税額は売上の金額より少ない額を入れてください')
+      return
+    }
+    if (withholdingValue > 0 && !partner.trim()) {
+      setError('源泉徴収されたときは取引先（支払った会社）を入れてください。確定申告書に支払者ごとに書きます')
+      return
+    }
+    const withholdingAccount = byCode('192')
+    if (withholdingValue > 0 && !withholdingAccount) {
+      setError('源泉所得税の科目が見つかりません')
+      return
+    }
     if (file && file.size > MAX_FILE_BYTES) {
       setError('ファイルが大きすぎます（20MBまで）')
       return
@@ -274,7 +302,8 @@ export default function TransactionForm() {
               { side: 'C' as const, accountId: payment.id, amount: amountValue },
             ]
           : [
-              { side: 'D' as const, accountId: payment.id, amount: amountValue },
+              { side: 'D' as const, accountId: payment.id, amount: amountValue - withholdingValue },
+              ...(withholdingValue > 0 && withholdingAccount ? [{ side: 'D' as const, accountId: withholdingAccount.id, amount: withholdingValue }] : []),
               { side: 'C' as const, accountId, amount: amountValue, taxCode },
             ]
       const entry = await api.createEntry({ entryDate: date, description, partner, partnerInvoiceNo: invoiceNo.trim() || undefined, lines })
@@ -423,6 +452,26 @@ export default function TransactionForm() {
               ))}
             </div>
           </div>
+
+          {kind === 'income' && (
+            <div className="form-stack">
+              <label className="inline">
+                <input type="checkbox" checked={withheld} onChange={(e) => setWithheld(e.target.checked)} />
+                <span><Term name="源泉徴収" />されて入金された</span>
+              </label>
+              {withheld && (
+                <div>
+                  <div className="field-label"><span>差し引かれた源泉徴収税額</span></div>
+                  <AmountInput value={withholdingEdited ? withholding : suggestedWithholding > 0 ? String(suggestedWithholding) : ''} onChange={(v) => { setWithholdingEdited(true); setWithholding(v) }} />
+                  <p className="hint" style={{ margin: '0.25rem 0 0' }}>
+                    {suggestedWithholding > 0 && <>{includedTax > 0 ? '税抜' : ''} {yen(withholdingBase)} × 10.21% = {yen(suggestedWithholding)}。</>}
+                    支払明細の額と違うときは直してください。
+                    {amountValue > 0 && withholdingValue > 0 && <> 入金額は {yen(amountValue - withholdingValue)} です。</>}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
 
           <label>
             <span><Term name="取引先" /></span>

@@ -376,6 +376,115 @@ export const auth = {
     request<void>(`/companies/${companyId}/members/${userId}`, { method: 'DELETE' }),
 }
 
+
+// ---- 確定申告（所得税） ----
+
+export interface RefundAccount {
+  bankName: string
+  /** 1 銀行, 2 金庫, 3 組合, 4 農協, 5 漁協 */
+  bankKind: number
+  branchName: string
+  /** 1 本店, 2 支店, 3 本所, 4 支所, 5 出張所 */
+  branchKind: number
+  /** 1 普通, 2 当座, 3 納税準備, 6 貯蓄 */
+  accountType: number
+  accountNumber: string
+  yuchoSymbol: string
+  yuchoNumber: string
+}
+
+export interface TaxFiler {
+  name: string
+  nameKana: string
+  birthDate: string | null
+  phone: string
+  zipCode: string
+  address: string
+  jan1Address: string
+  businessAddress: string
+  occupation: string
+  tradeName: string
+  taxOfficeCode: string
+  taxOfficeName: string
+  etaxUserId: string
+  refundAccount: RefundAccount
+}
+
+export interface PremiumItem { kind: string; amount: number }
+export interface DonationItem { name: string; address: string; amount: number; hometown: boolean }
+
+export interface IncomeTaxInputs {
+  socialInsurance: PremiumItem[]
+  smallBusinessMutualAid: PremiumItem[]
+  lifeInsurance: { newGeneral: number; oldGeneral: number; newPension: number; oldPension: number; careMedical: number }
+  earthquakeInsurance: { earthquake: number; oldLongTerm: number }
+  donations: DonationItem[]
+  prepaidTax: number
+  blueDeductionMaximum: number
+  /** 住民税の徴収方法 1 特別徴収, 2 自分で納付 */
+  residentTaxCollection: number
+}
+
+export interface IncomeTaxResult {
+  year: number
+  businessRevenue: number
+  businessIncome: number
+  totalIncome: number
+  socialInsuranceDeduction: number
+  smallBusinessMutualAidDeduction: number
+  lifeInsuranceDeduction: number
+  earthquakeInsuranceDeduction: number
+  basicDeduction: number
+  subtotalDeductions: number
+  donationDeduction: number
+  totalDeductions: number
+  taxableIncome: number
+  incomeTax: number
+  incomeTaxAfterCredits: number
+  reconstructionTax: number
+  totalIncomeTax: number
+  withholdingTax: number
+  declaredTax: number
+  prepaidTax: number
+  taxDue: number
+  refund: number
+  blueDeduction: number
+}
+
+export type CheckLevel = 'OK' | 'WARN' | 'ERROR' | 'INFO'
+export interface ReturnCheck { level: CheckLevel; title: string; detail: string; link: string | null }
+
+export interface IncomeTaxReturn {
+  year: number
+  filer: TaxFiler
+  inputs: IncomeTaxInputs
+  withholding: { payer: string; revenue: number; withheld: number }[]
+  result: IncomeTaxResult
+  hometownDonations: number
+  checks: ReturnCheck[]
+}
+
+/** ファイルを受け取るリクエスト（エラーは JSON） */
+async function download(path: string, init: RequestInit): Promise<{ blob: Blob; filename: string }> {
+  const headers = new Headers(init.headers)
+  headers.set('X-Requested-With', 'aoiro-keiri')
+  const res = await fetch(`/api${path}`, { credentials: 'same-origin', ...init, headers })
+  if (res.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+  if (!res.ok) {
+    let errors = [`エラー (${res.status})`]
+    try {
+      const body = await res.json()
+      if (Array.isArray(body.errors)) errors = body.errors
+    } catch {
+      /* 本文なし */
+    }
+    throw new ApiError(res.status, errors)
+  }
+  const disposition = res.headers.get('Content-Disposition') ?? ''
+  const filename = /filename="?([^";]+)"?/.exec(disposition)?.[1] ?? 'download'
+  return { blob: await res.blob(), filename }
+}
+
 export const api = {
   aiStatus: () => cr<{ enabled: boolean; model: string | null }>('/ai/status'),
   receiptSuggestion: (file: Blob, name: string) => {
@@ -452,6 +561,14 @@ export const api = {
     cr<{ key: string; deleted: boolean }[]>('/import/existing-keys', json('POST', { keys })),
   importEntries: (rows: ImportRow[]) =>
     cr<{ created: number; skipped: number }>('/import/entries', json('POST', { rows })),
+
+  taxFiler: () => cr<TaxFiler>('/tax-filer'),
+  saveTaxFiler: (filer: TaxFiler) => cr<TaxFiler>('/tax-filer', json('PUT', filer)),
+  incomeTaxReturn: (year: number) => cr<IncomeTaxReturn>(`/income-tax/${year}`),
+  saveIncomeTaxInputs: (year: number, inputs: IncomeTaxInputs) => cr<IncomeTaxInputs>(`/income-tax/${year}/inputs`, json('PUT', inputs)),
+  /** マイナンバーはこのリクエストでだけ送り、サーバーには保存しない */
+  incomeTaxXtx: (year: number, myNumber: string) =>
+    download(companyPath(`/income-tax/${year}/xtx`), json('POST', { myNumber: myNumber || null })),
 
   fixedAssets: () => cr<FixedAsset[]>('/fixed-assets'),
   createFixedAsset: (input: Omit<FixedAsset, 'id' | 'disposedOn'>) =>

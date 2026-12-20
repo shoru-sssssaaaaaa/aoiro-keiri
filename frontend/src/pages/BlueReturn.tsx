@@ -17,8 +17,8 @@ export default function BlueReturn() {
   const [data, setData] = useState<BlueReturnStatement>()
   const [error, setError] = useState('')
 
-  // 75万円控除は2027年分から
-  const options = DEDUCTIONS.filter((d) => d.value !== 750_000 || year >= 2027)
+  // 75万円控除は2027年分から、55万円（紙で提出）は2026年分まで
+  const options = DEDUCTIONS.filter((d) => (d.value !== 750_000 || year >= 2027) && (d.value !== 550_000 || year <= 2026))
   const effectiveDeduction = options.some((d) => d.value === deduction) ? deduction : 650_000
 
   useEffect(() => {

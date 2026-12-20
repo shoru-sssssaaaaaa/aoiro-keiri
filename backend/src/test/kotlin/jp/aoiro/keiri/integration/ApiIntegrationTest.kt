@@ -28,6 +28,7 @@ import jp.aoiro.keiri.routes.CSRF_VALUE
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * PostgreSQL を使った API の通しテスト。
@@ -261,6 +262,73 @@ class ApiIntegrationTest {
         val saved = send(HttpMethod.Put, "/api/companies/1/opening/2027", """{"balances":$carry}""", HttpStatusCode.OK)!!
         val capitalLine = saved.obj.getValue("lines").jsonArray.first { it.obj.getValue("accountId").jsonPrimitive.int == accounts.getValue("301") }
         assertEquals(6_450_000, capitalLine.long("amount"))
+    }
+
+    /** 源泉徴収のある売上から確定申告（所得税）を計算し、e-Tax 用ファイルを書き出す */
+    @Test
+    fun incomeTaxReturnAndXtx() = app {
+        val accounts = get("/api/companies/1/accounts").jsonArray.associate { it.obj.getValue("code").jsonPrimitive.content to it.obj.getValue("id").jsonPrimitive.int }
+        val bank = accounts.getValue("102")
+        val sales = accounts.getValue("401")
+        val withholding = accounts.getValue("192")
+        // 1,000,000円の報酬から 102,100円を源泉徴収されて入金
+        send(HttpMethod.Post, "/api/companies/1/journal-entries",
+            """{"entryDate":"2026-05-31","partner":"株式会社サンプル","lines":[
+                {"side":"D","accountId":$bank,"amount":897900,"taxCode":"OUT"},
+                {"side":"D","accountId":$withholding,"amount":102100,"taxCode":"OUT"},
+                {"side":"C","accountId":$sales,"amount":1000000,"taxCode":"SALES10"}]}""",
+            HttpStatusCode.Created)
+
+        // 源泉所得税・事業主貸は期首残高に入れられない
+        send(HttpMethod.Put, "/api/companies/1/opening/2026", """{"balances":[{"accountId":$withholding,"amount":1}]}""", HttpStatusCode.BadRequest)
+
+        send(HttpMethod.Put, "/api/companies/1/income-tax/2026/inputs",
+            """{"socialInsurance":[{"kind":"国民年金","amount":210000}],"lifeInsurance":{"newGeneral":80000}}""", HttpStatusCode.OK)
+        // 55万円は令和9年分からは選べない
+        send(HttpMethod.Put, "/api/companies/1/income-tax/2027/inputs", """{"blueDeductionMaximum":550000}""", HttpStatusCode.BadRequest)
+
+        val ret = get("/api/companies/1/income-tax/2026").obj
+        val row = ret.getValue("withholding").jsonArray.single().obj
+        assertEquals("株式会社サンプル", row.getValue("payer").jsonPrimitive.content)
+        assertEquals(1_000_000, row.long("revenue"))
+        assertEquals(102_100, row.long("withheld"))
+        val result = ret.getValue("result")
+        // 所得 1,000,000 − 65万 = 350,000。所得控除（社保 210,000 + 生保 40,000 + 基礎 1,040,000）の方が多く税額 0 → 源泉が全額戻る
+        assertEquals(350_000, result.long("businessIncome"))
+        assertEquals(0, result.long("taxableIncome"))
+        assertEquals(102_100, result.long("refund"))
+        val checks = ret.getValue("checks").jsonArray.map { it.obj.getValue("title").jsonPrimitive.content }
+        assertTrue(checks.contains("申告者の情報が足りません"))
+        assertTrue(checks.contains("還付金の振込先が入っていません"))
+
+        // 申告者の情報が足りないうちは書き出せない
+        send(HttpMethod.Post, "/api/companies/1/income-tax/2026/xtx", "{}", HttpStatusCode.BadRequest)
+        // 入力の誤りは 400
+        send(HttpMethod.Put, "/api/companies/1/tax-filer", """{"name":"青色 太郎","nameKana":"あおいろ"}""", HttpStatusCode.BadRequest)
+        val filer = send(HttpMethod.Put, "/api/companies/1/tax-filer",
+            """{"name":"青色 太郎","nameKana":"アオイロ タロウ","birthDate":"1985-04-01","phone":"03-1234-5678","zipCode":"150-0002",
+                "address":"東京都渋谷区渋谷1-1-1","taxOfficeCode":"01141","taxOfficeName":"渋谷","etaxUserId":"1234-5678-9012-3456",
+                "refundAccount":{"bankName":"みずほ銀行","branchName":"渋谷支店","accountNumber":"1234567"}}""",
+            HttpStatusCode.OK)!!.obj
+        assertEquals("1500002", filer.getValue("zipCode").jsonPrimitive.content)
+        assertEquals("みずほ", filer.getValue("refundAccount").obj.getValue("bankName").jsonPrimitive.content)
+        assertEquals("1234567890123456", get("/api/companies/1/tax-filer").obj.getValue("etaxUserId").jsonPrimitive.content)
+
+        send(HttpMethod.Post, "/api/companies/1/income-tax/2026/xtx", """{"myNumber":"1234"}""", HttpStatusCode.BadRequest)
+        val res = http.post("/api/companies/1/income-tax/2026/xtx") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"myNumber":"1234 5678 9012"}""")
+        }
+        assertEquals(HttpStatusCode.OK, res.status, res.bodyAsText())
+        assertTrue(res.headers[HttpHeaders.ContentDisposition]!!.contains("shotoku_2026.xtx"))
+        val xml = res.bodyAsText()
+        assertTrue(xml.contains("<ABD00060>102100</ABD00060>"))
+        assertTrue(xml.contains("<ABB00760>102100</ABB00760>"))
+        assertTrue(xml.contains("<gen:kojinbango>123456789012</gen:kojinbango>"))
+
+        // 源泉所得税は翌年に繰り越さない（事業主貸と同じく元入金に入る）
+        val carry = get("/api/companies/1/opening/2027/carry-forward").jsonArray
+        assertTrue(carry.none { it.obj.getValue("accountId").jsonPrimitive.int == withholding })
     }
 
     /** 明細の取込は二重に登録しない */
