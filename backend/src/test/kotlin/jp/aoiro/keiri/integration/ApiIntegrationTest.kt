@@ -436,6 +436,7 @@ class ApiIntegrationTest {
             assertEquals(HttpStatusCode.Created, res.status, res.bodyAsText())
             return Json.parseToJsonElement(res.bodyAsText()).jsonObject
         }
+        suspend fun idsOf(path: String) = get(path).jsonArray.map { it.jsonObject.long("id") }
         suspend fun waitFor(id: Long, vararg statuses: String): JsonObject {
             repeat(100) {
                 val item = get(inbox).jsonArray.map { it.jsonObject }.firstOrNull { it.long("id") == id }
@@ -531,6 +532,27 @@ class ApiIntegrationTest {
             })
             assertEquals(HttpStatusCode.Created, octet.status, octet.bodyAsText())
             assertEquals("image/heic", Json.parseToJsonElement(octet.bodyAsText()).jsonObject.getValue("contentType").jsonPrimitive.content)
+
+            // 写真だけ先に送り、あとで取引にひも付ける: ひも付け待ちの一覧に出て、ひも付けると受信箱から消え、証憑に取引の内容が入る
+            val later = upload(byteArrayOf(3, 3), aiImage = byteArrayOf(1)).long("receiptId")
+            suspend fun unlinked() = idsOf("/api/companies/1/receipts?unlinked=true")
+            assertEquals(true, later in unlinked())
+            // 「経費にしない」にしたものは出ない
+            assertEquals(false, failed.long("receiptId") in unlinked())
+            val manual = send(HttpMethod.Post, "/api/companies/1/journal-entries", """{"entryDate":"2026-12-01","description":"インク","partner":"家電店","lines":[
+                {"side":"D","accountId":${accounts.getValue("510")},"amount":3300,"taxCode":"PURCH10"},
+                {"side":"C","accountId":${accounts.getValue("290")},"amount":3300}]}""", HttpStatusCode.Created)!!.long("id")
+            send(HttpMethod.Put, "/api/companies/1/receipts/$later/entry", """{"entryId":$manual}""", HttpStatusCode.NoContent)
+            val linked = get("/api/companies/1/receipts/$later").jsonObject
+            assertEquals("2026-12-01", linked.getValue("transactionDate").jsonPrimitive.content)
+            assertEquals(3300, linked.long("amount"))
+            assertEquals("家電店", linked.getValue("partner").jsonPrimitive.content)
+            assertEquals(false, later in unlinked())
+            assertEquals(false, get(inbox).jsonArray.any { it.jsonObject.long("receiptId") == later })
+            // 削除した仕訳にはひも付けられない。仕訳を削除すると、その写真はまたひも付け待ちに出る
+            send(HttpMethod.Delete, "/api/companies/1/journal-entries/$manual?version=1", "", HttpStatusCode.NoContent)
+            assertEquals(true, later in unlinked())
+            send(HttpMethod.Put, "/api/companies/1/receipts/$later/entry", """{"entryId":$manual}""", HttpStatusCode.NotFound)
 
             // 別の会社からは見えない
             val company2 = send(HttpMethod.Post, "/api/admin/companies", """{"name":"副業"}""", HttpStatusCode.Created)!!.obj.getValue("id").jsonPrimitive.int
