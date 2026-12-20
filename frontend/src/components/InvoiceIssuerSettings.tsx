@@ -10,6 +10,7 @@ import { useToast } from './Toast'
 export default function InvoiceIssuerSettings({ editable }: { editable: boolean }) {
   const toast = useToast()
   const [saved, setSaved] = useState<InvoiceIssuer>()
+  const [isSaved, setIsSaved] = useState(true)
   const [f, setF] = useState<InvoiceIssuer>()
   const [busy, setBusy] = useState(false)
   const ref = useRef<HTMLFormElement>(null)
@@ -21,20 +22,21 @@ export default function InvoiceIssuerSettings({ editable }: { editable: boolean 
   }, [loaded])
 
   useEffect(() => {
-    api.invoiceIssuer().then((i) => { setSaved(i); setF(i) }).catch((e) => toast('error', e.message))
+    api.invoiceIssuer().then((r) => { setSaved(r.issuer); setF(r.issuer); setIsSaved(r.saved) }).catch((e) => toast('error', e.message))
   }, [toast])
 
   if (!f) return null
   const set = (k: keyof InvoiceIssuer, v: string) => setF({ ...f, [k]: v })
-  const changed = JSON.stringify(f) !== JSON.stringify(saved)
+  const changed = !isSaved || JSON.stringify(f) !== JSON.stringify(saved)
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
     try {
       const next = await api.saveInvoiceIssuer(f)
-      setSaved(next)
-      setF(next)
+      setSaved(next.issuer)
+      setF(next.issuer)
+      setIsSaved(true)
       toast('success', '請求書の発行元を保存しました。これから作る請求書に入ります')
     } catch (err) {
       toast('error', err instanceof ApiError ? err.errors.join('\n') : String(err))
@@ -47,9 +49,14 @@ export default function InvoiceIssuerSettings({ editable }: { editable: boolean 
     <form id="invoice-issuer" ref={ref} className="card form-stack" onSubmit={submit}>
       <h2>請求書の発行元</h2>
       <p className="hint" style={{ margin: 0 }}>
-        ここで決めた名前・住所・連絡先・登録番号・振込先が、すべての請求書に自動で入ります（請求書の画面では入力しません）。
+        ここで決めた名前・住所・連絡先・登録番号・振込先が、請求書に自動で入ります（請求書の画面では入力しません）。変えると、これから PDF を作る請求書に反映されます。作成済みの PDF は変わりません。
         {!editable && ' 変更できるのは会社管理者です。'}
       </p>
+      {!isSaved && (
+        <div className="notice warn" style={{ margin: 0 }}>
+          まだ保存されていないので、請求書の PDF は作れません。{editable ? '確定申告の申告者情報から下書きしました。請求書に載せてよい内容か確かめて「保存」を押してください。' : '会社管理者に設定を頼んでください。'}
+        </div>
+      )}
       <fieldset disabled={!editable} style={{ border: 0, padding: 0, margin: 0 }}>
         <div className="form-grid">
           <label><span>正式名称（氏名・屋号）</span><input value={f.name} onChange={(e) => set('name', e.target.value)} placeholder="青色 太郎" maxLength={200} /></label>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { api, ApiError, today, yen, type Account, type Invoice, type InvoiceInput, type InvoiceIssuer, type JournalEntry } from '../api'
+import { api, ApiError, today, yen, type Account, type Invoice, type InvoiceInput, type InvoiceIssuer, type InvoiceIssuerSettings, type JournalEntry } from '../api'
 import AmountInput from '../components/AmountInput'
 import Icon from '../components/Icon'
 import { useToast } from '../components/Toast'
@@ -59,6 +59,8 @@ export default function InvoiceEditor() {
   const [withholdingText, setWithholdingText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // 会社の設定の発行元。PDF をまだ作っていない請求書にはこれが入る
+  const [companyIssuer, setCompanyIssuer] = useState<InvoiceIssuerSettings>()
 
   const load = (inv: Invoice) => {
     setInvoice(inv)
@@ -70,19 +72,20 @@ export default function InvoiceEditor() {
   useEffect(() => {
     setError('')
     if (id) {
-      // 発行元は会社の設定のものを使う（設定を変えていれば、保存して PDF を作り直すと反映される）
       Promise.all([api.invoice(Number(id)), api.invoiceIssuer()])
         .then(([inv, issuer]) => {
           load(inv)
-          setForm({ ...inv.input, issuer: { ...inv.input.issuer, ...issuer } })
+          setCompanyIssuer(issuer)
         })
         .catch((err) => setError(errorText(err)))
       return
     }
     const from = params.get('from')
     Promise.all([api.nextInvoiceNumber(), api.invoiceIssuer(), from ? api.invoice(Number(from)) : Promise.resolve(undefined)])
-      .then(([{ invoiceNo }, issuer, source]) => {
-        const input = source ? { ...shiftMonth(source.input), invoiceNo, issuer } : blankInvoice(invoiceNo, { ...EMPTY_ISSUER, ...issuer })
+      .then(([{ invoiceNo }, settings, source]) => {
+        setCompanyIssuer(settings)
+        const issuer = settings.saved ? settings.issuer : EMPTY_ISSUER
+        const input = source ? { ...shiftMonth(source.input), invoiceNo, issuer } : blankInvoice(invoiceNo, issuer)
         setInvoice(undefined)
         setForm(input)
         setItems(input.items.map((i) => ({ name: i.name, amount: i.amount ? String(i.amount) : '' })))
@@ -109,7 +112,10 @@ export default function InvoiceEditor() {
     const range = monthRange(d.getFullYear(), d.getMonth() + 1)
     setForm({ ...form, periodFrom: range.from, periodTo: range.to, title: `${d.getFullYear()}年${d.getMonth() + 1}月分` })
   }
-  const dirty = !invoice || JSON.stringify(invoice.input) !== JSON.stringify(input)
+  // 発行元はサーバーが決めるので、比べない
+  const dirty = !invoice || JSON.stringify({ ...invoice.input, issuer: null }) !== JSON.stringify({ ...input, issuer: null })
+  const frozenIssuer = invoice && invoice.receiptCount > 0
+  const issuer: InvoiceIssuer | undefined = frozenIssuer ? invoice.input.issuer : companyIssuer?.saved ? companyIssuer.issuer : undefined
 
   /** 保存して PDF を作る。作った PDF は証憑として残る */
   const save = async (e: FormEvent) => {
@@ -140,7 +146,7 @@ export default function InvoiceEditor() {
     // ポップアップがブロックされないよう、先に窓を開けておく
     const w = window.open('', '_blank')
     try {
-      const { blob } = await api.previewInvoice(input)
+      const { blob } = await api.previewInvoice(input, invoice?.id)
       const url = URL.createObjectURL(blob)
       if (w) w.location.href = url
       else window.location.href = url
@@ -174,7 +180,7 @@ export default function InvoiceEditor() {
 
       {error && <div className="notice error" role="alert">{error}</div>}
 
-      {invoice && <AfterIssue invoice={invoice} dirty={dirty} issuerChanged={JSON.stringify(invoice.input.issuer) !== JSON.stringify(form.issuer)} onChange={load} />}
+      {invoice && <AfterIssue invoice={invoice} dirty={dirty} onChange={load} />}
 
       <div className="card form-stack">
         <div className="card-head"><h2>宛先と期間</h2></div>
@@ -257,17 +263,19 @@ export default function InvoiceEditor() {
           <h2>請求元と振込先</h2>
           <Link className="button secondary small" to="/company#invoice-issuer">会社の設定で変更</Link>
         </div>
-        {form.issuer.name ? (
+        {issuer ? (
           <div className="hint" style={{ margin: 0, whiteSpace: 'pre-line' }}>
-            {form.issuer.name}　{form.issuer.registrationNo || '登録番号なし'}{'\n'}
-            {form.issuer.address.replaceAll('\n', ' ')}{form.issuer.address && '\n'}
-            {[form.issuer.phone, form.issuer.email].filter(Boolean).join(' / ')}{(form.issuer.phone || form.issuer.email) && '\n'}
-            {[form.issuer.bankName, form.issuer.branchName, form.issuer.accountType, form.issuer.accountNumber, form.issuer.accountHolder].filter(Boolean).join(' ') || '振込先が未設定'}
+            {issuer.name}　{issuer.registrationNo || '登録番号なし'}{'\n'}
+            {issuer.address.replaceAll('\n', ' ')}{issuer.address && '\n'}
+            {[issuer.phone, issuer.email].filter(Boolean).join(' / ')}{(issuer.phone || issuer.email) && '\n'}
+            {[issuer.bankName, issuer.branchName, issuer.accountType, issuer.accountNumber, issuer.accountHolder].filter(Boolean).join(' ') || '振込先が未設定'}
           </div>
-        ) : (
-          <div className="notice warn" style={{ margin: 0 }}>請求書の発行元（正式名称・住所・登録番号・振込先）がまだ設定されていません。「会社とメンバー」で設定すると、すべての請求書に自動で入ります。</div>
+        ) : companyIssuer && (
+          <div className="notice warn" style={{ margin: 0 }}>請求書の発行元（正式名称・住所・登録番号・振込先）がまだ設定されていません。「会社とメンバー」で一度設定すると、請求書に自動で入ります。設定するまで PDF は作れません。</div>
         )}
-        <p className="hint" style={{ margin: 0 }}>名前・住所・電話・登録番号・振込先は会社の設定から自動で入ります。</p>
+        <p className="hint" style={{ margin: 0 }}>{frozenIssuer
+          ? 'この請求書は PDF を作ったときの発行元のままです（取引先に渡したものと食い違わないように、会社の設定を変えても変わりません）。'
+          : '名前・住所・電話・登録番号・振込先は会社の設定から自動で入ります。'}</p>
       </div>
 
       <div className="card form-stack">
@@ -286,7 +294,7 @@ export default function InvoiceEditor() {
 }
 
 /** 保存後: PDF を開く・売上として記帳・登録済みの売上にひも付け・入金の記録 */
-function AfterIssue({ invoice, dirty, issuerChanged, onChange }: { invoice: Invoice; dirty: boolean; issuerChanged: boolean; onChange: (inv: Invoice) => void }) {
+function AfterIssue({ invoice, dirty, onChange }: { invoice: Invoice; dirty: boolean; onChange: (inv: Invoice) => void }) {
   const toast = useToast()
   const [bookDate, setBookDate] = useState(invoice.input.issueDate)
   const [payment, setPayment] = useState<'RECEIVABLE' | 'BANK'>('RECEIVABLE')
@@ -332,8 +340,7 @@ function AfterIssue({ invoice, dirty, issuerChanged, onChange }: { invoice: Invo
   return (
     <div className="card form-stack invoice-after">
       <div className="card-head"><h2>PDF と売上</h2></div>
-      {issuerChanged && invoice.receiptCount > 0 && <div className="notice warn">会社の設定の「請求書の発行元」が、この PDF を作った後に変わっています。「保存して PDF を作る」を押すと新しい発行元で作り直します（前の PDF も証憑として残ります）。</div>}
-      {dirty && !issuerChanged && <div className="notice warn">内容を変えました。下の「保存して PDF を作る」を押すと、新しい PDF ができます（前の PDF も証憑として残ります）。</div>}
+      {dirty && <div className="notice warn">内容を変えました。下の「保存して PDF を作る」を押すと、新しい PDF ができます（前の PDF も証憑として残ります）。</div>}
       {!dirty && !invoice.issued && <div className="notice warn">今の内容の PDF はまだありません。下の「保存して PDF を作る」を押してください。</div>}
       {invoice.receiptId && (
         <div className="row">

@@ -255,6 +255,12 @@ export interface InvoiceIssuer {
   feeBearer: string
 }
 
+/** saved が false なら未保存（issuer は申告者情報から作った下書きで、請求書には入らない） */
+export interface InvoiceIssuerSettings {
+  issuer: InvoiceIssuer
+  saved: boolean
+}
+
 export interface InvoiceItem {
   name: string
   amount: number
@@ -688,15 +694,16 @@ export const api = {
   invoice: (id: number) => cr<Invoice>(`/invoices/${id}`),
   nextInvoiceNumber: () => cr<{ invoiceNo: string }>('/invoices/next-number'),
   /** 請求書の発行元（会社の設定）。すべての請求書にこれが入る */
-  invoiceIssuer: () => cr<InvoiceIssuer>('/invoice-issuer'),
+  invoiceIssuer: () => cr<InvoiceIssuerSettings>('/invoice-issuer'),
   /** 会社管理者だけが変更できる */
-  saveInvoiceIssuer: (issuer: InvoiceIssuer) => cr<InvoiceIssuer>('/invoice-issuer', json('PUT', issuer)),
+  saveInvoiceIssuer: (issuer: InvoiceIssuer) => cr<InvoiceIssuerSettings>('/invoice-issuer', json('PUT', issuer)),
   createInvoice: (invoice: InvoiceInput) => cr<Invoice>('/invoices', json('POST', { invoice })),
   updateInvoice: (id: number, version: number, invoice: InvoiceInput) =>
     cr<Invoice>(`/invoices/${id}`, json('PUT', { invoice, version })),
   deleteInvoice: (id: number) => cr<void>(`/invoices/${id}`, { method: 'DELETE' }),
   /** 保存せずに PDF を作る（確認用） */
-  previewInvoice: (invoice: InvoiceInput) => download(companyPath('/invoices/preview'), json('POST', invoice)),
+  previewInvoice: (invoice: InvoiceInput, id?: number) =>
+    download(companyPath(`/invoices/preview${id ? `?id=${id}` : ''}`), json('POST', invoice)),
   /** PDF を作って証憑として保存する */
   issueInvoice: (id: number) => cr<Invoice>(`/invoices/${id}/issue`, { method: 'POST' }),
   bookInvoice: (id: number, entryDate: string, payment: 'RECEIVABLE' | 'BANK' | 'CASH') =>

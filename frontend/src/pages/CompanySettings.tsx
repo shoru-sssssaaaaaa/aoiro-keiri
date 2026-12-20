@@ -117,7 +117,7 @@ export default function CompanySettings() {
         </div>
       </form>
 
-      <InvoiceIssuerSettings editable={isAdmin} />
+      <InvoiceIssuerSettings editable={isAdmin || me.user.superAdmin} />
 
       {isAdmin && (
         <>
