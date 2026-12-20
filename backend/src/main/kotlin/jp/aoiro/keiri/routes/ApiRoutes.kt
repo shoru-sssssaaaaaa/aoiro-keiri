@@ -279,8 +279,6 @@ fun Route.apiRoutes(s: Services) {
             val pdf = withContext(Dispatchers.IO) { call.company.services.invoices.preview(call.receive<InvoiceInput>()) }
             call.respondBytes(pdf, ContentType.Application.Pdf)
         }
-        get("/issuer") { call.respond(call.company.services.invoices.issuer()) }
-        put("/issuer") { call.respond(call.company.services.invoices.saveIssuer(call.receive())) }
         get("/{id}") { call.respond(call.company.services.invoices.get(call.longParam("id")) ?: throw NotFoundException("請求書がありません")) }
         put("/{id}") { call.respond(call.company.services.invoices.update(call.longParam("id"), call.receive())) }
         delete("/{id}") {

@@ -57,8 +57,6 @@ export default function InvoiceEditor() {
   const [form, setForm] = useState<InvoiceInput>()
   const [items, setItems] = useState<ItemDraft[]>([])
   const [withholdingText, setWithholdingText] = useState('')
-  const [saveIssuer, setSaveIssuer] = useState(true)
-  const [issuerOpen, setIssuerOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -72,7 +70,13 @@ export default function InvoiceEditor() {
   useEffect(() => {
     setError('')
     if (id) {
-      api.invoice(Number(id)).then(load).catch((err) => setError(errorText(err)))
+      // 発行元は会社の設定のものを使う（設定を変えていれば、保存して PDF を作り直すと反映される）
+      Promise.all([api.invoice(Number(id)), api.invoiceIssuer()])
+        .then(([inv, issuer]) => {
+          load(inv)
+          setForm({ ...inv.input, issuer: { ...inv.input.issuer, ...issuer } })
+        })
+        .catch((err) => setError(errorText(err)))
       return
     }
     const from = params.get('from')
@@ -83,7 +87,6 @@ export default function InvoiceEditor() {
         setForm(input)
         setItems(input.items.map((i) => ({ name: i.name, amount: i.amount ? String(i.amount) : '' })))
         setWithholdingText('')
-        setIssuerOpen(!issuer.name || !issuer.bankName)
       })
       .catch((err) => setError(errorText(err)))
   }, [id, params])
@@ -100,7 +103,6 @@ export default function InvoiceEditor() {
   }
 
   const set = <K extends keyof InvoiceInput>(k: K, v: InvoiceInput[K]) => setForm({ ...form, [k]: v })
-  const setIssuer = (k: keyof InvoiceIssuer, v: string) => setForm({ ...form, issuer: { ...form.issuer, [k]: v } })
   const setPeriodMonth = (offset: number) => {
     const { year, month } = thisMonth()
     const d = new Date(year, month - 1 + offset, 1)
@@ -118,8 +120,8 @@ export default function InvoiceEditor() {
       let saved = invoice
       if (dirty || !saved) {
         saved = saved
-          ? await api.updateInvoice(saved.id, saved.version, input, saveIssuer)
-          : await api.createInvoice(input, saveIssuer)
+          ? await api.updateInvoice(saved.id, saved.version, input)
+          : await api.createInvoice(input)
         // PDF の作成に失敗しても、保存できた内容で続きからやり直せるようにする
         load(saved)
       }
@@ -172,7 +174,7 @@ export default function InvoiceEditor() {
 
       {error && <div className="notice error" role="alert">{error}</div>}
 
-      {invoice && <AfterIssue invoice={invoice} dirty={dirty} onChange={load} />}
+      {invoice && <AfterIssue invoice={invoice} dirty={dirty} issuerChanged={JSON.stringify(invoice.input.issuer) !== JSON.stringify(form.issuer)} onChange={load} />}
 
       <div className="card form-stack">
         <div className="card-head"><h2>宛先と期間</h2></div>
@@ -253,39 +255,19 @@ export default function InvoiceEditor() {
       <div className="card form-stack">
         <div className="card-head">
           <h2>請求元と振込先</h2>
-          <button type="button" className="secondary" onClick={() => setIssuerOpen(!issuerOpen)}>{issuerOpen ? '閉じる' : '変更する'}</button>
+          <Link className="button secondary small" to="/company#invoice-issuer">会社の設定で変更</Link>
         </div>
-        {!issuerOpen ? (
+        {form.issuer.name ? (
           <div className="hint" style={{ margin: 0, whiteSpace: 'pre-line' }}>
-            {form.issuer.name || '（名前が未入力）'}　{form.issuer.registrationNo || '登録番号なし'}{'\n'}
-            {[form.issuer.bankName, form.issuer.branchName, form.issuer.accountType, form.issuer.accountNumber, form.issuer.accountHolder].filter(Boolean).join(' ') || '振込先が未入力'}
+            {form.issuer.name}　{form.issuer.registrationNo || '登録番号なし'}{'\n'}
+            {form.issuer.address.replaceAll('\n', ' ')}{form.issuer.address && '\n'}
+            {[form.issuer.phone, form.issuer.email].filter(Boolean).join(' / ')}{(form.issuer.phone || form.issuer.email) && '\n'}
+            {[form.issuer.bankName, form.issuer.branchName, form.issuer.accountType, form.issuer.accountNumber, form.issuer.accountHolder].filter(Boolean).join(' ') || '振込先が未設定'}
           </div>
         ) : (
-          <>
-            <div className="form-grid">
-              <label><span>正式名称（氏名・屋号）</span><input value={form.issuer.name} onChange={(e) => setIssuer('name', e.target.value)} placeholder="青色 太郎" /></label>
-              <label><span><Term name="登録番号">適格請求書発行事業者の登録番号</Term></span><input value={form.issuer.registrationNo} onChange={(e) => setIssuer('registrationNo', e.target.value)} placeholder="T1234567890123" /></label>
-              <label className="wide"><span>住所（改行で2行目に）</span><textarea rows={2} value={form.issuer.address} onChange={(e) => setIssuer('address', e.target.value)} /></label>
-              <label><span>電話</span><input value={form.issuer.phone} onChange={(e) => setIssuer('phone', e.target.value)} inputMode="tel" /></label>
-              <label><span>メール</span><input value={form.issuer.email} onChange={(e) => setIssuer('email', e.target.value)} inputMode="email" /></label>
-              <label><span>金融機関名</span><input value={form.issuer.bankName} onChange={(e) => setIssuer('bankName', e.target.value)} placeholder="〇〇銀行" /></label>
-              <label><span>支店名</span><input value={form.issuer.branchName} onChange={(e) => setIssuer('branchName', e.target.value)} placeholder="〇〇支店" /></label>
-              <label><span>預金種別</span>
-                <select value={form.issuer.accountType} onChange={(e) => setIssuer('accountType', e.target.value)}>
-                  <option>普通</option><option>当座</option><option>貯蓄</option>
-                </select>
-              </label>
-              <label><span>口座番号</span><input value={form.issuer.accountNumber} onChange={(e) => setIssuer('accountNumber', e.target.value)} inputMode="numeric" /></label>
-              <label><span>口座名義</span><input value={form.issuer.accountHolder} onChange={(e) => setIssuer('accountHolder', e.target.value)} /></label>
-              <label><span>振込手数料の負担</span>
-                <select value={form.issuer.feeBearer} onChange={(e) => setIssuer('feeBearer', e.target.value)}>
-                  <option>振込側負担</option><option>当方負担</option><option value="">書かない</option>
-                </select>
-              </label>
-            </div>
-            <label className="inline"><input type="checkbox" checked={saveIssuer} onChange={(e) => setSaveIssuer(e.target.checked)} />この請求元・振込先を次の請求書でも使う</label>
-          </>
+          <div className="notice warn" style={{ margin: 0 }}>請求書の発行元（正式名称・住所・登録番号・振込先）がまだ設定されていません。「会社とメンバー」で設定すると、すべての請求書に自動で入ります。</div>
         )}
+        <p className="hint" style={{ margin: 0 }}>名前・住所・電話・登録番号・振込先は会社の設定から自動で入ります。</p>
       </div>
 
       <div className="card form-stack">
@@ -304,7 +286,7 @@ export default function InvoiceEditor() {
 }
 
 /** 保存後: PDF を開く・売上として記帳・登録済みの売上にひも付け・入金の記録 */
-function AfterIssue({ invoice, dirty, onChange }: { invoice: Invoice; dirty: boolean; onChange: (inv: Invoice) => void }) {
+function AfterIssue({ invoice, dirty, issuerChanged, onChange }: { invoice: Invoice; dirty: boolean; issuerChanged: boolean; onChange: (inv: Invoice) => void }) {
   const toast = useToast()
   const [bookDate, setBookDate] = useState(invoice.input.issueDate)
   const [payment, setPayment] = useState<'RECEIVABLE' | 'BANK'>('RECEIVABLE')
@@ -350,7 +332,8 @@ function AfterIssue({ invoice, dirty, onChange }: { invoice: Invoice; dirty: boo
   return (
     <div className="card form-stack invoice-after">
       <div className="card-head"><h2>PDF と売上</h2></div>
-      {dirty && <div className="notice warn">内容を変えました。下の「保存して PDF を作る」を押すと、新しい PDF ができます（前の PDF も証憑として残ります）。</div>}
+      {issuerChanged && invoice.receiptCount > 0 && <div className="notice warn">会社の設定の「請求書の発行元」が、この PDF を作った後に変わっています。「保存して PDF を作る」を押すと新しい発行元で作り直します（前の PDF も証憑として残ります）。</div>}
+      {dirty && !issuerChanged && <div className="notice warn">内容を変えました。下の「保存して PDF を作る」を押すと、新しい PDF ができます（前の PDF も証憑として残ります）。</div>}
       {!dirty && !invoice.issued && <div className="notice warn">今の内容の PDF はまだありません。下の「保存して PDF を作る」を押してください。</div>}
       {invoice.receiptId && (
         <div className="row">

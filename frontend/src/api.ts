@@ -687,10 +687,13 @@ export const api = {
   invoices: () => cr<Invoice[]>('/invoices'),
   invoice: (id: number) => cr<Invoice>(`/invoices/${id}`),
   nextInvoiceNumber: () => cr<{ invoiceNo: string }>('/invoices/next-number'),
-  invoiceIssuer: () => cr<InvoiceIssuer>('/invoices/issuer'),
-  createInvoice: (invoice: InvoiceInput, saveIssuer: boolean) => cr<Invoice>('/invoices', json('POST', { invoice, saveIssuer })),
-  updateInvoice: (id: number, version: number, invoice: InvoiceInput, saveIssuer: boolean) =>
-    cr<Invoice>(`/invoices/${id}`, json('PUT', { invoice, version, saveIssuer })),
+  /** 請求書の発行元（会社の設定）。すべての請求書にこれが入る */
+  invoiceIssuer: () => cr<InvoiceIssuer>('/invoice-issuer'),
+  /** 会社管理者だけが変更できる */
+  saveInvoiceIssuer: (issuer: InvoiceIssuer) => cr<InvoiceIssuer>('/invoice-issuer', json('PUT', issuer)),
+  createInvoice: (invoice: InvoiceInput) => cr<Invoice>('/invoices', json('POST', { invoice })),
+  updateInvoice: (id: number, version: number, invoice: InvoiceInput) =>
+    cr<Invoice>(`/invoices/${id}`, json('PUT', { invoice, version })),
   deleteInvoice: (id: number) => cr<void>(`/invoices/${id}`, { method: 'DELETE' }),
   /** 保存せずに PDF を作る（確認用） */
   previewInvoice: (invoice: InvoiceInput) => download(companyPath('/invoices/preview'), json('POST', invoice)),
