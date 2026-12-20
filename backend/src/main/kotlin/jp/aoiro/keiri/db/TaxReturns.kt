@@ -1,6 +1,7 @@
 package jp.aoiro.keiri.db
 
 import jp.aoiro.keiri.domain.*
+import jp.aoiro.keiri.etax.ConsumptionTaxXtx
 import jp.aoiro.keiri.etax.IncomeTaxXtx
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -135,6 +136,18 @@ data class ReturnCheck(val level: CheckLevel, val title: String, val detail: Str
 @Serializable
 data class XtxRequest(val myNumber: String? = null)
 
+/** 消費税の申告の画面に出すもの一式。figures は2割特例・3割特例のときだけ */
+@Serializable
+data class ConsumptionTaxReturn(
+    val year: Int,
+    val method: ConsumptionTaxMethod,
+    val inputs: ConsumptionTaxInputs,
+    val figures: ConsumptionTaxReturnFigures?,
+    /** e-Tax 用ファイルを書き出せる年分・計算方法か */
+    val xtxSupported: Boolean,
+    val checks: List<ReturnCheck>,
+)
+
 /** 確定申告（所得税）の画面に出すもの一式 */
 @Serializable
 data class IncomeTaxReturn(
@@ -151,6 +164,7 @@ data class IncomeTaxReturn(
 class TaxReturnRepository(
     private val db: Database,
     private val statements: StatementRepository,
+    private val reports: ReportRepository,
     private val fixedAssets: FixedAssetRepository,
     private val household: HouseholdRepository,
     private val companyId: Int,
@@ -289,6 +303,91 @@ class TaxReturnRepository(
         val lines = AccountRepository(db).list().associate { it.id to (it.statementLine ?: it.name) }
         val number = myNumber?.filter { it.isDigit() }?.takeIf { it.isNotEmpty() }
         return IncomeTaxXtx.build(ret, blue, lines, number)
+    }
+
+    // ---- 消費税 ----
+
+    fun consumptionInputs(year: Int): ConsumptionTaxInputs = db.read {
+        query("select data::text from consumption_tax_inputs where company_id = ? and year = ?", companyId, year) {
+            json.decodeFromString(ConsumptionTaxInputs.serializer(), it.getString(1))
+        }.singleOrNull()
+    } ?: ConsumptionTaxInputs()
+
+    fun saveConsumptionInputs(year: Int, inputs: ConsumptionTaxInputs): ConsumptionTaxInputs {
+        inputs.validate()
+        db.tx {
+            update(
+                """insert into consumption_tax_inputs (company_id, year, data) values (?, ?, ?::jsonb)
+                   on conflict (company_id, year) do update set data = excluded.data, updated_at = now()""",
+                companyId, year, json.encodeToString(ConsumptionTaxInputs.serializer(), inputs),
+            )
+        }
+        return inputs
+    }
+
+    /** 非課税売上（収益の科目で税区分が非課税のもの）。課税売上割合の分母に入る */
+    private fun exemptSales(year: Int): Long = db.read {
+        query(
+            """select coalesce(sum(case when l.side = 'C' then l.amount else -l.amount end), 0)
+               from journal_lines l
+               join journal_entries e on e.id = l.entry_id
+               join accounts a on a.id = l.account_id
+               where e.company_id = ? and e.deleted_at is null and e.entry_date between ? and ?
+                 and a.category = 'REVENUE' and l.tax_code = 'NONTAX'""",
+            companyId, Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
+        ) { it.getLong(1) }.single()
+    }
+
+    fun consumptionTaxReturn(year: Int): ConsumptionTaxReturn {
+        val method = ConsumptionTaxMethod.valueOf(reports.consumptionTaxMethod())
+        val inputs = consumptionInputs(year)
+        val figures = if (method.payableRatioPercent != null) {
+            val sales = reports.taxableSales(year)
+            ConsumptionTaxReturnCalculator.special(method, sales["SALES10"] ?: 0, sales["SALES8"] ?: 0, exemptSales(year), inputs)
+        } else null
+        val supported = year in ConsumptionTaxXtx.supportedYears && method == ConsumptionTaxMethod.SPECIAL_20
+        val checks = buildList {
+            val missing = filer().missingForEtax()
+            add(
+                if (missing.isEmpty()) ReturnCheck(CheckLevel.OK, "申告者の情報が入っています")
+                else ReturnCheck(CheckLevel.ERROR, "申告者の情報が足りません", "e-Tax で出すには ${missing.joinToString("・")} が必要です。「所得税」のタブの申告者の情報で入力してください"),
+            )
+            when {
+                figures == null -> add(ReturnCheck(
+                    CheckLevel.ERROR, "この計算方法の申告書は作れません",
+                    "会社の設定が本則課税・簡易課税のときは、確定申告書等作成コーナーで申告してください", "/company",
+                ))
+                method == ConsumptionTaxMethod.SPECIAL_20 && year > 2026 -> add(ReturnCheck(
+                    CheckLevel.ERROR, "2割特例は令和8年分までです",
+                    "個人事業者の令和9・10年分は3割特例（見込み）になります。会社の設定で計算方法を変えてください", "/company",
+                ))
+                method == ConsumptionTaxMethod.SPECIAL_30 && year < 2027 -> add(ReturnCheck(
+                    CheckLevel.ERROR, "3割特例は令和9年分からです", "令和8年分は2割特例で計算します。会社の設定で計算方法を変えてください", "/company",
+                ))
+                !supported -> add(ReturnCheck(
+                    CheckLevel.INFO, "この年分の e-Tax 用ファイルはまだ作れません", "数字を確定申告書等作成コーナーに入力して申告してください",
+                ))
+            }
+            if (figures != null && inputs.basePeriodSales > 10_000_000) {
+                add(ReturnCheck(CheckLevel.ERROR, "基準期間の課税売上高が1,000万円を超えています", "2年前の課税売上高が1,000万円を超える年は、2割特例・3割特例を使えません"))
+            }
+            if (figures != null && inputs.basePeriodSales == 0L) {
+                add(ReturnCheck(CheckLevel.INFO, "基準期間（2年前）の課税売上高を確かめてください", "2年前に免税事業者だったときは、その年の売上高（税込）です。0円のときはそのままで大丈夫です"))
+            }
+            if (method == ConsumptionTaxMethod.SPECIAL_20) {
+                add(ReturnCheck(CheckLevel.INFO, "2割特例を使えるのは、インボイス登録で課税事業者になった方です", "もともと課税事業者だった方や、簡易課税・本則課税を選んで届け出ている方は対象外です"))
+            }
+        }
+        return ConsumptionTaxReturn(year, method, inputs, figures, supported, checks)
+    }
+
+    fun consumptionTaxXtx(year: Int, myNumber: String?): String {
+        val ret = consumptionTaxReturn(year)
+        val errors = ret.checks.filter { it.level == CheckLevel.ERROR }
+        require(errors.isEmpty()) { errors.joinToString("\n") { "${it.title}: ${it.detail}" } }
+        val figures = requireNotNull(ret.figures)
+        val number = myNumber?.filter { it.isDigit() }?.takeIf { it.isNotEmpty() }
+        return ConsumptionTaxXtx.build(year, filer(), figures, ret.inputs, number)
     }
 
     private fun checks(year: Int, filer: TaxFiler, inputs: IncomeTaxInputs, blue: BlueReturnStatement, withholding: List<WithholdingRow>, result: IncomeTaxResult): List<ReturnCheck> = buildList {

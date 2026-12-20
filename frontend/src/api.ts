@@ -464,6 +464,38 @@ export interface IncomeTaxReturn {
   checks: ReturnCheck[]
 }
 
+export interface ConsumptionTaxInputs { basePeriodSales: number; interimNational: number; interimLocal: number }
+
+export interface ConsumptionTaxFigures {
+  method: string
+  sales8: number; sales10: number; salesTotal: number
+  base8: number; base10: number; base: number
+  tax8: number; tax10: number; tax: number
+  deduction8: number; deduction10: number; deduction: number
+  shortfallRefund: number
+  netTax: number
+  interimNational: number
+  nationalPayable: number
+  nationalInterimRefund: number
+  taxableSalesForRatio: number
+  allSalesForRatio: number
+  localBase: number
+  localTax: number
+  interimLocal: number
+  localPayable: number
+  localInterimRefund: number
+  total: number
+}
+
+export interface ConsumptionTaxReturn {
+  year: number
+  method: 'SPECIAL_20' | 'SPECIAL_30' | 'SIMPLIFIED' | 'GENERAL'
+  inputs: ConsumptionTaxInputs
+  figures: ConsumptionTaxFigures | null
+  xtxSupported: boolean
+  checks: ReturnCheck[]
+}
+
 /** ファイルを受け取るリクエスト（エラーは JSON） */
 async function download(path: string, init: RequestInit): Promise<{ blob: Blob; filename: string }> {
   const headers = new Headers(init.headers)
@@ -569,6 +601,12 @@ export const api = {
   /** マイナンバーはこのリクエストでだけ送り、サーバーには保存しない */
   incomeTaxXtx: (year: number, myNumber: string) =>
     download(companyPath(`/income-tax/${year}/xtx`), json('POST', { myNumber: myNumber || null })),
+
+  consumptionTaxReturn: (year: number) => cr<ConsumptionTaxReturn>(`/consumption-tax-return/${year}`),
+  saveConsumptionTaxInputs: (year: number, inputs: ConsumptionTaxInputs) =>
+    cr<ConsumptionTaxInputs>(`/consumption-tax-return/${year}/inputs`, json('PUT', inputs)),
+  consumptionTaxXtx: (year: number, myNumber: string) =>
+    download(companyPath(`/consumption-tax-return/${year}/xtx`), json('POST', { myNumber: myNumber || null })),
 
   fixedAssets: () => cr<FixedAsset[]>('/fixed-assets'),
   createFixedAsset: (input: Omit<FixedAsset, 'id' | 'disposedOn'>) =>

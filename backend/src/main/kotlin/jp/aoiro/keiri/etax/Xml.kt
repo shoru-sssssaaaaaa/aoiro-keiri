@@ -136,3 +136,28 @@ fun etaxText(s: String, maxLength: Int? = null): String {
         .replace(Regex("[\\p{Cc}]"), "")
     return if (maxLength != null && normalized.length > maxLength) normalized.take(maxLength) else normalized
 }
+
+/**
+ * 管理部（CATALOG）。データ形式等仕様書の RDF の形で、IT部と帳票の id を並べる。
+ * 仕様書に具体例がないため、e-Taxソフト(WEB版) で読み込めるかの確認が必要。
+ */
+fun El.catalog(formIds: List<String>) = el("CATALOG") {
+    attr("id", "CATALOG")
+    el("rdf:RDF") {
+        attr("xmlns:rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#")
+        el("rdf:description") {
+            attr("ID", "REPORT")
+            el("SEND_DATA")
+            el("IT_SEC") { el("rdf:description") { attr("about", "#IT") } }
+            el("FORM_SEC") {
+                el("rdf:Seq") {
+                    formIds.forEach { id -> el("rdf:li") { el("rdf:description") { attr("about", "#$id") } } }
+                }
+            }
+            el("TENPU_SEC")
+            el("XBRL_SEC")
+            el("SOFUSHO_SEC")
+            el("ATTACH_SEC")
+        }
+    }
+}

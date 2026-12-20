@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import {
   api, ApiError, yen,
-  type DonationItem, type IncomeTaxInputs, type IncomeTaxReturn, type PremiumItem, type ReturnCheck, type TaxFiler,
+  type DonationItem, type IncomeTaxInputs, type IncomeTaxReturn, type PremiumItem, type TaxFiler,
 } from '../api'
 import YearSelect from './YearSelect'
 import AmountInput from '../components/AmountInput'
@@ -10,6 +10,9 @@ import Icon from '../components/Icon'
 import { Term, PageGuide } from '../components/Term'
 import { useToast } from '../components/Toast'
 import { TAX_OFFICES } from '../taxOffices'
+import { saveBlob } from '../download'
+import ConsumptionTaxPanel from './ConsumptionTaxPanel'
+import { Checks, Row } from '../components/ReturnParts'
 
 /** e-Tax 用ファイルを書き出せる年分（国税庁のスキーマの版に合わせる） */
 const XTX_YEARS = [2026]
@@ -23,6 +26,7 @@ const str = (n: number) => (n ? String(n) : '')
 export default function TaxReturn() {
   const toast = useToast()
   const [year, setYear] = useState(() => new Date().getFullYear() - (new Date().getMonth() < 6 ? 1 : 0))
+  const [tab, setTab] = useState<'income' | 'consumption'>('income')
   const [data, setData] = useState<IncomeTaxReturn>()
   const [error, setError] = useState('')
 
@@ -44,15 +48,19 @@ export default function TaxReturn() {
     <section>
       <div className="page-head">
         <div>
-          <h2>確定申告（所得税）</h2>
-          <p>帳簿の数字から申告書を作り、e-Tax でそのまま出せるファイルにします</p>
+          <h2>確定申告</h2>
+          <p>帳簿の数字から所得税と消費税の申告書を作り、e-Tax でそのまま出せるファイルにします</p>
         </div>
       </div>
       <div className="card toolbar">
         <YearSelect year={year} onChange={setYear} />
+        <div className="segmented" style={{ minWidth: 240 }}>
+          <button type="button" className={tab === 'income' ? 'active' : ''} onClick={() => setTab('income')}>所得税</button>
+          <button type="button" className={tab === 'consumption' ? 'active' : ''} onClick={() => setTab('consumption')}>消費税</button>
+        </div>
       </div>
 
-      <PageGuide id="tax-return" title="e-Tax で出すまでの流れ">
+      {tab === 'income' && <PageGuide id="tax-return" title="e-Tax で出すまでの流れ">
         <ol className="steps">
           <li><strong>1年分の記帳と決算を済ませる</strong><span><Link to="/closing">決算</Link>で減価償却と家事按分の仕訳を作り、<Link to="/statement">決算書</Link>を確かめます。</span></li>
           <li><strong>このページで申告者の情報と控除を入れる</strong><span>国民年金や国民健康保険、ふるさと納税など、払った額を入れると税額を計算します。</span></li>
@@ -60,10 +68,11 @@ export default function TaxReturn() {
           <li><strong>e-Taxソフト(WEB版) で読み込んで送信</strong><span>マイナンバーカードとスマホでログインし、「作成済みデータの利用」からファイルを読み込んで署名・送信します。</span></li>
         </ol>
         <p className="hint">給与や年金などほかの所得がある方、医療費控除・扶養控除・住宅ローン控除を受ける方は、このページの数字を確定申告書等作成コーナーに入力して申告してください。</p>
-      </PageGuide>
+      </PageGuide>}
 
-      {error && <div className="notice error"><Icon name="alert" size={18} />{error}</div>}
-      {data && data.year === year && (
+      {tab === 'consumption' && <ConsumptionTaxPanel key={year} year={year} />}
+      {tab === 'income' && error && <div className="notice error"><Icon name="alert" size={18} />{error}</div>}
+      {tab === 'income' && data && data.year === year && (
         <>
           <Checks checks={data.checks} />
           <ResultCard data={data} />
@@ -73,49 +82,6 @@ export default function TaxReturn() {
         </>
       )}
     </section>
-  )
-}
-
-const CHECK_ICON: Record<ReturnCheck['level'], { icon: 'check' | 'alert' | 'help'; cls: string; label: string }> = {
-  OK: { icon: 'check', cls: 'good', label: 'OK' },
-  WARN: { icon: 'alert', cls: 'warn', label: '要確認' },
-  ERROR: { icon: 'alert', cls: 'bad', label: '要対応' },
-  INFO: { icon: 'help', cls: 'info', label: 'お知らせ' },
-}
-
-function Checks({ checks }: { checks: ReturnCheck[] }) {
-  const order: ReturnCheck['level'][] = ['ERROR', 'WARN', 'INFO', 'OK']
-  const sorted = [...checks].sort((a, b) => order.indexOf(a.level) - order.indexOf(b.level))
-  return (
-    <div className="card">
-      <h3>提出前チェック</h3>
-      <ul className="check-list">
-        {sorted.map((c) => {
-          const m = CHECK_ICON[c.level]
-          return (
-            <li key={c.title} className={m.cls}>
-              <Icon name={m.icon} size={18} />
-              <div>
-                <strong>{c.title}</strong>
-                {c.detail && <div className="hint" style={{ margin: 0 }}>{c.detail}</div>}
-              </div>
-              {c.link && (c.link.startsWith('#')
-                ? <a className="chip" href={c.link}>入力する</a>
-                : <Link className="chip" to={c.link}>開く</Link>)}
-            </li>
-          )
-        })}
-      </ul>
-    </div>
-  )
-}
-
-function Row({ no, label, value, total, children }: { no?: string; label: ReactNode; value: number; total?: boolean; children?: ReactNode }) {
-  return (
-    <tr className={total ? 'total' : undefined}>
-      <td>{no && <span className="badge" style={{ marginLeft: 0, marginRight: '0.4rem' }}>{no}</span>}{label}{children}</td>
-      <td className="num">{yen(value)}</td>
-    </tr>
   )
 }
 
@@ -421,15 +387,7 @@ function ExportCard({ data }: { data: IncomeTaxReturn }) {
     setError('')
     try {
       const { blob, filename } = await api.incomeTaxXtx(data.year, digits)
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = filename
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      // すぐに無効にすると Safari などで保存に失敗するので、少し待ってから
-      setTimeout(() => URL.revokeObjectURL(url), 10_000)
+      saveBlob(blob, filename)
       setMyNumber('')
       toast('success', `${filename} を書き出しました`)
     } catch (e) {

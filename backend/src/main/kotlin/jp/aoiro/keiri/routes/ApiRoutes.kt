@@ -18,6 +18,7 @@ import jp.aoiro.keiri.db.*
 import jp.aoiro.keiri.domain.ConsumptionTaxMethod
 import jp.aoiro.keiri.domain.JournalEntryInput
 import jp.aoiro.keiri.domain.OpeningBalance
+import jp.aoiro.keiri.etax.ConsumptionTaxXtx
 import jp.aoiro.keiri.etax.IncomeTaxXtx
 import kotlinx.serialization.Serializable
 import java.time.LocalDate
@@ -303,6 +304,21 @@ fun Route.apiRoutes(s: Services) {
             call.response.header(
                 HttpHeaders.ContentDisposition,
                 ContentDisposition.Attachment.withParameter(ContentDisposition.Parameters.FileName, IncomeTaxXtx.fileName(year)).toString(),
+            )
+            call.respondBytes(xml.toByteArray(Charsets.UTF_8), ContentType.Application.Xml)
+        }
+    }
+
+    route("/consumption-tax-return/{year}") {
+        get { call.respond(call.company.services.taxReturns.consumptionTaxReturn(call.intParam("year"))) }
+        put("/inputs") { call.respond(call.company.services.taxReturns.saveConsumptionInputs(call.intParam("year"), call.receive())) }
+        post("/xtx") {
+            val year = call.intParam("year")
+            val req = call.receive<XtxRequest>()
+            val xml = call.company.services.taxReturns.consumptionTaxXtx(year, req.myNumber)
+            call.response.header(
+                HttpHeaders.ContentDisposition,
+                ContentDisposition.Attachment.withParameter(ContentDisposition.Parameters.FileName, ConsumptionTaxXtx.fileName(year)).toString(),
             )
             call.respondBytes(xml.toByteArray(Charsets.UTF_8), ContentType.Application.Xml)
         }
