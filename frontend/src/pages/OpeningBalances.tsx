@@ -5,7 +5,7 @@ import { Term } from '../components/Term'
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('\n') : String(e))
 
-const EXCLUDED = ['190', '290'] // 事業主貸・事業主借は期首に 0 へ戻る
+const EXCLUDED = ['190', '192', '290'] // 事業主貸・源泉所得税・事業主借は期首に 0 へ戻る
 
 /** 期首残高（1月1日）。元入金は資産 − 負債で自動計算 */
 export default function OpeningBalances({ year, accounts, onSaved }: { year: number; accounts: Account[]; onSaved: () => void }) {

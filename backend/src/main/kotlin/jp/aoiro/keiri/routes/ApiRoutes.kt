@@ -18,6 +18,7 @@ import jp.aoiro.keiri.db.*
 import jp.aoiro.keiri.domain.ConsumptionTaxMethod
 import jp.aoiro.keiri.domain.JournalEntryInput
 import jp.aoiro.keiri.domain.OpeningBalance
+import jp.aoiro.keiri.etax.IncomeTaxXtx
 import kotlinx.serialization.Serializable
 import java.time.LocalDate
 
@@ -284,6 +285,27 @@ fun Route.apiRoutes(s: Services) {
     get("/reports/blue-return") {
         val maximum = call.request.queryParameters["deduction"]?.toLong() ?: 650_000
         call.respond(call.company.services.statements.blueReturn(call.year(), maximum))
+    }
+
+    route("/tax-filer") {
+        get { call.respond(call.company.services.taxReturns.filer()) }
+        put { call.respond(call.company.services.taxReturns.saveFiler(call.receive())) }
+    }
+
+    route("/income-tax/{year}") {
+        get { call.respond(call.company.services.taxReturns.incomeTaxReturn(call.intParam("year"))) }
+        put("/inputs") { call.respond(call.company.services.taxReturns.saveInputs(call.intParam("year"), call.receive())) }
+        // e-Tax 用ファイル（.xtx）。マイナンバーは保存せず、このリクエストの中でだけ使う
+        post("/xtx") {
+            val year = call.intParam("year")
+            val req = call.receive<XtxRequest>()
+            val xml = call.company.services.taxReturns.incomeTaxXtx(year, req.myNumber)
+            call.response.header(
+                HttpHeaders.ContentDisposition,
+                ContentDisposition.Attachment.withParameter(ContentDisposition.Parameters.FileName, IncomeTaxXtx.fileName(year)).toString(),
+            )
+            call.respondBytes(xml.toByteArray(Charsets.UTF_8), ContentType.Application.Xml)
+        }
     }
 
     route("/opening/{year}") {

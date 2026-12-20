@@ -597,3 +597,15 @@ label.button { flex-direction: row; display: inline-flex; color: var(--text); fo
 }
 .camera-view .camera-flash { position: absolute; inset: 0; background: #fff; opacity: 0.75; pointer-events: none; }
 .camera-view .camera-count { position: absolute; top: 0.6rem; right: 0.6rem; padding: 0.2rem 0.7rem; border-radius: 999px; background: rgb(0 0 0 / 0.6); color: #fff; font-weight: 700; font-size: 0.85rem; }
+
+/* 確定申告 */
+.form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
+.form-grid .wide { grid-column: 1 / -1; }
+.check-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.5rem; }
+.check-list li { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.6rem 0.8rem; border-radius: var(--radius-sm); }
+.check-list li > div { flex: 1; }
+.check-list li.good { background: var(--good-soft); color: var(--good); }
+.check-list li.warn { background: var(--warn-soft); color: var(--warn); }
+.check-list li.bad { background: var(--bad-soft); color: var(--bad); }
+.check-list li.info { background: var(--accent-soft); color: var(--accent); }
+.check-list li .hint { color: var(--text-2); }

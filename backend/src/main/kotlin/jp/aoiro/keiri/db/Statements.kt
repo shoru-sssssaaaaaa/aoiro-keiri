@@ -208,8 +208,8 @@ class StatementRepository(
         balances.forEach {
             val a = accounts[it.accountId] ?: throw ValidationException(listOf("存在しない科目です: ${it.accountId}"))
             require(a.category == "ASSET" || a.category == "LIABILITY") { "期首残高は資産・負債の科目に入力してください: ${a.name}" }
-            require(a.code != OpeningCarryForward.OWNER_DRAW_CODE && a.code != OpeningCarryForward.OWNER_CONTRIBUTION_CODE) {
-                "事業主貸・事業主借は期首に 0 になるため入力できません"
+            require(a.code !in setOf(OpeningCarryForward.OWNER_DRAW_CODE, OpeningCarryForward.WITHHOLDING_CODE, OpeningCarryForward.OWNER_CONTRIBUTION_CODE)) {
+                "事業主貸・源泉所得税・事業主借は期首に 0 になるため入力できません"
             }
         }
         val nonZero = balances.filter { it.amount != 0L }

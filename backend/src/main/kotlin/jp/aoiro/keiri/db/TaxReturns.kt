@@ -1,0 +1,372 @@
+package jp.aoiro.keiri.db
+
+import jp.aoiro.keiri.domain.*
+import jp.aoiro.keiri.etax.IncomeTaxXtx
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.sql.Date
+import java.time.LocalDate
+
+/** 還付金の振込先。ゆうちょ銀行は記号・番号で指定する */
+@Serializable
+data class RefundAccount(
+    val bankName: String = "",
+    /** 1 銀行, 2 金庫, 3 組合, 4 農協, 5 漁協 */
+    val bankKind: Int = 1,
+    val branchName: String = "",
+    /** 1 本店, 2 支店, 3 本所, 4 支所, 5 出張所 */
+    val branchKind: Int = 2,
+    /** 1 普通, 2 当座, 3 納税準備, 6 貯蓄 */
+    val accountType: Int = 1,
+    val accountNumber: String = "",
+    val yuchoSymbol: String = "",
+    val yuchoNumber: String = "",
+) {
+    val isYucho get() = yuchoSymbol.isNotEmpty() || yuchoNumber.isNotEmpty()
+    val isEmpty get() = bankName.isEmpty() && accountNumber.isEmpty() && !isYucho
+
+    fun normalized() = copy(
+        bankName = stripSuffix(bankName, BANK_SUFFIXES[bankKind].orEmpty()),
+        branchName = stripSuffix(branchName, BRANCH_SUFFIXES[branchKind].orEmpty()),
+        accountNumber = accountNumber.filter { it.isDigit() },
+        yuchoSymbol = yuchoSymbol.filter { it.isDigit() },
+        yuchoNumber = yuchoNumber.filter { it.isDigit() },
+    )
+
+    companion object {
+        /** 種類で表す部分は名前から外す（「本店」だけのように外すと空になるときはそのまま） */
+        private val BANK_SUFFIXES = mapOf(1 to listOf("銀行"), 2 to listOf("信用金庫", "金庫"), 3 to listOf("信用組合", "組合"), 4 to listOf("農業協同組合", "農協"), 5 to listOf("漁業協同組合", "漁協"))
+        private val BRANCH_SUFFIXES = mapOf(1 to listOf("本店"), 2 to listOf("支店"), 3 to listOf("本所"), 4 to listOf("支所"), 5 to listOf("出張所"))
+
+        private fun stripSuffix(name: String, suffixes: List<String>): String {
+            val t = name.trim()
+            val suffix = suffixes.firstOrNull { t.endsWith(it) && t.length > it.length } ?: return t
+            return t.removeSuffix(suffix).trim()
+        }
+    }
+
+    fun errors(): List<String> = buildList {
+        if (isEmpty) return@buildList
+        if (isYucho) {
+            if (!yuchoSymbol.matches(Regex("\\d{5}"))) add("ゆうちょ銀行の記号は5桁の数字です")
+            if (!yuchoNumber.matches(Regex("\\d{1,8}"))) add("ゆうちょ銀行の番号は8桁までの数字です")
+        } else {
+            if (bankName.isEmpty() || bankName.length > 15) add("金融機関名を15文字以内で入力してください")
+            if (branchName.isEmpty() || branchName.length > 15) add("支店名を15文字以内で入力してください")
+            if (bankKind !in 1..5) add("金融機関の種類を選んでください")
+            if (branchKind !in 1..5) add("本店・支店の種類を選んでください")
+            if (accountType !in listOf(1, 2, 3, 6)) add("預金の種類を選んでください")
+            if (!accountNumber.matches(Regex("\\d{1,10}"))) add("口座番号は10桁までの数字です")
+        }
+    }
+}
+
+/** 申告者の情報。e-Tax の申告書と決算書の頭に入る */
+@Serializable
+data class TaxFiler(
+    val name: String = "",
+    /** フリガナ（全角カタカナ） */
+    val nameKana: String = "",
+    val birthDate: String? = null,
+    val phone: String = "",
+    val zipCode: String = "",
+    val address: String = "",
+    /** 1月1日の住所（空なら住所と同じ） */
+    val jan1Address: String = "",
+    val businessAddress: String = "",
+    val occupation: String = "",
+    val tradeName: String = "",
+    val taxOfficeCode: String = "",
+    val taxOfficeName: String = "",
+    /** e-Tax の利用者識別番号（16桁） */
+    val etaxUserId: String = "",
+    val refundAccount: RefundAccount = RefundAccount(),
+) {
+    fun normalized(): TaxFiler = copy(
+        name = name.trim(),
+        nameKana = nameKana.trim().replace(' ', '　'),
+        birthDate = birthDate?.trim()?.takeIf { it.isNotEmpty() },
+        phone = phone.trim().replace('－', '-').replace('ー', '-'),
+        zipCode = zipCode.trim().replace("-", "").replace("－", ""),
+        address = address.trim(),
+        jan1Address = jan1Address.trim(),
+        businessAddress = businessAddress.trim(),
+        occupation = occupation.trim(),
+        tradeName = tradeName.trim(),
+        taxOfficeCode = taxOfficeCode.trim(),
+        taxOfficeName = taxOfficeName.trim(),
+        etaxUserId = etaxUserId.trim().replace("-", "").replace(" ", ""),
+        refundAccount = refundAccount.normalized(),
+    )
+
+    fun validate() {
+        val errors = buildList {
+            if (nameKana.isNotEmpty() && !nameKana.matches(Regex("[ァ-ヶー　]+"))) add("フリガナは全角カタカナで入力してください")
+            if (birthDate != null && runCatching { LocalDate.parse(birthDate) }.isFailure) add("生年月日が不正です")
+            if (phone.isNotEmpty() && !phone.matches(Regex("\\d{2,6}-\\d{1,4}-\\d{3,4}"))) add("電話番号は 03-1234-5678 のようにハイフンで区切って入力してください")
+            if (zipCode.isNotEmpty() && !zipCode.matches(Regex("\\d{7}"))) add("郵便番号は7桁の数字で入力してください")
+            if (taxOfficeCode.isNotEmpty() && !taxOfficeCode.matches(Regex("\\d{5}"))) add("税務署を選び直してください")
+            if (etaxUserId.isNotEmpty() && !etaxUserId.matches(Regex("\\d{16}"))) add("利用者識別番号は16桁の数字です")
+            if (occupation.length > 20) add("職業は20文字までです")
+            if (tradeName.length > 30) add("屋号は30文字までです")
+            addAll(refundAccount.errors())
+        }
+        if (errors.isNotEmpty()) throw IllegalArgumentException(errors.joinToString("\n"))
+    }
+
+    /** e-Tax の書き出しに足りない項目 */
+    fun missingForEtax(): List<String> = buildList {
+        if (name.isEmpty()) add("氏名")
+        if (nameKana.isEmpty()) add("フリガナ")
+        if (address.isEmpty()) add("住所")
+        if (birthDate == null) add("生年月日")
+        if (taxOfficeCode.isEmpty()) add("税務署")
+        if (etaxUserId.isEmpty()) add("利用者識別番号")
+    }
+}
+
+@Serializable
+enum class CheckLevel { OK, WARN, ERROR, INFO }
+
+/** 提出前チェックの1項目 */
+@Serializable
+data class ReturnCheck(val level: CheckLevel, val title: String, val detail: String = "", val link: String? = null)
+
+@Serializable
+data class XtxRequest(val myNumber: String? = null)
+
+/** 確定申告（所得税）の画面に出すもの一式 */
+@Serializable
+data class IncomeTaxReturn(
+    val year: Int,
+    val filer: TaxFiler,
+    val inputs: IncomeTaxInputs,
+    val withholding: List<WithholdingRow>,
+    val result: IncomeTaxResult,
+    /** 寄附金のうち都道府県・市区町村分（住民税の欄） */
+    val hometownDonations: Long,
+    val checks: List<ReturnCheck>,
+)
+
+class TaxReturnRepository(
+    private val db: Database,
+    private val statements: StatementRepository,
+    private val fixedAssets: FixedAssetRepository,
+    private val household: HouseholdRepository,
+    private val companyId: Int,
+) {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    fun filer(): TaxFiler = db.read {
+        query("select * from tax_filers where company_id = ?", companyId) { rs ->
+            TaxFiler(
+                name = rs.getString("name"),
+                nameKana = rs.getString("name_kana"),
+                birthDate = rs.getDate("birth_date")?.toLocalDate()?.toString(),
+                phone = rs.getString("phone"),
+                zipCode = rs.getString("zip_code"),
+                address = rs.getString("address"),
+                jan1Address = rs.getString("jan1_address"),
+                businessAddress = rs.getString("business_address"),
+                occupation = rs.getString("occupation"),
+                tradeName = rs.getString("trade_name"),
+                taxOfficeCode = rs.getString("tax_office_code"),
+                taxOfficeName = rs.getString("tax_office_name"),
+                etaxUserId = rs.getString("etax_user_id"),
+                refundAccount = json.decodeFromString(RefundAccount.serializer(), rs.getString("refund_account")),
+            )
+        }.singleOrNull() ?: TaxFiler()
+    }
+
+    fun saveFiler(input: TaxFiler): TaxFiler {
+        val f = input.normalized()
+        f.validate()
+        db.tx {
+            update(
+                """insert into tax_filers (company_id, name, name_kana, birth_date, phone, zip_code, address, jan1_address,
+                                          business_address, occupation, trade_name, tax_office_code, tax_office_name, etax_user_id, refund_account)
+                   values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
+                   on conflict (company_id) do update set
+                     name = excluded.name, name_kana = excluded.name_kana, birth_date = excluded.birth_date,
+                     phone = excluded.phone, zip_code = excluded.zip_code, address = excluded.address,
+                     jan1_address = excluded.jan1_address, business_address = excluded.business_address,
+                     occupation = excluded.occupation, trade_name = excluded.trade_name,
+                     tax_office_code = excluded.tax_office_code, tax_office_name = excluded.tax_office_name,
+                     etax_user_id = excluded.etax_user_id, refund_account = excluded.refund_account, updated_at = now()""",
+                companyId, f.name, f.nameKana, f.birthDate?.let { Date.valueOf(LocalDate.parse(it)) }, f.phone, f.zipCode,
+                f.address, f.jan1Address, f.businessAddress, f.occupation, f.tradeName, f.taxOfficeCode, f.taxOfficeName, f.etaxUserId,
+                json.encodeToString(RefundAccount.serializer(), f.refundAccount),
+            )
+        }
+        return f
+    }
+
+    fun inputs(year: Int): IncomeTaxInputs = db.read {
+        query("select data::text from income_tax_inputs where company_id = ? and year = ?", companyId, year) {
+            json.decodeFromString(IncomeTaxInputs.serializer(), it.getString(1))
+        }.singleOrNull()
+    } ?: IncomeTaxInputs()
+
+    fun saveInputs(year: Int, inputs: IncomeTaxInputs): IncomeTaxInputs {
+        require(year in IncomeTaxCalculator.supportedYears) { "${year}年分には対応していません" }
+        val cleaned = inputs.copy(
+            socialInsurance = inputs.socialInsurance.map { it.copy(kind = it.kind.trim()) }.filter { it.kind.isNotEmpty() || it.amount != 0L },
+            smallBusinessMutualAid = inputs.smallBusinessMutualAid.map { it.copy(kind = it.kind.trim()) }.filter { it.kind.isNotEmpty() || it.amount != 0L },
+            donations = inputs.donations.map { it.copy(name = it.name.trim(), address = it.address.trim()) }.filter { it.name.isNotEmpty() || it.amount != 0L },
+        )
+        cleaned.validate()
+        // 計算できる組み合わせか（55万円は令和8年分までなど）を先に確かめる
+        BlueDeduction.amount(0, cleaned.blueDeductionMaximum, year)
+        db.tx {
+            update(
+                """insert into income_tax_inputs (company_id, year, data) values (?, ?, ?::jsonb)
+                   on conflict (company_id, year) do update set data = excluded.data, updated_at = now()""",
+                companyId, year, json.encodeToString(IncomeTaxInputs.serializer(), cleaned),
+            )
+        }
+        return cleaned
+    }
+
+    /**
+     * 第二表「所得の内訳」: 源泉所得税（192）を記帳した取引先ごとに、その年の売上と源泉徴収税額を集計する。
+     * 売上は入金時に源泉を記帳する場合もあるので、同じ取引先の年間の収入（売上・雑収入など収益の科目）を合計する。
+     */
+    fun withholding(year: Int): List<WithholdingRow> = db.read {
+        val from = Date.valueOf(LocalDate.of(year, 1, 1))
+        val to = Date.valueOf(LocalDate.of(year, 12, 31))
+        val withheld = query(
+            """select coalesce(nullif(trim(e.partner), ''), '（取引先未入力）'),
+                      sum(case when l.side = 'D' then l.amount else -l.amount end)
+               from journal_lines l
+               join journal_entries e on e.id = l.entry_id
+               join accounts a on a.id = l.account_id
+               where e.company_id = ? and e.deleted_at is null and e.entry_date between ? and ? and a.code = ?
+               group by 1 order by 1""",
+            companyId, from, to, OpeningCarryForward.WITHHOLDING_CODE,
+        ) { it.getString(1) to it.getLong(2) }
+        val sales = query(
+            """select coalesce(nullif(trim(e.partner), ''), '（取引先未入力）'),
+                      sum(case when l.side = 'C' then l.amount else -l.amount end)
+               from journal_lines l
+               join journal_entries e on e.id = l.entry_id
+               join accounts a on a.id = l.account_id
+               where e.company_id = ? and e.deleted_at is null and e.entry_date between ? and ? and a.category = 'REVENUE'
+               group by 1""",
+            companyId, from, to,
+        ) { it.getString(1) to it.getLong(2) }.toMap()
+        withheld.filter { it.second != 0L }.map { (payer, amount) -> WithholdingRow(payer, sales[payer] ?: 0, amount) }
+    }
+
+    fun incomeTaxReturn(year: Int): IncomeTaxReturn {
+        val filer = filer()
+        val inputs = inputs(year)
+        val blue = statements.blueReturn(year, inputs.blueDeductionMaximum)
+        val withholding = withholding(year)
+        val result = IncomeTaxCalculator.calculate(
+            year = year,
+            businessRevenue = blue.sales + blue.miscIncome,
+            incomeBeforeBlueDeduction = blue.incomeBeforeBlueDeduction,
+            withholdingTax = withholding.sumOf { it.withheld },
+            inputs = inputs,
+        )
+        return IncomeTaxReturn(
+            year = year,
+            filer = filer,
+            inputs = inputs,
+            withholding = withholding,
+            result = result,
+            hometownDonations = inputs.donations.filter { it.hometown }.sumOf { it.amount },
+            checks = checks(year, filer, inputs, blue, withholding, result),
+        )
+    }
+
+    /** e-Tax 用ファイル。提出前チェックにエラーがあれば書き出さない */
+    fun incomeTaxXtx(year: Int, myNumber: String?): String {
+        val ret = incomeTaxReturn(year)
+        val errors = ret.checks.filter { it.level == CheckLevel.ERROR }
+        require(errors.isEmpty()) { errors.joinToString("\n") { "${it.title}: ${it.detail}" } }
+        val blue = statements.blueReturn(year, ret.inputs.blueDeductionMaximum)
+        val lines = AccountRepository(db).list().associate { it.id to (it.statementLine ?: it.name) }
+        val number = myNumber?.filter { it.isDigit() }?.takeIf { it.isNotEmpty() }
+        return IncomeTaxXtx.build(ret, blue, lines, number)
+    }
+
+    private fun checks(year: Int, filer: TaxFiler, inputs: IncomeTaxInputs, blue: BlueReturnStatement, withholding: List<WithholdingRow>, result: IncomeTaxResult): List<ReturnCheck> = buildList {
+        val missing = filer.missingForEtax()
+        add(
+            if (missing.isEmpty()) ReturnCheck(CheckLevel.OK, "申告者の情報が入っています")
+            else ReturnCheck(CheckLevel.ERROR, "申告者の情報が足りません", "e-Tax で出すには ${missing.joinToString("・")} が必要です", "#filer"),
+        )
+
+        val bs = blue.balanceSheet
+        val balanced = bs.totalAssetsClosing == bs.totalLiabilitiesAndCapitalClosing && bs.totalAssetsOpening == bs.totalLiabilitiesAndCapitalOpening
+        add(
+            if (balanced) ReturnCheck(CheckLevel.OK, "貸借対照表の左右が一致しています")
+            else ReturnCheck(CheckLevel.ERROR, "貸借対照表の左右が一致しません", "期首残高を確かめてください", "/closing"),
+        )
+
+        val opening = statements.openingBalances(year).associate { it.accountId to it.amount }
+        val carry = statements.carryForward(year).associate { it.accountId to it.amount }
+        if (carry.isNotEmpty() && opening != carry) {
+            add(ReturnCheck(CheckLevel.WARN, "期首残高が前年の期末残高と違います", "前年の帳簿を直したあと、期首残高を繰り越し直してください", "/closing"))
+        } else if (carry.isNotEmpty()) {
+            add(ReturnCheck(CheckLevel.OK, "期首残高は前年の期末残高と一致しています"))
+        }
+
+        val kinds = db.read {
+            query(
+                "select kind, count(*) from journal_entries where company_id = ? and deleted_at is null and entry_date between ? and ? group by kind",
+                companyId, Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
+            ) { it.getString(1) to it.getInt(2) }.toMap()
+        }
+        if (household.rules().isNotEmpty()) {
+            add(
+                if ((kinds["HOUSEHOLD"] ?: 0) > 0) ReturnCheck(CheckLevel.OK, "家事按分の仕訳を作成済みです")
+                else ReturnCheck(CheckLevel.WARN, "家事按分の仕訳がまだありません", "按分ルールがあるので、年末に私用分を差し引く仕訳を作ってください", "/household"),
+            )
+        }
+        if (fixedAssets.depreciation(year).any { it.result.depreciation > 0 }) {
+            add(
+                if ((kinds["DEPRECIATION"] ?: 0) > 0) ReturnCheck(CheckLevel.OK, "減価償却の仕訳を作成済みです")
+                else ReturnCheck(CheckLevel.WARN, "減価償却の仕訳がまだありません", "固定資産台帳の資産を今年の経費にする仕訳を作ってください", "/closing"),
+            )
+        }
+
+        if (withholding.any { it.payer == "（取引先未入力）" }) {
+            add(ReturnCheck(CheckLevel.WARN, "取引先のない源泉所得税があります", "申告書第二表に支払者の名前が必要です。仕訳に取引先を入れてください", "/journal"))
+        }
+        if (withholding.any { it.revenue <= 0 }) {
+            add(ReturnCheck(CheckLevel.WARN, "源泉徴収された取引先の売上が見つかりません", "売上の仕訳の取引先名と、源泉所得税の仕訳の取引先名をそろえてください", "/journal"))
+        }
+        if (withholding.size > 4) {
+            add(ReturnCheck(CheckLevel.INFO, "源泉徴収の支払者が5件以上あります", "申告書第二表の欄は4行なので、4行目に「〇〇ほかN件」とまとめて書き出します"))
+        }
+
+        val noReceipt = db.read {
+            query(
+                """select count(*) from journal_entries e
+                   where e.company_id = ? and e.deleted_at is null and e.kind = 'NORMAL' and e.import_key is null
+                     and e.entry_date between ? and ?
+                     and exists (select 1 from journal_lines l join accounts a on a.id = l.account_id
+                                 where l.entry_id = e.id and a.category = 'EXPENSE' and l.side = 'D')
+                     and not exists (select 1 from receipts r where r.entry_id = e.id)""",
+                companyId, Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
+            ) { it.getInt(1) }.single()
+        }
+        if (noReceipt > 0) {
+            add(ReturnCheck(CheckLevel.INFO, "証憑のない経費が $noReceipt 件あります", "申告には不要ですが、7年間の保存が必要です。レシートや明細があれば添付しておきましょう", "/journal"))
+        }
+
+        if (result.refund > 0 && filer.refundAccount.isEmpty) {
+            add(ReturnCheck(CheckLevel.WARN, "還付金の振込先が入っていません", "${"%,d".format(result.refund)}円が戻ってくる見込みです。申告者の情報に振込先の口座を入れてください", "#filer"))
+        }
+        if (inputs.blueDeductionMaximum == 650_000L) {
+            add(ReturnCheck(CheckLevel.INFO, "65万円の青色申告特別控除は e-Tax で出す場合です", "紙で出すと ${if (year >= BlueDeduction.FIRST_YEAR_OF_750K) "10" else "55"}万円になります"))
+        }
+        add(ReturnCheck(
+            CheckLevel.INFO,
+            "このアプリで計算しない控除があります",
+            "給与・年金などほかの所得、医療費控除、配偶者控除・扶養控除、住宅ローン控除などがある場合は、確定申告書等作成コーナーで申告してください",
+        ))
+    }
+}
