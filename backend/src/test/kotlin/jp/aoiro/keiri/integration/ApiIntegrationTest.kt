@@ -684,6 +684,9 @@ class ApiIntegrationTest {
         val paid = send(HttpMethod.Post, "$base/$id/payment", """{"entryDate":"2026-12-25","account":"BANK"}""", HttpStatusCode.OK)!!
         assertEquals(299_370, paid.obj["paidEntry"]!!.long("amount"))
         send(HttpMethod.Post, "$base/$id/payment", """{"entryDate":"2026-12-25"}""", HttpStatusCode.Conflict)
+        // 入金を記録したら、ひも付けを外せない（入金を二重に記録しないため）
+        send(HttpMethod.Delete, "$base/$id/entry", "", HttpStatusCode.Conflict)
+        assertEquals(paid.obj["paidEntry"]!!.long("id"), get("$base/$id").obj["paidEntry"]!!.long("id"))
 
         // 別の請求書を、登録済みの売上にひも付ける
         val second = send(HttpMethod.Post, base, body("ST-000003-A", 100_000), HttpStatusCode.Created)!!.long("id")

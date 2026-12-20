@@ -32,6 +32,8 @@ create table invoices (
     foreign key (company_id, paid_entry_id) references journal_entries (company_id, id)
 );
 create index invoices_company_date_idx on invoices (company_id, issue_date);
+-- 1つの売上の仕訳にひも付く請求書は1枚だけ
+create unique index invoices_entry_idx on invoices (company_id, entry_id) where entry_id is not null;
 
 -- 請求書から作った PDF は証憑として保存する（削除・上書きはしない）
 alter table receipts add column invoice_id bigint;

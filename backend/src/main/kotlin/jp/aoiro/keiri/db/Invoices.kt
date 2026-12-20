@@ -125,23 +125,30 @@ class InvoiceRepository(
      * 記帳済みなら、その仕訳にもひも付ける。
      */
     fun issue(id: Long): Invoice {
-        // 同じ請求書の PDF を同時に二重に作らないよう、行をロックしたまま保存する。
-        // 証憑の登録は別の接続で行うので、外部キーの確認とぶつからない no key update でロックする
-        db.tx {
-            val inv = lock(id)
-            if (inv.issued) return@tx
-            val bytes = InvoicePdf.render(inv.input)
-            receipts.upload(
-                filename = fileName(inv.input),
-                contentType = "application/pdf",
-                bytes = bytes,
-                entryId = inv.entry?.takeIf { !it.deleted }?.id,
-                transactionDate = java.time.LocalDate.parse(inv.input.issueDate),
-                amount = inv.totals.total,
-                partner = inv.input.clientName,
-                invoiceId = id,
-            )
-            update("update invoices set issued_version = version where id = ? and company_id = ?", id, companyId)
+        var storedKey: String? = null
+        try {
+            // 同じ請求書の PDF を同時に二重に作らないよう、行をロックしたまま同じトランザクションで証憑を登録する
+            db.tx {
+                val inv = lock(id)
+                if (inv.issued) return@tx
+                val (_, key) = receipts.uploadIn(
+                    this,
+                    filename = fileName(inv.input),
+                    contentType = "application/pdf",
+                    bytes = InvoicePdf.render(inv.input),
+                    entryId = inv.entry?.takeIf { !it.deleted }?.id,
+                    transactionDate = java.time.LocalDate.parse(inv.input.issueDate),
+                    amount = inv.totals.total,
+                    partner = inv.input.clientName,
+                    invoiceId = id,
+                )
+                storedKey = key
+                update("update invoices set issued_version = version where id = ? and company_id = ?", id, companyId)
+            }
+        } catch (e: Exception) {
+            // 証憑の行は取り消されたので、置いたファイルも消す
+            storedKey?.let(receipts::discard)
+            throw e
         }
         return get(id)!!
     }
@@ -199,6 +206,7 @@ class InvoiceRepository(
     fun unlink(id: Long): Invoice = db.tx {
         val inv = lock(id)
         val entryId = inv.entry?.id ?: return@tx inv
+        requireNoPayment(inv)
         update("update receipts set entry_id = null where company_id = ? and invoice_id = ? and entry_id = ?", companyId, id, entryId)
         update("update invoices set entry_id = null, paid_entry_id = null, updated_at = now() where id = ? and company_id = ?", id, companyId)
         load(id)!!
@@ -279,9 +287,19 @@ class InvoiceRepository(
         )
     }
 
+    /** 入金の仕訳が残っているうちは、売上の仕訳を付け替えない（入金を二重に記録しないため） */
+    private fun requireNoPayment(inv: Invoice) {
+        if (inv.paidEntry != null && !inv.paidEntry.deleted) {
+            throw ConflictException("入金を記録済みです。付け替えるときは、先に入金の仕訳を削除してください")
+        }
+    }
+
     private fun Connection.linkIn(id: Long, entryId: Long) {
-        val previous = query("select entry_id from invoices where id = ? and company_id = ?", id, companyId) { it.getLongOrNull("entry_id") }.single()
-        if (previous != null && previous != entryId) {
+        val inv = load(id)!!
+        val previous = inv.entry?.id
+        if (previous == entryId) return
+        requireNoPayment(inv)
+        if (previous != null) {
             update("update receipts set entry_id = null where company_id = ? and invoice_id = ? and entry_id = ?", companyId, id, previous)
         }
         update("update invoices set entry_id = ?, paid_entry_id = null, updated_at = now() where id = ? and company_id = ?", entryId, id, companyId)

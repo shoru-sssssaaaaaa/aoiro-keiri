@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
+import java.sql.Connection
 import java.sql.Date
 import java.sql.ResultSet
 import java.time.LocalDate
@@ -82,33 +83,50 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
         transactionDate: LocalDate?,
         amount: Long?,
         partner: String?,
-        invoiceId: Long? = null,
     ): Receipt {
+        val (id, _) = db.tx { uploadIn(this, filename, contentType, bytes, entryId, transactionDate, amount, partner) }
+        return get(id)!!
+    }
+
+    /**
+     * 呼び出し側のトランザクションの中で証憑を登録する。ファイルを置いてから行を入れ、(id, 保存キー) を返す。
+     * ここで失敗したらファイルは消す。後でトランザクションが失敗したときは、呼び出し側が [discard] でファイルを消す。
+     */
+    fun uploadIn(
+        conn: Connection,
+        filename: String,
+        contentType: String,
+        bytes: ByteArray,
+        entryId: Long?,
+        transactionDate: LocalDate?,
+        amount: Long?,
+        partner: String?,
+        invoiceId: Long? = null,
+    ): Pair<Long, String> = with(conn) {
         require(contentType in allowedTypes) { "対応していないファイル形式です: $contentType" }
         require(bytes.isNotEmpty()) { "ファイルが空です" }
         val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         val today = LocalDate.now()
         val key = "%04d/%02d/%s".format(today.year, today.monthValue, UUID.randomUUID())
-        if (entryId != null) {
-            val exists = db.read { query("select 1 from journal_entries where id = ? and company_id = ?", entryId, companyId) { true }.isNotEmpty() }
-            if (!exists) throw NotFoundException("ひも付ける仕訳がありません")
+        if (entryId != null && query("select 1 from journal_entries where id = ? and company_id = ?", entryId, companyId) { true }.isEmpty()) {
+            throw NotFoundException("ひも付ける仕訳がありません")
         }
         storage.put(key, bytes)
-        val id = try {
-            db.tx {
-                insertReturningId(
-                    """insert into receipts (company_id, entry_id, original_filename, content_type, storage_key, sha256, size_bytes,
-                       transaction_date, amount, partner, invoice_id) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    companyId, entryId, filename, contentType, key, sha, bytes.size.toLong(),
-                    transactionDate?.let { Date.valueOf(it) }, amount, partner?.ifBlank { null }, invoiceId,
-                )
-            }
+        try {
+            insertReturningId(
+                """insert into receipts (company_id, entry_id, original_filename, content_type, storage_key, sha256, size_bytes,
+                   transaction_date, amount, partner, invoice_id) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                companyId, entryId, filename, contentType, key, sha, bytes.size.toLong(),
+                transactionDate?.let { Date.valueOf(it) }, amount, partner?.ifBlank { null }, invoiceId,
+            ) to key
         } catch (e: Exception) {
             storage.discard(key)
             throw e
         }
-        return get(id)!!
     }
+
+    /** [uploadIn] の後でトランザクションが失敗したときの後始末 */
+    fun discard(key: String) = storage.discard(key)
 
     /** 仕訳へのひも付けのみ変更可能 */
     fun attach(id: Long, entryId: Long) = db.tx {

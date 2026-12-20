@@ -120,6 +120,8 @@ export default function InvoiceEditor() {
         saved = saved
           ? await api.updateInvoice(saved.id, saved.version, input, saveIssuer)
           : await api.createInvoice(input, saveIssuer)
+        // PDF の作成に失敗しても、保存できた内容で続きからやり直せるようにする
+        load(saved)
       }
       const issued = saved.issued ? saved : await api.issueInvoice(saved.id)
       load(issued)
