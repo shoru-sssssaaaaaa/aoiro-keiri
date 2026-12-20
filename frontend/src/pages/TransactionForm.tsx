@@ -6,6 +6,7 @@ import AmountInput from '../components/AmountInput'
 import Icon from '../components/Icon'
 import CameraCapture from '../components/CameraCapture'
 import { cameraSupported } from '../camera'
+import { PAYMENTS, LAST_PAYMENT_KEY } from '../payments'
 import { useToast } from '../components/Toast'
 import { Term, Tip, PageGuide } from '../components/Term'
 
@@ -13,19 +14,11 @@ type Kind = 'expense' | 'income'
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024
 const INVOICE_NO = /^T\d{13}$/
-// 支払・入金に使う科目（コードと短い表示名）
-const PAYMENTS: { code: string; label: string; hint: string }[] = [
-  { code: '290', label: '個人払い', hint: '事業主借' },
-  { code: '102', label: '事業口座', hint: '普通預金' },
-  { code: '202', label: 'カード', hint: '未払金' },
-  { code: '101', label: '現金', hint: '現金' },
-]
 const INCOME_PAYMENTS: { code: string; label: string; hint: string }[] = [
   { code: '102', label: '口座に入金', hint: '普通預金' },
   { code: '103', label: '後日入金', hint: '売掛金' },
   { code: '101', label: '現金', hint: '現金' },
 ]
-const LAST_PAYMENT_KEY = 'last-payment-code'
 
 const yesterday = () => {
   const d = new Date()

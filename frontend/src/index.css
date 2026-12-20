@@ -142,6 +142,11 @@ h3 { font-size: 0.95rem; margin: 1rem 0 0.5rem; }
   border: 3px solid var(--surface);
 }
 .bottom-nav .fab:hover { background: linear-gradient(140deg, #ff8fb4, var(--accent)); }
+.bottom-nav .fab { position: relative; }
+.fab-count {
+  position: absolute; top: -8px; right: -10px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px;
+  background: var(--pop-sky); color: #fff; font-size: 0.72rem; line-height: 22px; text-align: center; border: 2px solid var(--surface); transform: rotate(4deg);
+}
 .bottom-nav .fab.active { color: var(--on-accent); background: linear-gradient(140deg, #ff7aa8, var(--accent-hover)); }
 @keyframes boing { 0% { transform: scale(0.7); } 60% { transform: scale(1.18); } 100% { transform: scale(1); } }
 
@@ -185,22 +190,23 @@ input[type='checkbox'] { width: 18px; height: 18px; min-height: 0; accent-color:
 button:focus-visible, a:focus-visible { outline: 3px solid var(--pop-sky); outline-offset: 2px; }
 .field-error { color: var(--bad); font-size: 0.78rem; }
 
-button, a.button {
+button, a.button, label.button {
   display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; font: inherit; font-size: 0.95rem; font-weight: 600;
   padding: 0.6rem 1.25rem; min-height: 44px; border: 2px solid transparent; border-radius: 999px;
   background: var(--accent); color: var(--on-accent); cursor: pointer; text-decoration: none; box-shadow: var(--press);
   transition: background 0.12s, transform 0.12s, box-shadow 0.12s;
 }
-button:hover, a.button:hover { background: var(--accent-hover); transform: translateY(-1px); }
-button:active, a.button:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--accent-deep); }
+button:hover, a.button:hover, label.button:hover { background: var(--accent-hover); transform: translateY(-1px); }
+button:active, a.button:active, label.button:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--accent-deep); }
 button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
-button.secondary, a.button.secondary { background: var(--surface); color: var(--text); border-color: var(--border-strong); box-shadow: 0 3px 0 var(--border-strong); }
-button.secondary:hover, a.button.secondary:hover { background: var(--tint-pink); border-color: var(--pop-pink); }
-button.secondary:active, a.button.secondary:active { box-shadow: 0 0 0 var(--border-strong); }
+button.secondary, a.button.secondary, label.button.secondary { background: var(--surface); color: var(--text); border-color: var(--border-strong); box-shadow: 0 3px 0 var(--border-strong); }
+button.secondary:hover, a.button.secondary:hover, label.button.secondary:hover { background: var(--tint-pink); border-color: var(--pop-pink); }
+button.secondary:active, a.button.secondary:active, label.button.secondary:active { box-shadow: 0 0 0 var(--border-strong); }
 button.link { background: none; color: var(--bad); padding: 0.25rem; min-height: 0; font-weight: 500; font-size: 0.85rem; box-shadow: none; }
 button.link:hover { background: none; transform: none; text-decoration: underline; }
 button.block { width: 100%; }
-button.big { min-height: 52px; font-size: 1.05rem; }
+button.big, label.button.big { min-height: 52px; font-size: 1.05rem; }
+label.button:focus-within { outline: 3px solid var(--pop-sky); outline-offset: 2px; }
 .icon-button { background: none; color: var(--text-2); padding: 0.4rem; min-height: 0; box-shadow: none; border-radius: 50%; }
 .icon-button:hover { background: var(--surface-2); transform: rotate(8deg); }
 .icon-button:active { box-shadow: none; }
@@ -554,3 +560,40 @@ label.button { flex-direction: row; display: inline-flex; color: var(--text); fo
 .brand .theme-toggle { margin-left: auto; }
 .topbar .theme-toggle { margin-left: auto; }
 .topbar .topbar-company + .theme-toggle { margin-left: 0; }
+
+/* ===== 撮るだけ受信箱 ===== */
+.nav-count { margin-left: auto; min-width: 22px; padding: 0 7px; border-radius: 999px; background: var(--pop-sky); color: #fff; font-size: 0.75rem; font-weight: 700; line-height: 22px; text-align: center; }
+.inbox-capture-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+@media (max-width: 560px) { .inbox-capture-buttons { grid-template-columns: 1fr; } }
+.inbox-install { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-top: 0.9rem; padding: 0.7rem 0.9rem; border-radius: 16px; background: var(--tint-lilac); font-size: 0.88rem; }
+.inbox-install span { flex: 1; min-width: 200px; }
+.inbox-uploads { display: flex; flex-direction: column; gap: 0.5rem; }
+.inbox-upload { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; font-size: 0.88rem; }
+.inbox-upload .name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%; }
+.inbox-upload.error { color: var(--bad); }
+.inbox-bulk { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1rem; padding: 0.75rem 1rem; border-radius: var(--radius); background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.inbox-list { display: flex; flex-direction: column; }
+.inbox-card { display: grid; grid-template-columns: 170px 1fr; gap: 1.1rem; align-items: start; }
+.inbox-card.working { align-items: center; }
+.inbox-thumb { display: block; border-radius: var(--radius-sm); overflow: hidden; background: var(--surface-2); border: 2px solid var(--border); aspect-ratio: 3 / 4; }
+.inbox-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+.inbox-thumb .pdf { height: 100%; display: flex; flex-direction: column; gap: 0.4rem; align-items: center; justify-content: center; color: var(--text-3); padding: 0.5rem; text-align: center; word-break: break-all; }
+.inbox-body .ai-banner { margin-top: 0; margin-bottom: 0.8rem; }
+.inbox-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem 0.9rem; }
+.inbox-fields .wide { grid-column: 1 / -1; }
+.inbox-fields label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.82rem; color: var(--text-2); font-weight: 500; }
+.inbox-fields details .inbox-fields { margin-top: 0.2rem; }
+.inbox-actions { display: flex; justify-content: flex-end; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.9rem; }
+@media (max-width: 640px) {
+  /* 写真と読み取り結果のお知らせを横に並べ、入力欄はその下に全幅で */
+  .inbox-card { grid-template-columns: 96px 1fr; gap: 0.8rem; }
+  .inbox-card:not(.working) .inbox-body { display: contents; }
+  .inbox-card:not(.working) .inbox-body > * { grid-column: 1 / -1; }
+  .inbox-card:not(.working) .inbox-body > .ai-banner { grid-column: 2; grid-row: 1; margin: 0; align-self: start; }
+  .inbox-body .ai-banner { flex-wrap: wrap; }
+  .inbox-body .ai-banner .chip { margin-left: 0; }
+  .inbox-fields { grid-template-columns: 1fr 1fr; }
+  .inbox-actions button { flex: 1; }
+}
+.camera-view .camera-flash { position: absolute; inset: 0; background: #fff; opacity: 0.75; pointer-events: none; }
+.camera-view .camera-count { position: absolute; top: 0.6rem; right: 0.6rem; padding: 0.2rem 0.7rem; border-radius: 999px; background: rgb(0 0 0 / 0.6); color: #fff; font-weight: 700; font-size: 0.85rem; }

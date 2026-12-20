@@ -15,6 +15,7 @@
 - Google Cloud へのデプロイ一式（`deploy/gcp/`、手順は `docs/deploy-gcp.md`）。無料枠の e2-micro VM ＋ Tailscale、毎晩とデプロイ直前に Cloud Storage へバックアップ。main へのマージで本番用イメージを ghcr.io に作る（`.github/workflows/images.yml`）
 - main へのマージで Google Cloud の VM へ自動デプロイ（`.github/workflows/deploy.yml`）。必要な値（API キー、初期パスワード、GCP の情報、Tailscale のキー）はすべて GitHub の Secrets / Variables に置き、VM の `.env` はデプロイのたびに書き出す。GCP へは鍵ファイルなしの Workload Identity 連携でログインし、初回は VM の初期設定まで自動。前の版へは「Run workflow」に SHA を入れて戻せる
 - `create-infra.sh` を途中で止めても、同じコマンドで続きから作れるように（バケット名も自動で決めて、再実行では同じものを使う）
+- 撮るだけ受信箱: スマホで撮る・写真を選ぶ・共有するだけでレシートを送り、AI がサーバーで読み取った内容を確かめて「OK」で仕訳にする（DB マイグレーション V7）。連続撮影、複数選択、まとめてOK、登録の取り消し、「経費にしない」。ホーム画面に追加できるようにし（PWA）、Android では「共有」から直接送れる
 
 - 修正: 地代家賃の内訳で、端数の配り方によって支払先の家事分がマイナス（必要経費が支払額より多い）になることがあった
 - 修正: ユーザーの無効化と別の会社管理者の削除・権限変更が同時に行われると、会社管理者が0人になることがあった

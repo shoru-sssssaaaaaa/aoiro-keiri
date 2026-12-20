@@ -9,6 +9,7 @@ import JournalList from './pages/JournalList'
 import JournalEditor from './pages/JournalEditor'
 import Import from './pages/Import'
 import Receipts from './pages/Receipts'
+import Inbox from './pages/Inbox'
 import Reports from './pages/Reports'
 import Closing from './pages/Closing'
 import BlueReturn from './pages/BlueReturn'
@@ -18,12 +19,13 @@ import CompanySettings from './pages/CompanySettings'
 import SystemAdmin from './pages/SystemAdmin'
 import Account from './pages/Account'
 import { useSession } from './session'
-import { ROLE_LABEL } from './api'
+import { api, ROLE_LABEL } from './api'
 
 type Visibility = 'all' | 'superAdmin'
 
 const NAV: { to: string; label: string; icon: IconName; group: string; show?: Visibility }[] = [
   { to: '/', label: 'ホーム', icon: 'home', group: '日々の記帳' },
+  { to: '/inbox', label: '受信箱', icon: 'inbox', group: '日々の記帳' },
   { to: '/new', label: '取引登録', icon: 'plus', group: '日々の記帳' },
   { to: '/journal', label: '仕訳帳', icon: 'list', group: '日々の記帳' },
   { to: '/import', label: '明細取込', icon: 'upload', group: '日々の記帳' },
@@ -80,7 +82,7 @@ function AdminOnly() {
 
 const TITLES: Record<string, string> = Object.fromEntries(NAV.map((n) => [n.to, n.label]))
 
-function SideNav({ onNavigate }: { onNavigate?: () => void }) {
+function SideNav({ onNavigate, inboxCount }: { onNavigate?: () => void; inboxCount: number }) {
   const { me } = useSession()
   const items = NAV.filter((n) => n.show !== 'superAdmin' || me.user.superAdmin)
   const groups = [...new Set(items.map((n) => n.group))]
@@ -94,6 +96,7 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
             <NavLink key={n.to} to={n.to} end={n.to === '/'} onClick={onNavigate}>
               <Icon name={n.icon} />
               <span>{n.label}</span>
+              {n.to === '/inbox' && inboxCount > 0 && <span className="nav-count" aria-label={`確認待ち ${inboxCount}件`}>{inboxCount}</span>}
             </NavLink>
           ))}
         </div>
@@ -112,6 +115,16 @@ export default function App() {
     document.title = `${title} | 青色経理`
   }, [title])
 
+  // 受信箱の確認待ちの件数（画面を移るたびに数え直す）
+  const [inboxCount, setInboxCount] = useState(0)
+  const companyId = company?.id
+  useEffect(() => {
+    if (!companyId) return
+    let cancelled = false
+    api.inbox().then((list) => { if (!cancelled) setInboxCount(list.length) }, () => undefined)
+    return () => { cancelled = true }
+  }, [companyId, location.pathname])
+
   return (
     <ToastProvider>
       <div className="shell">
@@ -121,7 +134,7 @@ export default function App() {
             <span>青色経理</span>
             <ThemeToggle />
           </div>
-          <SideNav />
+          <SideNav inboxCount={inboxCount} />
         </aside>
 
         <header className="topbar">
@@ -135,6 +148,7 @@ export default function App() {
         <main className="content" key={company?.id ?? 0}>
           {company ? <Routes>
             <Route path="/" element={<Home />} />
+            <Route path="/inbox" element={<Inbox />} />
             <Route path="/new" element={<TransactionForm />} />
             <Route path="/journal" element={<JournalList />} />
             <Route path="/journal/new" element={<JournalEditor />} />
@@ -157,11 +171,14 @@ export default function App() {
           </Routes>}
         </main>
 
-        {/* スマホ: よく使う画面を親指の届く下部に。登録は中央の大きいボタン */}
+        {/* スマホ: よく使う画面を親指の届く下部に。中央の大きいボタンでレシートを撮る（受信箱） */}
         <nav className="bottom-nav">
           <NavLink to="/" end><Icon name="home" /><span>ホーム</span></NavLink>
           <NavLink to="/journal"><Icon name="list" /><span>仕訳帳</span></NavLink>
-          <NavLink to="/new" className="fab" aria-label="取引登録"><Icon name="camera" size={26} /></NavLink>
+          <NavLink to="/inbox" className="fab" aria-label="レシートを撮る（受信箱）">
+            <Icon name="camera" size={26} />
+            {inboxCount > 0 && <span className="fab-count">{inboxCount}</span>}
+          </NavLink>
           <NavLink to="/receipts"><Icon name="receipt" /><span>証憑</span></NavLink>
           <button type="button" onClick={() => setMenuOpen(true)}><Icon name="menu" /><span>メニュー</span></button>
         </nav>
@@ -173,7 +190,7 @@ export default function App() {
                 <strong>メニュー</strong>
                 <button className="icon-button" aria-label="閉じる" onClick={() => setMenuOpen(false)}><Icon name="close" /></button>
               </div>
-              <SideNav onNavigate={() => setMenuOpen(false)} />
+              <SideNav onNavigate={() => setMenuOpen(false)} inboxCount={inboxCount} />
             </div>
           </div>
         )}

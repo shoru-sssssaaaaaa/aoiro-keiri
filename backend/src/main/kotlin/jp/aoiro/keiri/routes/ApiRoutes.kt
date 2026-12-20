@@ -7,7 +7,7 @@ import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.utils.io.*
 import jp.aoiro.keiri.Services
-import jp.aoiro.keiri.ai.AccountChoice
+import jp.aoiro.keiri.ai.InboxWorker
 import jp.aoiro.keiri.ai.AiUnavailableException
 import jp.aoiro.keiri.ai.ClaudeStructured
 import jp.aoiro.keiri.ai.ReturnFile
@@ -103,9 +103,7 @@ fun Route.apiRoutes(s: Services) {
             if (contentType != "application/pdf" && (data.size + 2L) / 3 * 4 > MAX_AI_IMAGE_BYTES) {
                 throw IllegalArgumentException("画像が大きすぎます（約3.7MBまで）")
             }
-            val accounts = s.accounts.list()
-                .filter { it.active && it.category == "EXPENSE" && it.code != "511" }
-                .map { AccountChoice(it.code, it.name) }
+            val accounts = s.expenseChoices()
             val suggestion = withContext(Dispatchers.IO) {
                 analyzer.analyze(data, contentType, accounts, LocalDate.now(ZoneId.of("Asia/Tokyo")))
             }
@@ -136,10 +134,55 @@ fun Route.apiRoutes(s: Services) {
                     else -> throw IllegalArgumentException("「${f.name}」は読み取れない形式です（PDF・画像・CSV・テキスト・XML）")
                 }
             }
-            val accounts = s.accounts.list()
-                .filter { it.active && it.category == "EXPENSE" && it.code != "511" }
-                .map { AccountChoice(it.code, it.name) }
+            val accounts = s.expenseChoices()
             call.respond(withContext(Dispatchers.IO) { analyzer.analyze(files, accounts) })
+        }
+    }
+
+    route("/inbox") {
+        get { call.respond(call.company.services.inbox.open()) }
+        // multipart: file（原本。証憑として保存する）, aiImage?（画面で縮小した AI 用の画像）
+        post {
+            var fileName = "receipt"
+            var contentType = ""
+            var bytes: ByteArray? = null
+            var aiImage: AiImage? = null
+            call.receiveMultipart(formFieldLimit = MAX_RECEIPT_BYTES).forEachPart { part ->
+                if (part is PartData.FileItem) {
+                    val type = part.contentType?.withoutParameters()?.toString() ?: ""
+                    when (part.name) {
+                        "aiImage" -> aiImage = AiImage(part.provider().toByteArray(), type)
+                        else -> {
+                            fileName = part.originalFileName?.takeIf { it.isNotBlank() } ?: fileName
+                            contentType = type
+                            bytes = part.provider().toByteArray()
+                        }
+                    }
+                }
+                part.dispose()
+            }
+            val data = bytes ?: throw IllegalArgumentException("ファイルがありません")
+            // AI 用の画像は読める形式・大きさのときだけ使い、そうでなければ原本を読ませる
+            val preview = aiImage?.takeIf {
+                it.contentType in ClaudeStructured.IMAGE_TYPES && it.bytes.isNotEmpty() &&
+                    (it.bytes.size + 2L) / 3 * 4 <= InboxWorker.MAX_AI_IMAGE_BYTES
+            }
+            val item = call.company.services.inbox.add(fileName, contentType, data, preview, call.user.id, s.inboxWorker != null)
+            s.inboxWorker?.wake()
+            call.respond(HttpStatusCode.Created, item)
+        }
+        post("/{id}/post") {
+            call.respond(call.company.services.inbox.post(call.longParam("id"), call.receive<InboxPostRequest>().entry))
+        }
+        post("/{id}/undo") {
+            call.respond(call.company.services.inbox.undo(call.longParam("id"), call.receive<UndoRequest>().version))
+        }
+        post("/{id}/dismiss") { call.respond(call.company.services.inbox.dismiss(call.longParam("id"))) }
+        post("/{id}/retry") {
+            if (s.inboxWorker == null) throw AiUnavailableException("AI読み取りは無効です（ANTHROPIC_API_KEY が未設定）")
+            val item = call.company.services.inbox.retry(call.longParam("id"))
+            s.inboxWorker.wake()
+            call.respond(item)
         }
     }
 

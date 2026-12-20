@@ -32,10 +32,11 @@ function fileName(d = new Date()): string {
 }
 
 /**
- * パソコンにつながったカメラでレシートを撮る。
+ * パソコン（またはスマホ）のカメラでレシートを撮る。
  * 撮影 →「この写真でいいですか？」→「はい」で JPEG ファイルとして onCapture に渡す。
+ * continuous のときは確認を挟まず、撮るたびに onCapture に渡して撮影を続ける（受信箱の連続撮影）。
  */
-export default function CameraCapture({ onCapture, onClose }: { onCapture: (file: File) => void; onClose: () => void }) {
+export default function CameraCapture({ onCapture, onClose, continuous = false }: { onCapture: (file: File) => void; onClose: () => void; continuous?: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const [phase, setPhase] = useState<Phase>({ kind: 'starting' })
@@ -43,6 +44,8 @@ export default function CameraCapture({ onCapture, onClose }: { onCapture: (file
   const [deviceId, setDeviceId] = useState<string>(() => localStorage.getItem(CAMERA_KEY) ?? '')
   const [activeId, setActiveId] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const [shots, setShots] = useState(0)
+  const [flash, setFlash] = useState(false)
 
   const stop = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop())
@@ -129,6 +132,14 @@ export default function CameraCapture({ onCapture, onClose }: { onCapture: (file
         setPhase({ kind: 'error', message: '写真を作れませんでした。もう一度お試しください。' })
         return
       }
+      if (continuous) {
+        // 同じ秒に何枚撮っても名前が重ならないよう、枚数を付ける
+        onCapture(new File([blob], fileName().replace('.jpg', `-${shots + 1}.jpg`), { type: 'image/jpeg' }))
+        setShots((n) => n + 1)
+        setFlash(true)
+        setTimeout(() => setFlash(false), 180)
+        return
+      }
       video.pause()
       setPhase({ kind: 'confirm', blob, url: URL.createObjectURL(blob) })
     }, 'image/jpeg', 0.92)
@@ -155,7 +166,7 @@ export default function CameraCapture({ onCapture, onClose }: { onCapture: (file
     <div className="modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div className="modal camera-modal" role="dialog" aria-modal="true" aria-labelledby="camera-title">
         <div className="modal-head">
-          <h3 id="camera-title">{phase.kind === 'confirm' ? 'この写真でいいですか？' : 'カメラでレシートを撮影'}</h3>
+          <h3 id="camera-title">{phase.kind === 'confirm' ? 'この写真でいいですか？' : continuous ? '続けて撮影' : 'カメラでレシートを撮影'}</h3>
           <button type="button" className="icon-button" aria-label="閉じる" onClick={onClose}><Icon name="close" size={22} /></button>
         </div>
 
@@ -163,6 +174,8 @@ export default function CameraCapture({ onCapture, onClose }: { onCapture: (file
           {/* video は撮り直しに備えて常に置いておき、確認中は写真を上に重ねる */}
           <video ref={videoRef} playsInline muted aria-label="カメラの映像" hidden={phase.kind === 'error'} />
           {phase.kind === 'confirm' && <img src={phase.url} alt="撮影したレシート" />}
+          {flash && <div className="camera-flash" aria-hidden="true" />}
+          {continuous && shots > 0 && <div className="camera-count" role="status">{shots}枚 送信</div>}
           {phase.kind === 'starting' && <div className="camera-status"><span className="spinner" aria-hidden="true" />カメラを起動しています…</div>}
           {phase.kind === 'error' && (
             <div className="camera-status error" role="alert">
@@ -192,7 +205,9 @@ export default function CameraCapture({ onCapture, onClose }: { onCapture: (file
           </div>
         ) : (
           <>
-            <p className="hint" style={{ textAlign: 'center' }}>レシート全体が枠に入るようにして、明るい場所で撮ってください。</p>
+            <p className="hint" style={{ textAlign: 'center' }}>{continuous
+              ? 'レシートを1枚ずつ置いて「撮影」。撮るたびに受信箱へ送り、AIが読み取ります。'
+              : 'レシート全体が枠に入るようにして、明るい場所で撮ってください。'}</p>
             <div className="row camera-actions">
               {devices.length > 1 && (
                 <select aria-label="使うカメラ" value={activeId || deviceId} onChange={(e) => chooseDevice(e.target.value)}>
@@ -200,6 +215,7 @@ export default function CameraCapture({ onCapture, onClose }: { onCapture: (file
                 </select>
               )}
               <button type="button" className="big shutter" onClick={shoot} disabled={phase.kind !== 'live'}><Icon name="camera" size={22} />撮影</button>
+              {continuous && <button type="button" className="secondary big" onClick={onClose}><Icon name="check" size={20} />{shots > 0 ? `完了（${shots}枚）` : '閉じる'}</button>}
             </div>
           </>
         )}
