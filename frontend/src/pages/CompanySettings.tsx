@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { auth, ROLE_LABEL, type Member, type Role } from '../api'
 import { useToast } from '../components/Toast'
 import { useSession } from '../session'
+import InvoiceIssuerSettings from '../components/InvoiceIssuerSettings'
 
 const ROLE_HELP: Record<Role, string> = {
   ADMIN: '経理作業すべてと、メンバーの追加・権限の変更、会社名の変更ができます',
@@ -115,6 +116,8 @@ export default function CompanySettings() {
           {isAdmin && <button type="submit" disabled={name.trim() === company.name}>変更</button>}
         </div>
       </form>
+
+      <InvoiceIssuerSettings editable={isAdmin || me.user.superAdmin} />
 
       {isAdmin && (
         <>

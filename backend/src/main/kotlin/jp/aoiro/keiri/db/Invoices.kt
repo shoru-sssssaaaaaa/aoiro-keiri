@@ -37,8 +37,12 @@ data class Invoice(
     val updatedAt: String,
 )
 
+/** 会社の設定の「請求書の発行元」。saved が false なら未保存で、issuer は申告者情報から作った下書き */
 @Serializable
-data class SaveInvoiceRequest(val invoice: InvoiceInput, val version: Int? = null, val saveIssuer: Boolean = true)
+data class InvoiceIssuerSettings(val issuer: InvoiceIssuer, val saved: Boolean)
+
+@Serializable
+data class SaveInvoiceRequest(val invoice: InvoiceInput, val version: Int? = null)
 
 /** 売上として記帳する。payment: RECEIVABLE（後日入金＝売掛金）/ BANK（入金済み＝普通預金）/ CASH */
 @Serializable
@@ -69,10 +73,11 @@ class InvoiceRepository(
 
     fun get(id: Long): Invoice? = db.read { load(id) }
 
-    fun create(req: SaveInvoiceRequest): Invoice {
-        val input = req.invoice.normalized().also { it.validate() }
+    /** 請求元は入力を使わず、会社の設定（請求書の発行元）を使う */
+    fun create(req: SaveInvoiceRequest): Invoice = db.tx {
+        val input = req.invoice.copy(issuer = savedIssuer() ?: InvoiceIssuer()).normalized().also { it.validate() }
         val totals = InvoiceCalculator.totals(input)
-        return db.tx {
+        run {
             requireUniqueNumber(input.invoiceNo, null)
             val id = insertReturningId(
                 """insert into invoices (company_id, invoice_no, issue_date, client_name, data, total, billed)
@@ -80,16 +85,21 @@ class InvoiceRepository(
                 companyId, input.invoiceNo, Date.valueOf(input.issueDate), input.clientName,
                 json.encodeToString(InvoiceInput.serializer(), input), totals.total, totals.billed,
             )
-            if (req.saveIssuer) saveIssuerIn(this, input.issuer)
             load(id)!!
         }
     }
 
-    fun update(id: Long, req: SaveInvoiceRequest): Invoice {
-        val input = req.invoice.normalized().also { it.validate() }
+    /**
+     * PDF をまだ作っていない請求書は会社の設定の発行元に合わせる。
+     * PDF を作った請求書は、取引先に渡したものと食い違わないよう、作ったときの発行元のままにする。
+     */
+    fun update(id: Long, req: SaveInvoiceRequest): Invoice = db.tx {
+        val current = load(id) ?: throw NotFoundException("請求書がありません")
+        val issuer = if (current.receiptCount > 0) current.input.issuer else savedIssuer() ?: InvoiceIssuer()
+        val input = req.invoice.copy(issuer = issuer).normalized().also { it.validate() }
         val totals = InvoiceCalculator.totals(input)
         val version = req.version ?: throw IllegalArgumentException("version が必要です")
-        return db.tx {
+        run {
             requireUniqueNumber(input.invoiceNo, id)
             val n = update(
                 """update invoices set invoice_no = ?, issue_date = ?, client_name = ?, data = ?::jsonb, total = ?, billed = ?,
@@ -102,7 +112,6 @@ class InvoiceRepository(
                 if (load(id) == null) throw NotFoundException("請求書がありません")
                 throw ConflictException("ほかの画面で更新されています。読み込み直してください")
             }
-            if (req.saveIssuer) saveIssuerIn(this, input.issuer)
             load(id)!!
         }
     }
@@ -115,8 +124,13 @@ class InvoiceRepository(
     }
 
     /** 画面で確認するための PDF。保存はしない */
-    fun preview(input: InvoiceInput): ByteArray {
-        val normalized = input.normalized().also { it.validate() }
+    /** id があれば、その請求書と同じ発行元で作る（PDF を作った請求書は作ったときの発行元） */
+    fun preview(input: InvoiceInput, id: Long? = null): ByteArray {
+        val issuer = db.read {
+            val existing = id?.let { load(it) ?: throw NotFoundException("請求書がありません") }
+            if (existing != null && existing.receiptCount > 0) existing.input.issuer else savedIssuer() ?: InvoiceIssuer()
+        }
+        val normalized = input.copy(issuer = issuer).normalized().also { it.validate() }
         return InvoicePdf.render(normalized)
     }
 
@@ -129,8 +143,18 @@ class InvoiceRepository(
         try {
             // 同じ請求書の PDF を同時に二重に作らないよう、行をロックしたまま同じトランザクションで証憑を登録する
             db.tx {
-                val inv = lock(id)
-                if (inv.issued) return@tx
+                val locked = lock(id)
+                if (locked.issued) return@tx
+                // 初めて PDF を作るときは、会社の設定の発行元をその時点のもので入れる
+                val issuer = if (locked.receiptCount > 0) locked.input.issuer else savedIssuer() ?: InvoiceIssuer()
+                if (issuer.name.isEmpty()) throw IllegalArgumentException("「会社とメンバー」の「請求書の発行元」を設定してください（正式名称が必要です）")
+                if (locked.input.issuer != issuer) {
+                    update(
+                        "update invoices set data = ?::jsonb, version = version + 1, updated_at = now() where id = ? and company_id = ?",
+                        json.encodeToString(InvoiceInput.serializer(), locked.input.copy(issuer = issuer)), id, companyId,
+                    )
+                }
+                val inv = load(id)!!
                 val (_, key) = receipts.uploadIn(
                     this,
                     filename = fileName(inv.input),
@@ -254,11 +278,19 @@ class InvoiceRepository(
         NextInvoiceNumber(candidate)
     }
 
-    /** 請求元の情報。まだなければ確定申告の申告者情報から下書きを作る */
-    fun issuer(): InvoiceIssuer = db.read {
+    /** 請求書の発行元（会社の設定）。まだ保存していなければ、確定申告の申告者情報から下書きを作る */
+    fun issuer(): InvoiceIssuerSettings = db.read {
+        savedIssuer()?.let { InvoiceIssuerSettings(it, true) } ?: InvoiceIssuerSettings(draftIssuer().normalized(), false)
+    }
+
+    /** 保存済みの発行元。請求書に入れるのはこれだけ（申告者情報からの下書きは、確認して保存されるまで使わない） */
+    private fun Connection.savedIssuer(): InvoiceIssuer? =
         query("select issuer from invoice_profiles where company_id = ?", companyId) {
             json.decodeFromString(InvoiceIssuer.serializer(), it.getString(1))
-        }.singleOrNull() ?: query("select name, phone, address, business_address, refund_account from tax_filers where company_id = ?", companyId) { rs ->
+        }.singleOrNull()
+
+    private fun Connection.draftIssuer(): InvoiceIssuer =
+        query("select name, phone, address, business_address, refund_account from tax_filers where company_id = ?", companyId) { rs ->
             val bank = json.decodeFromString(RefundAccount.serializer(), rs.getString("refund_account"))
             InvoiceIssuer(
                 name = rs.getString("name"),
@@ -270,13 +302,12 @@ class InvoiceRepository(
                 accountNumber = bank.accountNumber,
             )
         }.singleOrNull() ?: InvoiceIssuer()
-    }
 
-    fun saveIssuer(issuer: InvoiceIssuer): InvoiceIssuer {
+    fun saveIssuer(issuer: InvoiceIssuer): InvoiceIssuerSettings {
         val normalized = issuer.normalized()
         normalized.errors().takeIf { it.isNotEmpty() }?.let { throw ValidationException(it) }
         db.tx { saveIssuerIn(this, normalized) }
-        return normalized
+        return InvoiceIssuerSettings(normalized, true)
     }
 
     private fun saveIssuerIn(conn: Connection, issuer: InvoiceIssuer) = with(conn) {

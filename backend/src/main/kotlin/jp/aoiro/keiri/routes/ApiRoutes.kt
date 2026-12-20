@@ -276,11 +276,11 @@ fun Route.apiRoutes(s: Services) {
         get("/next-number") { call.respond(call.company.services.invoices.nextNumber()) }
         // 保存せずに PDF を作って返す（画面での確認用）
         post("/preview") {
-            val pdf = withContext(Dispatchers.IO) { call.company.services.invoices.preview(call.receive<InvoiceInput>()) }
+            val id = call.request.queryParameters["id"]?.toLongOrNull()
+            val input = call.receive<InvoiceInput>()
+            val pdf = withContext(Dispatchers.IO) { call.company.services.invoices.preview(input, id) }
             call.respondBytes(pdf, ContentType.Application.Pdf)
         }
-        get("/issuer") { call.respond(call.company.services.invoices.issuer()) }
-        put("/issuer") { call.respond(call.company.services.invoices.saveIssuer(call.receive())) }
         get("/{id}") { call.respond(call.company.services.invoices.get(call.longParam("id")) ?: throw NotFoundException("請求書がありません")) }
         put("/{id}") { call.respond(call.company.services.invoices.update(call.longParam("id"), call.receive())) }
         delete("/{id}") {
