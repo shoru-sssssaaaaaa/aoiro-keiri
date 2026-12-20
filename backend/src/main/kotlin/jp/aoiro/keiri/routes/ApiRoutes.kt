@@ -224,6 +224,7 @@ fun Route.apiRoutes(s: Services) {
                         amountMin = q["amountMin"]?.toLong(),
                         amountMax = q["amountMax"]?.toLong(),
                         partner = q["partner"],
+                        unlinked = q["unlinked"] == "true",
                     ),
                 ),
             )

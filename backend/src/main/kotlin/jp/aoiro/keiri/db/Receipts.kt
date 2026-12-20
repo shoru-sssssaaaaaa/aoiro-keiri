@@ -57,6 +57,8 @@ data class Receipt(
     val amount: Long?,
     val partner: String?,
     val uploadedAt: String,
+    /** 取引にひも付けられる（未ひも付け、またはひも付け先の仕訳が削除済みで、「経費にしない」にしていない） */
+    val linkable: Boolean = false,
 )
 
 data class ReceiptSearch(
@@ -65,6 +67,8 @@ data class ReceiptSearch(
     val amountMin: Long? = null,
     val amountMax: Long? = null,
     val partner: String? = null,
+    /** 取引にまだひも付いていないものだけ（ひも付け先の仕訳が削除されたものも含む。「経費にしない」にしたものは除く） */
+    val unlinked: Boolean = false,
 )
 
 /**
@@ -128,17 +132,49 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
     /** [uploadIn] の後でトランザクションが失敗したときの後始末 */
     fun discard(key: String) = storage.discard(key)
 
-    /** 仕訳へのひも付けのみ変更可能 */
+    /**
+     * 仕訳へのひも付けのみ変更可能。スマホから写真だけ先に送った証憑は、ここで取引にひも付ける。
+     * 取引日・金額・取引先が空の証憑には仕訳の内容を記録し（電子帳簿保存法の検索要件）、受信箱からは片付ける。
+     */
     fun attach(id: Long, entryId: Long) = db.tx {
-        if (query("select 1 from journal_entries where id = ? and company_id = ?", entryId, companyId) { true }.isEmpty()) {
-            throw NotFoundException("ひも付ける仕訳がありません")
+        val entry = query(
+            """select e.entry_date, e.partner, (select coalesce(sum(amount), 0) from journal_lines l where l.entry_id = e.id and l.side = 'D') as total
+               from journal_entries e where e.id = ? and e.company_id = ? and e.deleted_at is null""",
+            entryId, companyId,
+        ) { Triple(it.getDate(1), it.getString(2), it.getLong(3)) }.singleOrNull() ?: throw NotFoundException("ひも付ける仕訳がありません")
+        val current = query(
+            """select entry_id, exists (select 1 from journal_entries j where j.id = receipts.entry_id and j.deleted_at is null) as live
+               from receipts where id = ? and company_id = ? for update""",
+            id, companyId,
+        ) { it.getLongOrNull("entry_id") to it.getBoolean("live") }.singleOrNull() ?: throw NotFoundException("証憑がありません")
+        val (currentEntry, live) = current
+        if (currentEntry == entryId) return@tx
+        // ほかの取引の証憑を黙って付け替えない（先に向こうの取引を削除する）
+        if (currentEntry != null && live) throw ConflictException("この証憑はほかの取引にひも付いています")
+        val (date, partner, total) = entry
+        if (currentEntry != null) {
+            // 削除された取引の内容が残っているので、新しい取引の内容で書き直す
+            update(
+                "update receipts set entry_id = ?, transaction_date = ?, amount = ?, partner = ? where id = ?",
+                entryId, date, total.takeIf { it > 0 }, partner, id,
+            )
+        } else {
+            // スマホから送っただけの写真。登録時に入れた内容があればそれを残し、空いている項目だけ仕訳から記録する
+            update(
+                """update receipts set entry_id = ?,
+                       transaction_date = coalesce(transaction_date, ?), amount = coalesce(amount, ?), partner = coalesce(partner, ?)
+                   where id = ?""",
+                entryId, date, total.takeIf { it > 0 }, partner, id,
+            )
         }
-        if (update("update receipts set entry_id = ? where id = ? and company_id = ?", entryId, id, companyId) == 0) {
-            throw NotFoundException("証憑がありません")
-        }
+        update(
+            """update receipt_inbox set status = 'DONE', ai_image = null, updated_at = now()
+               where receipt_id = ? and status in ('PENDING', 'ANALYZING', 'READY', 'FAILED')""",
+            id,
+        )
     }
 
-    fun get(id: Long): Receipt? = db.read { query("select * from receipts where id = ? and company_id = ?", id, companyId, map = ::map).singleOrNull() }
+    fun get(id: Long): Receipt? = db.read { query("$SELECT where id = ? and company_id = ?", id, companyId, map = ::map).singleOrNull() }
 
     fun file(id: Long): Pair<Receipt, ByteArray>? {
         val key = db.read { query("select storage_key from receipts where id = ? and company_id = ?", id, companyId) { it.getString(1) }.singleOrNull() }
@@ -155,8 +191,10 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
         s.amountMin?.let { where += "amount >= ?"; params += it }
         s.amountMax?.let { where += "amount <= ?"; params += it }
         s.partner?.takeIf { it.isNotBlank() }?.let { where += "partner ilike ? escape '\\'"; params += "%${escapeLike(it)}%" }
-        val sql = "select * from receipts where " + where.joinToString(" and ") +
-            " order by transaction_date desc nulls last, id desc limit 500"
+        if (s.unlinked) where += LINKABLE
+        // ひも付け待ちは、新しく撮ったものから
+        val order = if (s.unlinked) "id desc" else "transaction_date desc nulls last, id desc"
+        val sql = "$SELECT where " + where.joinToString(" and ") + " order by $order limit 500"
         query(sql, *params.toTypedArray(), map = ::map)
     }
 
@@ -173,5 +211,13 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
         amount = rs.getLongOrNull("amount"),
         partner = rs.getString("partner"),
         uploadedAt = rs.getTimestamp("uploaded_at").toInstant().toString(),
+        linkable = rs.getBoolean("linkable"),
     )
+
+    private companion object {
+        /** ひも付けられる証憑の条件（画面の「ひも付け待ち」と同じ） */
+        const val LINKABLE = """((entry_id is null or exists (select 1 from journal_entries j where j.id = receipts.entry_id and j.deleted_at is not null))
+            and not exists (select 1 from receipt_inbox i where i.receipt_id = receipts.id and i.status = 'DISMISSED'))"""
+        const val SELECT = "select receipts.*, $LINKABLE as linkable from receipts"
+    }
 }

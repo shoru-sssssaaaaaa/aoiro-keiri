@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent, useRef } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, ApiError, today, yen, type Account, type JournalEntry, type ReceiptSuggestion, type TaxCategory } from '../api'
 import { prepareForAi } from '../receiptImage'
 import AmountInput from '../components/AmountInput'
 import Icon from '../components/Icon'
 import CameraCapture from '../components/CameraCapture'
+import ReceiptPicker from '../components/ReceiptPicker'
+import { loadUnlinked, type PickedReceipt } from '../receiptPick'
 import { cameraSupported } from '../camera'
 import { PAYMENTS, LAST_PAYMENT_KEY } from '../payments'
 import { withholdingTaxOn } from '../withholding'
@@ -68,11 +70,18 @@ export default function TransactionForm() {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   // 仕訳は登録済みでレシートだけ失敗したとき、その仕訳に再送信する
-  const [aiEnabled, setAiEnabled] = useState(false)
+  // 読み込むまでは undefined（?receipt= で開いたとき、AI の有無が分かってから写真を選ぶ）
+  const [aiEnabled, setAiEnabled] = useState<boolean>()
   const [ai, setAi] = useState<AiState>({ status: 'idle' })
   const aiRequest = useRef(0)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [pendingReceipt, setPendingReceipt] = useState<{ entryId: number; date: string; amount: number; partner: string }>()
+  // スマホなどから先に送っておいた写真（ひも付け待ちの証憑）を選んだとき
+  const [picked, setPicked] = useState<PickedReceipt>()
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [unlinkedCount, setUnlinkedCount] = useState(0)
+  const [params, setParams] = useSearchParams()
+  const [unlinkedVersion, setUnlinkedVersion] = useState(0)
 
   useEffect(() => {
     const y = new Date().getFullYear()
@@ -213,11 +222,53 @@ export default function TransactionForm() {
 
   const chooseFile = (f: File | null) => {
     setFile(f)
+    if (f) setPicked(undefined)
     aiRequest.current++
     setAi({ status: 'idle' })
     // 証憑だけ再送信する場面では仕訳は登録済みなので読み取らない
     if (f && aiEnabled && kind === 'expense' && !pendingReceipt) void analyze(f)
   }
+
+  // 先に送っておいた写真を選ぶ。受信箱で AI が読み取った結果があれば入れ、なければここで読み取る
+  const pickReceipt = (p: PickedReceipt) => {
+    setPickerOpen(false)
+    setFile(null)
+    setPicked(p)
+    aiRequest.current++
+    setAi({ status: 'idle' })
+    if (kind !== 'expense') return
+    const sg = p.inbox?.suggestion
+    if (sg) {
+      applyLatest.current(sg)
+    } else if (aiEnabled && !/hei[cf]$/.test(p.receipt.contentType)) {
+      // 読み込み中に別の写真を選んだ・外したら、この結果は使わない
+      const id = aiRequest.current
+      setAi({ status: 'loading' })
+      void fetch(api.receiptFileUrl(p.receipt.id), { credentials: 'same-origin' })
+        .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('写真を読み込めませんでした'))))
+        .then((b) => { if (id === aiRequest.current) return analyze(new File([b], p.receipt.originalFilename, { type: p.receipt.contentType })) })
+        .catch((err) => { if (id === aiRequest.current) setAi({ status: 'error', message: err instanceof Error ? err.message : String(err) }) })
+    }
+  }
+
+  // ひも付け待ちの写真の枚数。?receipt=ID で開いたら、その写真を選んだ状態にする（証憑一覧の「取引を作る」から）
+  const receiptParam = Number(params.get('receipt')) || undefined
+  const accountsReady = targetAccounts.length > 0 && aiEnabled !== undefined
+  useEffect(() => {
+    let cancelled = false
+    loadUnlinked().then((list) => {
+      if (cancelled) return
+      setUnlinkedCount(list.length)
+      if (receiptParam && accountsReady) {
+        const p = list.find((x) => x.receipt.id === receiptParam)
+        if (p) pickReceipt(p)
+        setParams({}, { replace: true })
+      }
+    }, () => undefined)
+    return () => { cancelled = true }
+    // pickReceipt は描画ごとに変わるが、読み込み直すのは枚数が変わりうるときだけ
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unlinkedVersion, receiptParam, accountsReady])
 
   const resetForm = () => {
     setAmount('')
@@ -231,6 +282,8 @@ export default function TransactionForm() {
     setWithholding('')
     setWithholdingEdited(false)
     setFile(null)
+    setPicked(undefined)
+    setUnlinkedVersion((v) => v + 1)
     aiRequest.current++
     setAi({ status: 'idle' })
     setDetailsOpen(false)
@@ -306,7 +359,29 @@ export default function TransactionForm() {
               ...(withholdingValue > 0 && withholdingAccount ? [{ side: 'D' as const, accountId: withholdingAccount.id, amount: withholdingValue }] : []),
               { side: 'C' as const, accountId, amount: amountValue, taxCode },
             ]
-      const entry = await api.createEntry({ entryDate: date, description, partner, partnerInvoiceNo: invoiceNo.trim() || undefined, lines })
+      const input = { entryDate: date, description, partner, partnerInvoiceNo: invoiceNo.trim() || undefined, lines }
+      let entry: JournalEntry
+      let undo: () => Promise<unknown>
+      const inboxItem = picked?.inbox
+      let linked = !!picked
+      if (inboxItem) {
+        // 受信箱の写真は、仕訳の作成とひも付けを一度に行う（取り消すと受信箱に戻る）
+        const res = await api.inboxPost(inboxItem.id, input)
+        entry = res.entry
+        undo = () => api.inboxUndo(inboxItem.id, res.entry.version)
+      } else {
+        const created = await api.createEntry(input)
+        entry = created
+        undo = () => api.deleteEntry(created.id, created.version)
+        if (picked) {
+          try {
+            await api.attachReceipt(picked.receipt.id, created.id)
+          } catch (err) {
+            linked = false
+            toast('error', `取引は登録しましたが、写真のひも付けに失敗しました。仕訳の画面から添付してください。${errorText(err)}`)
+          }
+        }
+      }
       if (kind === 'expense') localStorage.setItem(LAST_PAYMENT_KEY, paymentCode)
       setHistory((h) => [...h, entry])
       if (file) {
@@ -319,12 +394,15 @@ export default function TransactionForm() {
         }
       }
       const name = description.trim() || accounts.find((a) => a.id === accountId)?.name || ''
-      toast('success', `${name} ${yen(amountValue)} を登録しました${file ? '（証憑あり）' : ''}`, {
+      const withPicked = linked
+      toast('success', `${name} ${yen(amountValue)} を登録しました${file || withPicked ? '（証憑あり）' : ''}`, {
         label: '取り消す',
-        run: () => api.deleteEntry(entry.id, entry.version)
+        run: () => undo()
           .then(() => {
             setHistory((h) => h.filter((x) => x.id !== entry.id))
-            toast('info', file ? '登録を取り消しました（レシートは電子帳簿保存のため証憑一覧に残ります）' : '登録を取り消しました（削除の履歴は残ります）')
+            setUnlinkedVersion((v) => v + 1)
+            toast('info', withPicked ? '登録を取り消しました（写真はひも付け待ちに戻りました）'
+              : file ? '登録を取り消しました（レシートは電子帳簿保存のため証憑一覧に残ります）' : '登録を取り消しました（削除の履歴は残ります）')
           })
           .catch((err) => toast('error', errorText(err))),
       })
@@ -356,7 +434,15 @@ export default function TransactionForm() {
 
       <div className="entry-layout">
         <div className="card">
-          {file ? (
+          {picked && !file ? (
+            <div className="capture-preview">
+              {picked.receipt.contentType.startsWith('image/') && !/hei[cf]$/.test(picked.receipt.contentType)
+                ? <img src={api.receiptFileUrl(picked.receipt.id)} alt="選んだレシート" />
+                : <div className="pdf"><Icon name="doc" size={32} /><div>{picked.receipt.originalFilename}</div></div>}
+              <span className="picked-badge"><Icon name="clip" size={14} />アップロード済みの写真</span>
+              <button type="button" className="remove" aria-label="写真を外す" onClick={() => { setPicked(undefined); aiRequest.current++; setAi({ status: 'idle' }) }}><Icon name="close" size={18} /></button>
+            </div>
+          ) : file ? (
             <div className="capture-preview">
               {previewUrl ? <img src={previewUrl} alt="レシートのプレビュー" /> : <div className="pdf"><Icon name="doc" size={32} /><div>{file.name}</div></div>}
               <button type="button" className="remove" aria-label="ファイルを外す" onClick={() => chooseFile(null)}><Icon name="close" size={18} /></button>
@@ -369,7 +455,13 @@ export default function TransactionForm() {
               <input type="file" accept="image/*,application/pdf" capture="environment" onChange={(e) => chooseFile(e.target.files?.[0] ?? null)} />
             </label>
           )}
-          {!file && cameraSupported() && (
+          {!file && !picked && unlinkedCount > 0 && !pendingReceipt && (
+            <button type="button" className="secondary block picker-open" onClick={() => setPickerOpen(true)}>
+              <Icon name="images" size={18} />アップロード済みの写真から選ぶ（{unlinkedCount}枚）
+            </button>
+          )}
+          {pickerOpen && <ReceiptPicker onPick={pickReceipt} onClose={() => setPickerOpen(false)} />}
+          {!file && !picked && cameraSupported() && (
             <button type="button" className="secondary block camera-open" onClick={() => setCameraOpen(true)}>
               <Icon name="camera" size={18} />パソコンのカメラで撮影
             </button>

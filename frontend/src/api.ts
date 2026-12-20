@@ -58,6 +58,8 @@ export interface Receipt {
   amount: number | null
   partner: string | null
   uploadedAt: string
+  /** 取引にひも付けられる（未ひも付け、またはひも付け先が削除済み。「経費にしない」は除く） */
+  linkable: boolean
 }
 
 /** 撮るだけ受信箱。PENDING/ANALYZING は AI が読み取り中、READY は確認待ち、FAILED は読み取り失敗（手で入力できる） */
@@ -618,6 +620,9 @@ export const api = {
     return cr<Receipt>('/receipts', { method: 'POST', body: form })
   },
   receiptFileUrl: (id: number) => `/api${companyPath(`/receipts/${id}/file`)}`,
+  /** 取引にまだひも付いていない証憑（スマホから写真だけ送ったものなど） */
+  unlinkedReceipts: () => cr<Receipt[]>('/receipts?unlinked=true'),
+  attachReceipt: (id: number, entryId: number) => cr<void>(`/receipts/${id}/entry`, json('PUT', { entryId })),
   inbox: () => cr<InboxItem[]>('/inbox'),
   /** 原本は証憑としてそのまま保存し、aiImage（縮小した JPEG）を AI に読ませる */
   inboxUpload: (file: File, aiImage?: Blob) => {

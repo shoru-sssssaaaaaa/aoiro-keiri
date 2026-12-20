@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, ApiError, today, yen, type Account, type HistoryItem, type JournalEntry, type Side, type TaxCategory } from '../api'
 import { Term } from '../components/Term'
+import Icon from '../components/Icon'
+import ReceiptPicker from '../components/ReceiptPicker'
+import type { PickedReceipt } from '../receiptPick'
 
 interface LineState {
   side: Side
@@ -31,6 +34,7 @@ export default function JournalEditor() {
   const [lines, setLines] = useState<LineState[]>([emptyLine('D'), emptyLine('C')])
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -149,9 +153,15 @@ export default function JournalEditor() {
         {message && <p className="error">{message}</p>}
       </form>
 
-      {entry && entry.receiptIds.length > 0 && (
+      {entry && (entry.receiptIds.length > 0 || !entry.deleted) && (
         <div className="card">
-          <h2><Term name="証憑" /></h2>
+          <div className="card-head">
+            <h2><Term name="証憑" /></h2>
+            {!entry.deleted && (
+              <button type="button" className="secondary" onClick={() => setPickerOpen(true)}><Icon name="images" size={18} />アップロード済みの写真を添付</button>
+            )}
+          </div>
+          {entry.receiptIds.length === 0 && <p className="hint">まだ証憑がありません。スマホから送っておいた写真を選んで添付できます。</p>}
           <div className="grid">
             {entry.receiptIds.map((rid) => (
               <a key={rid} className="receipt" href={api.receiptFileUrl(rid)} target="_blank" rel="noreferrer">
@@ -161,6 +171,13 @@ export default function JournalEditor() {
           </div>
         </div>
       )}
+      {pickerOpen && entry && <ReceiptPicker onClose={() => setPickerOpen(false)} onPick={(p: PickedReceipt) => {
+        setPickerOpen(false)
+        api.attachReceipt(p.receipt.id, entry.id)
+          .then(() => api.getEntry(entry.id))
+          .then((e) => { setEntry(e); setMessage('') })
+          .catch((err) => setMessage(err instanceof ApiError ? err.errors.join('\n') : String(err)))
+      }} />}
 
       {history.length > 0 && (
         <div className="card">

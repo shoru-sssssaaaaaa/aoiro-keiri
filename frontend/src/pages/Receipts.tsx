@@ -6,8 +6,9 @@ import EmptyState from '../components/EmptyState'
 import Icon from '../components/Icon'
 import { useToast } from '../components/Toast'
 import { Term } from '../components/Term'
+import { ReceiptThumb } from '../components/ReceiptPicker'
 
-const EMPTY = { dateFrom: '', dateTo: '', amountMin: '', amountMax: '', partner: '' }
+const EMPTY = { dateFrom: '', dateTo: '', amountMin: '', amountMax: '', partner: '', unlinked: '' }
 
 /** 電子帳簿保存法の検索要件（取引年月日・金額・取引先）に沿った証憑検索 */
 export default function Receipts() {
@@ -48,6 +49,9 @@ export default function Receipts() {
         </div>
         <div className="row" style={{ marginTop: '0.75rem' }}>
           <button type="submit"><Icon name="search" size={18} />検索</button>
+          <button type="button" className={`chip ${q.unlinked ? 'active' : ''}`} aria-pressed={!!q.unlinked} onClick={() => { const next = { ...q, unlinked: q.unlinked ? '' : 'true' }; setQ(next); search(next) }}>
+            ひも付け待ちだけ
+          </button>
           {filtering && <button type="button" className="secondary" onClick={() => { setQ(EMPTY); search(EMPTY) }}>クリア</button>}
           {items && <span className="hint" style={{ margin: 0 }}>{items.length} 件{items.length === 500 ? '（最大500件まで表示）' : ''}</span>}
         </div>
@@ -56,21 +60,25 @@ export default function Receipts() {
       {items && items.length === 0 ? (
         <div className="card">
           <EmptyState icon="receipt" title={filtering ? '条件に合う証憑はありません' : 'まだ証憑がありません'}>
-            {filtering ? '条件を変えて検索してください。' : '取引登録の画面でレシートを撮影すると、ここに保存されます。'}
+            {q.unlinked && !Object.entries(q).some(([k, v]) => k !== 'unlinked' && v !== '') ? 'すべての写真が取引にひも付いています。'
+              : filtering ? '条件を変えて検索してください。' : '取引登録や受信箱でレシートを撮影すると、ここに保存されます。'}
           </EmptyState>
         </div>
       ) : (
         <div className="grid">
           {items?.map((r) => (
-            <a key={r.id} className="receipt" href={api.receiptFileUrl(r.id)} target="_blank" rel="noreferrer">
-              {r.contentType.startsWith('image/')
-                ? <img src={api.receiptFileUrl(r.id)} alt={`${r.partner ?? ''} ${r.transactionDate ?? ''} のレシート`} loading="lazy" />
-                : <div className="pdf"><Icon name="doc" size={32} /></div>}
+            <div key={r.id} className="receipt">
+              <a href={api.receiptFileUrl(r.id)} target="_blank" rel="noreferrer" aria-label={`${r.partner ?? ''} ${r.transactionDate ?? ''} のレシートを開く`}>
+                <ReceiptThumb receipt={r} />
+              </a>
               <div className="meta">
                 <strong>{r.amount != null ? yen(r.amount) : '金額なし'}</strong>
                 <span>{r.transactionDate?.replaceAll('-', '/') ?? '日付なし'}{r.partner ? ` ・ ${r.partner}` : ''}</span>
+                {r.linkable && (
+                  <div><span className="badge warn">ひも付け待ち</span> <Link to={`/new?receipt=${r.id}`}>取引を作る</Link></div>
+                )}
               </div>
-            </a>
+            </div>
           ))}
         </div>
       )}

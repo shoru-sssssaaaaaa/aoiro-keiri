@@ -637,3 +637,12 @@ button.small, a.button.small { min-height: 32px; padding: 0.25rem 0.75rem; font-
   .invoice-totals { align-self: stretch; }
   .invoice-actions button.big { flex: 1; }
 }
+
+/* ===== アップロード済みの写真から選ぶ ===== */
+button.picker-item { display: block; width: 100%; padding: 0; min-height: 0; background: var(--surface); color: inherit; text-align: left; font-weight: inherit; border-radius: var(--radius); box-shadow: var(--shadow); }
+button.picker-item:hover { background: var(--surface); }
+.picker-item .pdf small, .receipt .pdf small { display: block; font-size: 0.7rem; word-break: break-all; padding: 0 0.4rem; }
+.picker-grid { margin-top: 0.75rem; }
+.receipt .badge { margin: 0.3rem 0 0; }
+.picker-open { margin-top: 0.75rem; }
+.picked-badge { position: absolute; left: 0.5rem; top: 0.5rem; display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.15rem 0.6rem; border-radius: 999px; background: rgb(0 0 0 / 0.55); color: #fff; font-size: 0.75rem; font-weight: 700; }
