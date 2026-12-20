@@ -316,6 +316,127 @@ class ApiIntegrationTest {
         }
     }
 
+    /** 撮るだけ受信箱: 送ったレシートを裏で読み取り、OK で仕訳と証憑のひも付けを一度に行う */
+    @Test
+    fun receiptInbox() {
+        val inbox = "/api/companies/1/inbox"
+        suspend fun upload(bytes: ByteArray, aiImage: ByteArray? = null): JsonObject {
+            val res = http.submitFormWithBinaryData(inbox, formData {
+                append("file", bytes, Headers.build {
+                    append(HttpHeaders.ContentType, "image/heic")
+                    append(HttpHeaders.ContentDisposition, "filename=IMG_0001.heic")
+                })
+                if (aiImage != null) append("aiImage", aiImage, Headers.build {
+                    append(HttpHeaders.ContentType, "image/jpeg")
+                    append(HttpHeaders.ContentDisposition, "filename=receipt.jpg")
+                })
+            })
+            assertEquals(HttpStatusCode.Created, res.status, res.bodyAsText())
+            return Json.parseToJsonElement(res.bodyAsText()).jsonObject
+        }
+        suspend fun waitFor(id: Long, vararg statuses: String): JsonObject {
+            repeat(100) {
+                val item = get(inbox).jsonArray.map { it.jsonObject }.firstOrNull { it.long("id") == id }
+                if (item != null && item.getValue("status").jsonPrimitive.content in statuses) return item
+                kotlinx.coroutines.delay(50)
+            }
+            error("受信箱 $id が ${statuses.toList()} になりません")
+        }
+
+        // AI なし: 届いたらすぐ確認待ち。やり直しは使えない
+        app {
+            val item = upload(byteArrayOf(9, 9, 9))
+            assertEquals("READY", item.getValue("status").jsonPrimitive.content)
+            assertEquals(JsonNull, item.getValue("suggestion"))
+            send(HttpMethod.Post, "$inbox/${item.long("id")}/retry", "", HttpStatusCode.ServiceUnavailable)
+            send(HttpMethod.Post, "$inbox/${item.long("id")}/dismiss", "", HttpStatusCode.OK)
+        }
+
+        val analyzed = mutableListOf<Pair<List<Byte>, String>>()
+        val fake = object : ReceiptAnalyzer {
+            override val model = "fake"
+            override fun analyze(bytes: ByteArray, contentType: String, accounts: List<AccountChoice>, today: LocalDate): ReceiptSuggestion {
+                synchronized(analyzed) { analyzed += bytes.toList() to contentType }
+                val raw = if (bytes[0] == 0.toByte()) RawReceipt(is_receipt = false)
+                else RawReceipt(transaction_date = "2026-11-18", total_amount = 1100, partner = "文具店", account_code = "510", description = "ペン")
+                return ReceiptSuggestionNormalizer.normalize(raw, accounts, today)
+            }
+        }
+        app(fake) {
+            val accounts = get("/api/companies/1/accounts").jsonArray.associate { it.obj.getValue("code").jsonPrimitive.content to it.obj.getValue("id").jsonPrimitive.int }
+            // 原本（HEIC）は証憑として保存し、AI には縮小した JPEG を読ませる
+            val id = upload(byteArrayOf(1, 2, 3), aiImage = byteArrayOf(5, 6)).long("id")
+            val ready = waitFor(id, "READY")
+            assertEquals(listOf(5.toByte(), 6.toByte()) to "image/jpeg", synchronized(analyzed) { analyzed.single() })
+            val sg = ready.getValue("suggestion").jsonObject
+            assertEquals(1100, sg.getValue("totalAmount").jsonPrimitive.long)
+            assertEquals("510", sg.getValue("accountCode").jsonPrimitive.content)
+
+            val entry = """{"entry":{"entryDate":"2026-11-18","description":"ペン","partner":"文具店","kind":"OPENING","lines":[
+                {"side":"D","accountId":${accounts.getValue("510")},"amount":1100,"taxCode":"PURCH10"},
+                {"side":"C","accountId":${accounts.getValue("290")},"amount":1100}]}}"""
+            val posted = send(HttpMethod.Post, "$inbox/$id/post", entry, HttpStatusCode.OK)!!.jsonObject
+            assertEquals("DONE", posted.getValue("item").jsonObject.getValue("status").jsonPrimitive.content)
+            val entryObj = posted.getValue("entry").jsonObject
+            // 受信箱からは通常の取引としてだけ登録できる
+            assertEquals("NORMAL", entryObj.getValue("kind").jsonPrimitive.content)
+            val receiptId = ready.long("receiptId")
+            assertEquals(listOf(receiptId), entryObj.getValue("receiptIds").jsonArray.map { it.jsonPrimitive.long })
+            // 証憑にも取引日・金額・取引先が入り、検索できる
+            val receipt = get("/api/companies/1/receipts?partner=文具").jsonArray.single().jsonObject
+            assertEquals("2026-11-18", receipt.getValue("transactionDate").jsonPrimitive.content)
+            assertEquals(1100, receipt.long("amount"))
+            assertEquals(true, get(inbox).jsonArray.isEmpty())
+            send(HttpMethod.Post, "$inbox/$id/post", entry, HttpStatusCode.Conflict)
+            send(HttpMethod.Post, "$inbox/$id/dismiss", "", HttpStatusCode.Conflict)
+
+            // 取り消すと仕訳は削除され、受信箱に戻る
+            send(HttpMethod.Post, "$inbox/$id/undo", """{"version":${entryObj.long("version")}}""", HttpStatusCode.OK)
+            assertEquals("READY", get(inbox).jsonArray.single().jsonObject.getValue("status").jsonPrimitive.content)
+            assertEquals(JsonNull, get("/api/companies/1/receipts/$receiptId").jsonObject.getValue("entryId"))
+            assertEquals(0, get("/api/companies/1/reports/profit-and-loss?year=2026").long("totalExpenses"))
+
+            // AI が読めない形式（HEIC の原本だけ）は、手入力できるように「失敗」にする
+            val heic = upload(byteArrayOf(8))
+            assertEquals("この形式はAIで読み取れません。内容を手で入力してください", waitFor(heic.long("id"), "FAILED").getValue("error").jsonPrimitive.content)
+            send(HttpMethod.Post, "$inbox/${heic.long("id")}/dismiss", "", HttpStatusCode.OK)
+
+            // レシートでない写真は「失敗」になり、手入力するか「経費にしない」を選べる
+            val bad = upload(byteArrayOf(7), aiImage = byteArrayOf(0, 1))
+            val failed = waitFor(bad.long("id"), "FAILED")
+            assertEquals("レシートや領収書として読み取れませんでした", failed.getValue("error").jsonPrimitive.content)
+            send(HttpMethod.Post, "$inbox/${bad.long("id")}/retry", "", HttpStatusCode.OK)
+            waitFor(bad.long("id"), "FAILED")
+            send(HttpMethod.Post, "$inbox/${bad.long("id")}/dismiss", "", HttpStatusCode.OK)
+            assertEquals(listOf(id), get(inbox).jsonArray.map { it.jsonObject.long("id") })
+            // 証憑は消えずに残る（電子帳簿保存法）
+            assertEquals(4, get("/api/companies/1/receipts").jsonArray.size)
+            // 登録後に証憑を別の仕訳へひも付け直しても、取り消しで消えるのは「OK」で作った仕訳だけ
+            val again = send(HttpMethod.Post, "$inbox/$id/post", entry, HttpStatusCode.OK)!!.jsonObject.getValue("entry").jsonObject
+            val other = send(HttpMethod.Post, "/api/companies/1/journal-entries", entry.substringAfter("{\"entry\":").dropLast(1), HttpStatusCode.Created)!!.long("id")
+            send(HttpMethod.Put, "/api/companies/1/receipts/$receiptId/entry", """{"entryId":$other}""", HttpStatusCode.NoContent)
+            send(HttpMethod.Post, "$inbox/$id/undo", """{"version":${again.long("version")}}""", HttpStatusCode.OK)
+            assertEquals(false, get("/api/companies/1/journal-entries/$other").jsonObject.getValue("deleted").jsonPrimitive.boolean)
+            assertEquals(true, get("/api/companies/1/journal-entries/${again.long("id")}").jsonObject.getValue("deleted").jsonPrimitive.boolean)
+            assertEquals(other, get("/api/companies/1/receipts/$receiptId").long("entryId"))
+
+            // 種類が octet-stream で届いた HEIC も、拡張子から判定して保存する
+            val octet = http.submitFormWithBinaryData(inbox, formData {
+                append("file", byteArrayOf(4, 4), Headers.build {
+                    append(HttpHeaders.ContentType, "application/octet-stream")
+                    append(HttpHeaders.ContentDisposition, "filename=IMG_0002.HEIC")
+                })
+            })
+            assertEquals(HttpStatusCode.Created, octet.status, octet.bodyAsText())
+            assertEquals("image/heic", Json.parseToJsonElement(octet.bodyAsText()).jsonObject.getValue("contentType").jsonPrimitive.content)
+
+            // 別の会社からは見えない
+            val company2 = send(HttpMethod.Post, "/api/admin/companies", """{"name":"副業"}""", HttpStatusCode.Created)!!.obj.getValue("id").jsonPrimitive.int
+            assertEquals(true, get("/api/companies/$company2/inbox").jsonArray.isEmpty())
+            send(HttpMethod.Post, "/api/companies/$company2/inbox/$id/post", entry, HttpStatusCode.NotFound)
+        }
+    }
+
     /** 按分ルール: 同じ科目でもキーワードで割合を分けられ、仕訳の貸方にルール名が残る */
     @Test
     fun householdRulesByKeyword() = app {

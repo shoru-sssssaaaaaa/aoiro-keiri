@@ -7,8 +7,10 @@ import './index.css'
 import App from './App.tsx'
 import { SessionProvider } from './session'
 import { initTheme } from './theme'
+import { initPwa } from './pwa'
 
 initTheme()
+initPwa()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

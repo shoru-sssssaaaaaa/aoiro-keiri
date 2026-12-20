@@ -1,6 +1,8 @@
 package jp.aoiro.keiri
 
+import jp.aoiro.keiri.ai.AccountChoice
 import jp.aoiro.keiri.ai.AiFailedException
+import jp.aoiro.keiri.ai.InboxWorker
 import jp.aoiro.keiri.ai.AiUnavailableException
 import jp.aoiro.keiri.ai.ClaudePreviousReturnAnalyzer
 import jp.aoiro.keiri.ai.ClaudeReceiptAnalyzer
@@ -42,8 +44,21 @@ class Services(
     val users = UserRepository(db)
     val companies = CompanyRepository(db, users)
 
+    /** AI に選ばせる経費の科目（事業主貸などは除く） */
+    fun expenseChoices(): List<AccountChoice> = accounts.list()
+        .filter { it.active && it.category == "EXPENSE" && it.code != "511" }
+        .map { AccountChoice(it.code, it.name) }
+
+    /** 受信箱のレシートを裏で読み取る。AI が無効なら null（受信箱は手入力で使える） */
+    val inboxWorker: InboxWorker? = receiptAnalyzer?.let { InboxWorker(db, storage, it, ::expenseChoices) }
+
     /** 1つの会社の帳簿だけを扱うリポジトリ群。すべての読み書きに company_id の条件が付く */
     fun forCompany(companyId: Int) = CompanyServices(db, storage, companyId)
+
+    /** AI が無効なときに、読み取り待ち・読み取り中のまま残った受信箱を確認待ちにする */
+    fun releaseInboxWithoutAi() {
+        db.tx { update("update receipt_inbox set status = 'READY', updated_at = now() where status in ('PENDING', 'ANALYZING')") }
+    }
 
     /** 最初の起動時（ユーザーが1人もいないとき）に、APP_USERNAME / APP_PASSWORD でシステム管理者を作る */
     fun bootstrap(config: AppConfig, log: org.slf4j.Logger) {
@@ -72,6 +87,7 @@ class CompanyServices(db: Database, storage: FileStorage, val companyId: Int) {
     val imports = ImportRepository(db, journals, companyId)
     val household = HouseholdRepository(db, journals, companyId)
     val statements = StatementRepository(db, reports, fixedAssets, journals, household, companyId)
+    val inbox = InboxRepository(db, receipts, journals, companyId)
 }
 
 /**
@@ -148,6 +164,14 @@ fun Application.module(services: Services, config: AppConfig) {
     // 他のサイトからの書き込み（CSRF）を防ぐ。Cookie の SameSite=Strict に加え、画面からの呼び出しにだけ付くヘッダーを確認する
     install(CsrfHeaderCheck)
     services.bootstrap(config, environment.log)
+    val worker = services.inboxWorker
+    if (worker != null) {
+        worker.start()
+        monitor.subscribe(ApplicationStopped) { worker.close() }
+    } else {
+        // AI を止めたときは、読み取り待ちのものを手入力できるようにする
+        services.releaseInboxWithoutAi()
+    }
     routing {
         get("/health") { call.respondText("ok") }
         route("/api") {

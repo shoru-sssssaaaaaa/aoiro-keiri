@@ -60,6 +60,21 @@ export interface Receipt {
   uploadedAt: string
 }
 
+/** 撮るだけ受信箱。PENDING/ANALYZING は AI が読み取り中、READY は確認待ち、FAILED は読み取り失敗（手で入力できる） */
+export type InboxStatus = 'PENDING' | 'ANALYZING' | 'READY' | 'FAILED' | 'DONE' | 'DISMISSED'
+
+export interface InboxItem {
+  id: number
+  receiptId: number
+  status: InboxStatus
+  suggestion: ReceiptSuggestion | null
+  error: string | null
+  contentType: string
+  originalFilename: string
+  createdAt: string
+  entryId: number | null
+}
+
 export interface TrialBalanceRow {
   accountId: number
   code: string
@@ -391,6 +406,19 @@ export const api = {
     return cr<Receipt>('/receipts', { method: 'POST', body: form })
   },
   receiptFileUrl: (id: number) => `/api${companyPath(`/receipts/${id}/file`)}`,
+  inbox: () => cr<InboxItem[]>('/inbox'),
+  /** 原本は証憑としてそのまま保存し、aiImage（縮小した JPEG）を AI に読ませる */
+  inboxUpload: (file: File, aiImage?: Blob) => {
+    const form = new FormData()
+    form.append('file', file, file.name)
+    if (aiImage) form.append('aiImage', aiImage, 'receipt.jpg')
+    return cr<InboxItem>('/inbox', { method: 'POST', body: form })
+  },
+  inboxPost: (id: number, entry: JournalEntryInput) =>
+    cr<{ item: InboxItem; entry: JournalEntry }>(`/inbox/${id}/post`, json('POST', { entry })),
+  inboxUndo: (id: number, version: number) => cr<InboxItem>(`/inbox/${id}/undo`, json('POST', { version })),
+  inboxDismiss: (id: number) => cr<InboxItem>(`/inbox/${id}/dismiss`, { method: 'POST' }),
+  inboxRetry: (id: number) => cr<InboxItem>(`/inbox/${id}/retry`, { method: 'POST' }),
 
   profitAndLoss: (year: number) => cr<ProfitAndLoss>(`/reports/profit-and-loss?year=${year}`),
   trialBalance: (year: number) => cr<TrialBalanceRow[]>(`/reports/trial-balance?year=${year}`),

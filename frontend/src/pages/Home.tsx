@@ -25,6 +25,7 @@ export default function Home() {
   const [tax, setTax] = useState<ConsumptionTaxResult>()
   const [assetCount, setAssetCount] = useState(0)
   const [ruleCount, setRuleCount] = useState(0)
+  const [inboxCount, setInboxCount] = useState(0)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -39,6 +40,8 @@ export default function Home() {
         setRuleCount(h.length)
       })
       .catch((err) => !cancelled && setError(err.message))
+    // 受信箱は読めなくてもホームは出す
+    api.inbox().then((l) => !cancelled && setInboxCount(l.length), () => undefined)
     return () => { cancelled = true }
   }, [year])
 
@@ -68,6 +71,7 @@ export default function Home() {
 
   const usesHousehold = ruleCount > 0
   const todos: Todo[] = [
+    ...(inboxCount > 0 ? [{ done: false, title: '受信箱のレシートを確認', detail: `${inboxCount} 件が「OK」待ちです`, to: '/inbox' }] : []),
     { done: stats.kinds.has('OPENING'), title: `${year}年の期首残高`, detail: stats.kinds.has('OPENING') ? '設定済み' : '1月1日時点の預金などを入力（前年から繰越もできます）', to: `/closing?year=${year}` },
     { done: stats.missingReceipts === 0, title: 'レシート・請求書の添付', detail: stats.missingReceipts ? `証憑のない経費が ${stats.missingReceipts} 件あります` : 'すべての経費に証憑があります', to: `/journal?filter=no-receipt&year=${year}` },
     ...(assetCount > 0 ? [{ done: stats.kinds.has('DEPRECIATION'), title: '減価償却の仕訳', detail: stats.kinds.has('DEPRECIATION') ? '作成済み' : '年末に固定資産の償却費を計上', to: `/closing?year=${year}` }] : []),
@@ -87,7 +91,8 @@ export default function Home() {
         </div>
         <div className="row">
           <Link className="button secondary" to="/import"><Icon name="upload" size={18} />明細取込</Link>
-          <Link className="button" to="/new"><Icon name="plus" size={18} />取引を登録</Link>
+          <Link className="button secondary" to="/new"><Icon name="plus" size={18} />取引を登録</Link>
+          <Link className="button" to="/inbox"><Icon name="camera" size={18} />レシートを撮る</Link>
         </div>
       </div>
 
