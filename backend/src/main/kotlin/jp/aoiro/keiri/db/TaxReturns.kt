@@ -26,12 +26,24 @@ data class RefundAccount(
     val isEmpty get() = bankName.isEmpty() && accountNumber.isEmpty() && !isYucho
 
     fun normalized() = copy(
-        bankName = bankName.trim().removeSuffix("銀行").trim(),
-        branchName = branchName.trim().removeSuffix("支店").removeSuffix("本店").trim(),
+        bankName = stripSuffix(bankName, BANK_SUFFIXES[bankKind].orEmpty()),
+        branchName = stripSuffix(branchName, BRANCH_SUFFIXES[branchKind].orEmpty()),
         accountNumber = accountNumber.filter { it.isDigit() },
         yuchoSymbol = yuchoSymbol.filter { it.isDigit() },
         yuchoNumber = yuchoNumber.filter { it.isDigit() },
     )
+
+    companion object {
+        /** 種類で表す部分は名前から外す（「本店」だけのように外すと空になるときはそのまま） */
+        private val BANK_SUFFIXES = mapOf(1 to listOf("銀行"), 2 to listOf("信用金庫", "金庫"), 3 to listOf("信用組合", "組合"), 4 to listOf("農業協同組合", "農協"), 5 to listOf("漁業協同組合", "漁協"))
+        private val BRANCH_SUFFIXES = mapOf(1 to listOf("本店"), 2 to listOf("支店"), 3 to listOf("本所"), 4 to listOf("支所"), 5 to listOf("出張所"))
+
+        private fun stripSuffix(name: String, suffixes: List<String>): String {
+            val t = name.trim()
+            val suffix = suffixes.firstOrNull { t.endsWith(it) && t.length > it.length } ?: return t
+            return t.removeSuffix(suffix).trim()
+        }
+    }
 
     fun errors(): List<String> = buildList {
         if (isEmpty) return@buildList
@@ -217,7 +229,7 @@ class TaxReturnRepository(
 
     /**
      * 第二表「所得の内訳」: 源泉所得税（192）を記帳した取引先ごとに、その年の売上と源泉徴収税額を集計する。
-     * 売上は入金時に源泉を記帳する場合もあるので、同じ取引先の年間の売上（401）を合計する。
+     * 売上は入金時に源泉を記帳する場合もあるので、同じ取引先の年間の収入（売上・雑収入など収益の科目）を合計する。
      */
     fun withholding(year: Int): List<WithholdingRow> = db.read {
         val from = Date.valueOf(LocalDate.of(year, 1, 1))
@@ -238,7 +250,7 @@ class TaxReturnRepository(
                from journal_lines l
                join journal_entries e on e.id = l.entry_id
                join accounts a on a.id = l.account_id
-               where e.company_id = ? and e.deleted_at is null and e.entry_date between ? and ? and a.code = '401'
+               where e.company_id = ? and e.deleted_at is null and e.entry_date between ? and ? and a.category = 'REVENUE'
                group by 1""",
             companyId, from, to,
         ) { it.getString(1) to it.getLong(2) }.toMap()
@@ -290,13 +302,13 @@ class TaxReturnRepository(
         val balanced = bs.totalAssetsClosing == bs.totalLiabilitiesAndCapitalClosing && bs.totalAssetsOpening == bs.totalLiabilitiesAndCapitalOpening
         add(
             if (balanced) ReturnCheck(CheckLevel.OK, "貸借対照表の左右が一致しています")
-            else ReturnCheck(CheckLevel.ERROR, "貸借対照表の左右が一致しません", "期首残高を確かめてください", "/opening"),
+            else ReturnCheck(CheckLevel.ERROR, "貸借対照表の左右が一致しません", "期首残高を確かめてください", "/closing"),
         )
 
         val opening = statements.openingBalances(year).associate { it.accountId to it.amount }
         val carry = statements.carryForward(year).associate { it.accountId to it.amount }
         if (carry.isNotEmpty() && opening != carry) {
-            add(ReturnCheck(CheckLevel.WARN, "期首残高が前年の期末残高と違います", "前年の帳簿を直したあと、期首残高を繰り越し直してください", "/opening"))
+            add(ReturnCheck(CheckLevel.WARN, "期首残高が前年の期末残高と違います", "前年の帳簿を直したあと、期首残高を繰り越し直してください", "/closing"))
         } else if (carry.isNotEmpty()) {
             add(ReturnCheck(CheckLevel.OK, "期首残高は前年の期末残高と一致しています"))
         }

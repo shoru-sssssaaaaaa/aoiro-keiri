@@ -63,12 +63,12 @@ export default function TaxReturn() {
       </PageGuide>
 
       {error && <div className="notice error"><Icon name="alert" size={18} />{error}</div>}
-      {data && (
+      {data && data.year === year && (
         <>
           <Checks checks={data.checks} />
           <ResultCard data={data} />
           <FilerForm initial={data.filer} onSaved={() => { toast('success', '申告者の情報を保存しました'); void load() }} />
-          <InputsForm key={year} year={year} initial={data.inputs} onSaved={() => { toast('success', '控除を保存しました'); void load() }} />
+          <InputsForm key={data.year} year={data.year} initial={data.inputs} onSaved={() => { toast('success', '控除を保存しました'); void load() }} />
           <ExportCard data={data} />
         </>
       )}
@@ -425,8 +425,11 @@ function ExportCard({ data }: { data: IncomeTaxReturn }) {
       const a = document.createElement('a')
       a.href = url
       a.download = filename
+      document.body.appendChild(a)
       a.click()
-      URL.revokeObjectURL(url)
+      a.remove()
+      // すぐに無効にすると Safari などで保存に失敗するので、少し待ってから
+      setTimeout(() => URL.revokeObjectURL(url), 10_000)
       setMyNumber('')
       toast('success', `${filename} を書き出しました`)
     } catch (e) {

@@ -213,4 +213,22 @@ class IncomeTaxXtxTest {
         val rows = IncomeTaxXtx.rentRows(listOf(RentRow("A", 10, 5), RentRow("B", 20, 10), RentRow("C", 30, 15)))
         assertEquals(listOf(RentRow("A", 10, 5), RentRow("Bほか1件", 50, 25)), rows)
     }
+
+    @Test
+    fun `貸借対照表の追加科目は入りきらない分を「その他」にまとめる`() {
+        val rows = (1..7).map { "科目$it" to (it.toLong() to it * 10L) }
+        val folded = IncomeTaxXtx.foldRows(rows, 5)
+        assertEquals(5, folded.size)
+        assertEquals("その他" to ((5L + 6 + 7) to 180L), folded.last())
+        assertEquals(rows.sumOf { it.second.second }, folded.sumOf { it.second.second })
+    }
+
+    @Test
+    fun `口座名から種類を外す。本店だけの名前は残す`() {
+        val a = RefundAccount(bankName = "城南信用金庫", bankKind = 2, branchName = "本店", branchKind = 1, accountNumber = "1").normalized()
+        assertEquals("城南", a.bankName)
+        assertEquals("本店", a.branchName)
+        assertTrue(a.errors().isEmpty())
+        assertEquals("渋谷", RefundAccount(bankName = "みずほ銀行", branchName = "渋谷支店").normalized().branchName)
+    }
 }

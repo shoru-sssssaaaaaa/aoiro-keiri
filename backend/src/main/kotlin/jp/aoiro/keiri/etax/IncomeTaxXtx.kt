@@ -450,7 +450,7 @@ object IncomeTaxXtx {
                 val bs = blue.balanceSheet
                 el("AMG00020") {
                     val (known, extra) = splitRows(bs.assets, lines, assetTags.keys + "事業主貸")
-                    extra.take(5).forEach { (label, row) ->
+                    foldRows(extra, 5).forEach { (label, row) ->
                         el("AMG00025") {
                             text("AMG00030", etaxText(label, 10))
                             amount("AMG00220", row.first)
@@ -472,7 +472,7 @@ object IncomeTaxXtx {
                 el("AMG00450") {
                     val (known, extra) = splitRows(bs.liabilities, lines, liabilityTags.keys + "事業主借")
                     group("AMG00460") {
-                        extra.take(7).forEach { (label, row) ->
+                        foldRows(extra, 7).forEach { (label, row) ->
                             el("AMG00465") {
                                 text("AMG00470", etaxText(label, 10))
                                 amount("AMG00570", row.first)
@@ -539,6 +539,10 @@ object IncomeTaxXtx {
         }
         sums.forEach { (t, amt) -> amountIfNonZero(t, amt) }
     }
+
+    /** 貸借対照表の追加科目は欄の数まで。入りきらない科目は最後の行に「その他」としてまとめ、合計を合わせる */
+    internal fun foldRows(rows: List<Pair<String, Pair<Long, Long>>>, max: Int): List<Pair<String, Pair<Long, Long>>> =
+        limitRows(rows, max) { rest -> "その他" to (rest.sumOf { it.second.first } to rest.sumOf { it.second.second }) }
 
     /** 地代家賃の内訳は2行まで。3件以上は2行目に「〇〇ほかN件」とまとめる */
     internal fun rentRows(rows: List<RentRow>): List<RentRow> =
