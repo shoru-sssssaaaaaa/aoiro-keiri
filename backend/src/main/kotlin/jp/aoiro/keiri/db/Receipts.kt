@@ -82,6 +82,7 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
         transactionDate: LocalDate?,
         amount: Long?,
         partner: String?,
+        invoiceId: Long? = null,
     ): Receipt {
         require(contentType in allowedTypes) { "対応していないファイル形式です: $contentType" }
         require(bytes.isNotEmpty()) { "ファイルが空です" }
@@ -97,9 +98,9 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
             db.tx {
                 insertReturningId(
                     """insert into receipts (company_id, entry_id, original_filename, content_type, storage_key, sha256, size_bytes,
-                       transaction_date, amount, partner) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       transaction_date, amount, partner, invoice_id) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     companyId, entryId, filename, contentType, key, sha, bytes.size.toLong(),
-                    transactionDate?.let { Date.valueOf(it) }, amount, partner?.ifBlank { null },
+                    transactionDate?.let { Date.valueOf(it) }, amount, partner?.ifBlank { null }, invoiceId,
                 )
             }
         } catch (e: Exception) {

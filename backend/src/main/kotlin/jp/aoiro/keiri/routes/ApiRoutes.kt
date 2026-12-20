@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import java.time.ZoneId
 import jp.aoiro.keiri.db.*
 import jp.aoiro.keiri.domain.ConsumptionTaxMethod
+import jp.aoiro.keiri.domain.InvoiceInput
 import jp.aoiro.keiri.domain.JournalEntryInput
 import jp.aoiro.keiri.domain.OpeningBalance
 import jp.aoiro.keiri.etax.ConsumptionTaxXtx
@@ -266,6 +267,34 @@ fun Route.apiRoutes(s: Services) {
             call.company.services.receipts.attach(call.longParam("id"), call.receive<AttachRequest>().entryId)
             call.respond(HttpStatusCode.NoContent)
         }
+    }
+
+    route("/invoices") {
+        get { call.respond(call.company.services.invoices.list()) }
+        post { call.respond(HttpStatusCode.Created, call.company.services.invoices.create(call.receive())) }
+        get("/next-number") { call.respond(call.company.services.invoices.nextNumber()) }
+        // 保存せずに PDF を作って返す（画面での確認用）
+        post("/preview") {
+            val pdf = withContext(Dispatchers.IO) { call.company.services.invoices.preview(call.receive<InvoiceInput>()) }
+            call.respondBytes(pdf, ContentType.Application.Pdf)
+        }
+        get("/issuer") { call.respond(call.company.services.invoices.issuer()) }
+        put("/issuer") { call.respond(call.company.services.invoices.saveIssuer(call.receive())) }
+        get("/{id}") { call.respond(call.company.services.invoices.get(call.longParam("id")) ?: throw NotFoundException("請求書がありません")) }
+        put("/{id}") { call.respond(call.company.services.invoices.update(call.longParam("id"), call.receive())) }
+        delete("/{id}") {
+            call.company.services.invoices.delete(call.longParam("id"))
+            call.respond(HttpStatusCode.NoContent)
+        }
+        // PDF を作って証憑として保存する
+        post("/{id}/issue") {
+            val id = call.longParam("id")
+            call.respond(withContext(Dispatchers.IO) { call.company.services.invoices.issue(id) })
+        }
+        post("/{id}/book") { call.respond(call.company.services.invoices.book(call.longParam("id"), call.receive())) }
+        put("/{id}/entry") { call.respond(call.company.services.invoices.link(call.longParam("id"), call.receive<LinkInvoiceRequest>().entryId)) }
+        delete("/{id}/entry") { call.respond(call.company.services.invoices.unlink(call.longParam("id"))) }
+        post("/{id}/payment") { call.respond(call.company.services.invoices.recordPayment(call.longParam("id"), call.receive())) }
     }
 
     route("/fixed-assets") {
