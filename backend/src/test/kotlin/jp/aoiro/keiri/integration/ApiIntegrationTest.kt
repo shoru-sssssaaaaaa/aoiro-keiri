@@ -331,6 +331,40 @@ class ApiIntegrationTest {
         assertTrue(carry.none { it.obj.getValue("accountId").jsonPrimitive.int == withholding })
     }
 
+    /** 消費税の申告書（2割特例）を計算し、e-Tax 用ファイルを書き出す */
+    @Test
+    fun consumptionTaxReturnAndXtx() = app {
+        val accounts = get("/api/companies/1/accounts").jsonArray.associate { it.obj.getValue("code").jsonPrimitive.content to it.obj.getValue("id").jsonPrimitive.int }
+        send(HttpMethod.Post, "/api/companies/1/journal-entries",
+            """{"entryDate":"2026-06-30","lines":[{"side":"D","accountId":${accounts.getValue("102")},"amount":5500000,"taxCode":"OUT"},
+                {"side":"C","accountId":${accounts.getValue("401")},"amount":5500000,"taxCode":"SALES10"}]}""",
+            HttpStatusCode.Created)
+        send(HttpMethod.Put, "/api/companies/1/consumption-tax-return/2026/inputs", """{"basePeriodSales":-1}""", HttpStatusCode.BadRequest)
+        send(HttpMethod.Put, "/api/companies/1/consumption-tax-return/2026/inputs", """{"basePeriodSales":4800000}""", HttpStatusCode.OK)
+
+        val ret = get("/api/companies/1/consumption-tax-return/2026").obj
+        assertEquals("SPECIAL_20", ret.getValue("method").jsonPrimitive.content)
+        assertEquals(true, ret.getValue("xtxSupported").jsonPrimitive.boolean)
+        val figures = ret.getValue("figures")
+        assertEquals(78_000, figures.long("netTax"))
+        assertEquals(100_000, figures.long("total"))
+        // 申告者の情報がないうちは書き出せない
+        send(HttpMethod.Post, "/api/companies/1/consumption-tax-return/2026/xtx", "{}", HttpStatusCode.BadRequest)
+        send(HttpMethod.Put, "/api/companies/1/tax-filer",
+            """{"name":"青色 太郎","nameKana":"アオイロ タロウ","birthDate":"1985-04-01","address":"東京都渋谷区渋谷1-1-1",
+                "taxOfficeCode":"01141","taxOfficeName":"渋谷","etaxUserId":"1234567890123456"}""", HttpStatusCode.OK)
+        val res = http.post("/api/companies/1/consumption-tax-return/2026/xtx") {
+            contentType(ContentType.Application.Json)
+            setBody("{}")
+        }
+        assertEquals(HttpStatusCode.OK, res.status, res.bodyAsText())
+        assertTrue(res.headers[HttpHeaders.ContentDisposition]!!.contains("shohi_2026.xtx"))
+        assertTrue(res.bodyAsText().contains("<AAJ00120>78000</AAJ00120>"))
+        // 2割特例は令和8年分まで
+        val next = get("/api/companies/1/consumption-tax-return/2027").obj
+        assertTrue(next.getValue("checks").jsonArray.any { it.obj.getValue("title").jsonPrimitive.content == "2割特例は令和8年分までです" })
+    }
+
     /** 明細の取込は二重に登録しない */
     @Test
     fun importSkipsDuplicates() = app {

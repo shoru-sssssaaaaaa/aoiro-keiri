@@ -32,7 +32,6 @@ object IncomeTaxXtx {
 
     private const val NS_SHOTOKU = "http://xml.e-tax.nta.go.jp/XSD/shotoku"
     private const val NS_GENERAL = "http://xml.e-tax.nta.go.jp/XSD/general"
-    private const val NS_RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 
     /**
      * @param statementLines 勘定科目 id → 決算書の表示行（貸借対照表の行の振り分けに使う）
@@ -55,28 +54,7 @@ object IncomeTaxXtx {
         data.el(PROCEDURE) {
             attr("VR", PROCEDURE_VERSION)
             attr("id", PROCEDURE)
-            el("CATALOG") {
-                attr("id", "CATALOG")
-                el("rdf:RDF") {
-                    attr("xmlns:rdf", NS_RDF)
-                    el("rdf:description") {
-                        attr("ID", "REPORT")
-                        el("SEND_DATA")
-                        el("IT_SEC") { el("rdf:description") { attr("about", "#IT") } }
-                        el("FORM_SEC") {
-                            el("rdf:Seq") {
-                                listOf("KOA020-1", "KOA210-1").forEach { id ->
-                                    el("rdf:li") { el("rdf:description") { attr("about", "#$id") } }
-                                }
-                            }
-                        }
-                        el("TENPU_SEC")
-                        el("XBRL_SEC")
-                        el("SOFUSHO_SEC")
-                        el("ATTACH_SEC")
-                    }
-                }
-            }
+            catalog(listOf("KOA020-1", "KOA210-1"))
             el("CONTENTS") {
                 attr("id", "CONTENTS")
                 it(this, f, ret.year, myNumber)
