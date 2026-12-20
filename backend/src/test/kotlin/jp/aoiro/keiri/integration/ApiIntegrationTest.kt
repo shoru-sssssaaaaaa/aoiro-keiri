@@ -514,14 +514,14 @@ class ApiIntegrationTest {
             assertEquals(listOf(id), get(inbox).jsonArray.map { it.jsonObject.long("id") })
             // 証憑は消えずに残る（電子帳簿保存法）
             assertEquals(4, get("/api/companies/1/receipts").jsonArray.size)
-            // 登録後に証憑を別の仕訳へひも付け直しても、取り消しで消えるのは「OK」で作った仕訳だけ
+            // 登録済みの証憑は、ほかの取引へ付け替えられない。取り消すと「OK」で作った仕訳だけが消える
             val again = send(HttpMethod.Post, "$inbox/$id/post", entry, HttpStatusCode.OK)!!.jsonObject.getValue("entry").jsonObject
             val other = send(HttpMethod.Post, "/api/companies/1/journal-entries", entry.substringAfter("{\"entry\":").dropLast(1), HttpStatusCode.Created)!!.long("id")
-            send(HttpMethod.Put, "/api/companies/1/receipts/$receiptId/entry", """{"entryId":$other}""", HttpStatusCode.NoContent)
+            send(HttpMethod.Put, "/api/companies/1/receipts/$receiptId/entry", """{"entryId":$other}""", HttpStatusCode.Conflict)
             send(HttpMethod.Post, "$inbox/$id/undo", """{"version":${again.long("version")}}""", HttpStatusCode.OK)
             assertEquals(false, get("/api/companies/1/journal-entries/$other").jsonObject.getValue("deleted").jsonPrimitive.boolean)
             assertEquals(true, get("/api/companies/1/journal-entries/${again.long("id")}").jsonObject.getValue("deleted").jsonPrimitive.boolean)
-            assertEquals(other, get("/api/companies/1/receipts/$receiptId").long("entryId"))
+            assertEquals(JsonNull, get("/api/companies/1/receipts/$receiptId").jsonObject.getValue("entryId"))
 
             // 種類が octet-stream で届いた HEIC も、拡張子から判定して保存する
             val octet = http.submitFormWithBinaryData(inbox, formData {
@@ -553,6 +553,19 @@ class ApiIntegrationTest {
             send(HttpMethod.Delete, "/api/companies/1/journal-entries/$manual?version=1", "", HttpStatusCode.NoContent)
             assertEquals(true, later in unlinked())
             send(HttpMethod.Put, "/api/companies/1/receipts/$later/entry", """{"entryId":$manual}""", HttpStatusCode.NotFound)
+            // 削除された取引の内容は、新しい取引にひも付けると書き直される
+            val redo = send(HttpMethod.Post, "/api/companies/1/journal-entries", """{"entryDate":"2026-12-05","partner":"量販店","lines":[
+                {"side":"D","accountId":${accounts.getValue("510")},"amount":5000,"taxCode":"PURCH10"},
+                {"side":"C","accountId":${accounts.getValue("290")},"amount":5000}]}""", HttpStatusCode.Created)!!.long("id")
+            send(HttpMethod.Put, "/api/companies/1/receipts/$later/entry", """{"entryId":$redo}""", HttpStatusCode.NoContent)
+            val relinked = get("/api/companies/1/receipts/$later").jsonObject
+            assertEquals("2026-12-05", relinked.getValue("transactionDate").jsonPrimitive.content)
+            assertEquals(5000, relinked.long("amount"))
+            assertEquals(false, relinked.getValue("linkable").jsonPrimitive.boolean)
+            // 生きている取引の証憑は、ほかの取引へ黙って付け替えない
+            send(HttpMethod.Put, "/api/companies/1/receipts/$later/entry", """{"entryId":$other}""", HttpStatusCode.Conflict)
+            // 「経費にしない」にした写真は、ひも付けても受信箱の状態を変えない（一覧には出ないが API からは付けられる）
+            send(HttpMethod.Put, "/api/companies/1/receipts/${failed.long("receiptId")}/entry", """{"entryId":$manual}""", HttpStatusCode.NotFound)
 
             // 別の会社からは見えない
             val company2 = send(HttpMethod.Post, "/api/admin/companies", """{"name":"副業"}""", HttpStatusCode.Created)!!.obj.getValue("id").jsonPrimitive.int

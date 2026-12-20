@@ -80,7 +80,8 @@ class InboxRepository(
         val amount = input.lines.filter { it.side == Side.D }.sumOf { it.amount }
         val receiptId = query(
             """update receipts set entry_id = ?, transaction_date = ?, amount = ?, partner = ?
-               where id = (select receipt_id from receipt_inbox where id = ?) and company_id = ? and entry_id is null
+               where id = (select receipt_id from receipt_inbox where id = ?) and company_id = ?
+                 and (entry_id is null or exists (select 1 from journal_entries j where j.id = receipts.entry_id and j.deleted_at is not null))
                returning id""",
             entry.id, Date.valueOf(parseDate(input.entryDate)), amount, input.partner?.ifBlank { null }, id, companyId,
         ) { it.getLong(1) }.singleOrNull() ?: throw ConflictException("このレシートはもう別の仕訳にひも付いています")

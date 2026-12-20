@@ -70,7 +70,8 @@ export default function TransactionForm() {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   // 仕訳は登録済みでレシートだけ失敗したとき、その仕訳に再送信する
-  const [aiEnabled, setAiEnabled] = useState(false)
+  // 読み込むまでは undefined（?receipt= で開いたとき、AI の有無が分かってから写真を選ぶ）
+  const [aiEnabled, setAiEnabled] = useState<boolean>()
   const [ai, setAi] = useState<AiState>({ status: 'idle' })
   const aiRequest = useRef(0)
   const [detailsOpen, setDetailsOpen] = useState(false)
@@ -240,16 +241,19 @@ export default function TransactionForm() {
     if (sg) {
       applyLatest.current(sg)
     } else if (aiEnabled && !/hei[cf]$/.test(p.receipt.contentType)) {
+      // 読み込み中に別の写真を選んだ・外したら、この結果は使わない
+      const id = aiRequest.current
+      setAi({ status: 'loading' })
       void fetch(api.receiptFileUrl(p.receipt.id), { credentials: 'same-origin' })
         .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('写真を読み込めませんでした'))))
-        .then((b) => analyze(new File([b], p.receipt.originalFilename, { type: p.receipt.contentType })))
-        .catch((err) => setAi({ status: 'error', message: err instanceof Error ? err.message : String(err) }))
+        .then((b) => { if (id === aiRequest.current) return analyze(new File([b], p.receipt.originalFilename, { type: p.receipt.contentType })) })
+        .catch((err) => { if (id === aiRequest.current) setAi({ status: 'error', message: err instanceof Error ? err.message : String(err) }) })
     }
   }
 
   // ひも付け待ちの写真の枚数。?receipt=ID で開いたら、その写真を選んだ状態にする（証憑一覧の「取引を作る」から）
   const receiptParam = Number(params.get('receipt')) || undefined
-  const accountsReady = targetAccounts.length > 0
+  const accountsReady = targetAccounts.length > 0 && aiEnabled !== undefined
   useEffect(() => {
     let cancelled = false
     loadUnlinked().then((list) => {
@@ -359,6 +363,7 @@ export default function TransactionForm() {
       let entry: JournalEntry
       let undo: () => Promise<unknown>
       const inboxItem = picked?.inbox
+      let linked = !!picked
       if (inboxItem) {
         // 受信箱の写真は、仕訳の作成とひも付けを一度に行う（取り消すと受信箱に戻る）
         const res = await api.inboxPost(inboxItem.id, input)
@@ -372,6 +377,7 @@ export default function TransactionForm() {
           try {
             await api.attachReceipt(picked.receipt.id, created.id)
           } catch (err) {
+            linked = false
             toast('error', `取引は登録しましたが、写真のひも付けに失敗しました。仕訳の画面から添付してください。${errorText(err)}`)
           }
         }
@@ -388,7 +394,7 @@ export default function TransactionForm() {
         }
       }
       const name = description.trim() || accounts.find((a) => a.id === accountId)?.name || ''
-      const withPicked = !!picked
+      const withPicked = linked
       toast('success', `${name} ${yen(amountValue)} を登録しました${file || withPicked ? '（証憑あり）' : ''}`, {
         label: '取り消す',
         run: () => undo()

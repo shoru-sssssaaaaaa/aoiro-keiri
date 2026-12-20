@@ -58,6 +58,8 @@ export interface Receipt {
   amount: number | null
   partner: string | null
   uploadedAt: string
+  /** 取引にひも付けられる（未ひも付け、またはひも付け先が削除済み。「経費にしない」は除く） */
+  linkable: boolean
 }
 
 /** 撮るだけ受信箱。PENDING/ANALYZING は AI が読み取り中、READY は確認待ち、FAILED は読み取り失敗（手で入力できる） */

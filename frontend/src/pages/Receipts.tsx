@@ -74,7 +74,7 @@ export default function Receipts() {
               <div className="meta">
                 <strong>{r.amount != null ? yen(r.amount) : '金額なし'}</strong>
                 <span>{r.transactionDate?.replaceAll('-', '/') ?? '日付なし'}{r.partner ? ` ・ ${r.partner}` : ''}</span>
-                {(r.entryId == null || q.unlinked) && (
+                {r.linkable && (
                   <div><span className="badge warn">ひも付け待ち</span> <Link to={`/new?receipt=${r.id}`}>取引を作る</Link></div>
                 )}
               </div>
