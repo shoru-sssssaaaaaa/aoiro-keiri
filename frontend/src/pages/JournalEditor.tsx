@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api, ApiError, today, yen, type Account, type HistoryItem, type JournalEntry, type Side, type TaxCategory } from '../api'
 import { Term } from '../components/Term'
 import Icon from '../components/Icon'
@@ -23,6 +23,8 @@ export default function JournalEditor() {
   const { id } = useParams()
   const entryId = id ? Number(id) : undefined
   const navigate = useNavigate()
+  // 仕訳帳から来たときは、見ていたタブに戻す
+  const from = (useLocation().state as { from?: string } | null)?.from ?? '?tab=all'
   const [accounts, setAccounts] = useState<Account[]>([])
   const [taxes, setTaxes] = useState<TaxCategory[]>([])
   const [entry, setEntry] = useState<JournalEntry>()
@@ -88,7 +90,8 @@ export default function JournalEditor() {
     try {
       if (entry) await api.updateEntry(entry.id, entry.version, input)
       else await api.createEntry(input)
-      navigate('/journal')
+      // 新しい仕訳は収入・支出のどちらとも限らないので「すべて」で見せる
+      navigate(`/journal${entry ? from : '?tab=all'}`)
     } catch (err) {
       setMessage(err instanceof ApiError ? err.errors.join('\n') : String(err))
     } finally {
@@ -148,7 +151,7 @@ export default function JournalEditor() {
           <button type="button" className="secondary" onClick={() => setLines([...lines, emptyLine('D')])}>借方行を追加</button>
           <button type="button" className="secondary" onClick={() => setLines([...lines, emptyLine('C')])}>貸方行を追加</button>
           <button type="submit" disabled={saving || !!readOnly}>{saving ? '保存中…' : entry ? '訂正を保存' : '登録'}</button>
-          <Link to="/journal">戻る</Link>
+          <Link to={`/journal${from}`}>戻る</Link>
         </div>
         {message && <p className="error">{message}</p>}
       </form>

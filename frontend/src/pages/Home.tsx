@@ -117,7 +117,7 @@ export default function Home() {
             )}
           </div>
           <div className="card">
-            <div className="card-head"><h2>最近の取引</h2><Link to="/journal">すべて見る</Link></div>
+            <div className="card-head"><h2>最近の取引</h2><Link to="/journal?tab=all">すべて見る</Link></div>
             <div className="recent">
               {stats.recent.length === 0 && <p className="hint">取引はまだありません。</p>}
               {stats.recent.map((e) => {
