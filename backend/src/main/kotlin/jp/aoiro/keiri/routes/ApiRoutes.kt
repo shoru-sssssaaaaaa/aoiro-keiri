@@ -337,7 +337,7 @@ fun Route.apiRoutes(s: Services) {
         post("/xtx") {
             val year = call.intParam("year")
             val req = call.receive<XtxRequest>()
-            val xml = call.company.services.taxReturns.incomeTaxXtx(year, req.myNumber)
+            val xml = call.company.services.taxReturns.incomeTaxXtx(year, req.myNumber, req.familyNumbers)
             call.response.header(
                 HttpHeaders.ContentDisposition,
                 ContentDisposition.Attachment.withParameter(ContentDisposition.Parameters.FileName, IncomeTaxXtx.fileName(year)).toString(),

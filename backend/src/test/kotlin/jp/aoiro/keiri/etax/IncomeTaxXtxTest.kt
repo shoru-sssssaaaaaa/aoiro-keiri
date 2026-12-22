@@ -100,8 +100,8 @@ class IncomeTaxXtxTest {
         return IncomeTaxReturn(year, filer, inputs, withholding, result, inputs.donations.filter { it.hometown }.sumOf { it.amount }, emptyList())
     }
 
-    private fun xtx(ret: IncomeTaxReturn = taxReturn(), myNumber: String? = "123456789012") =
-        IncomeTaxXtx.build(ret, blue(ret.year), lines, myNumber, LocalDate.of(2027, 2, 16))
+    private fun xtx(ret: IncomeTaxReturn = taxReturn(), myNumber: String? = "123456789012", familyNumbers: Map<String, String> = emptyMap()) =
+        IncomeTaxXtx.build(ret, blue(ret.year), lines, myNumber, familyNumbers, today = LocalDate.of(2027, 2, 16))
 
     private fun validate(xml: String): List<String> {
         val xsd = javaClass.getResource("/etax-xsd/shotoku/RKO0010-260.xsd")!!
@@ -141,7 +141,7 @@ class IncomeTaxXtxTest {
     fun `マイナンバーなし・口座なし・源泉なしでもスキーマに合う`() {
         val ret = taxReturn(inputs = IncomeTaxInputs(), withholding = emptyList())
         val noAccount = ret.copy(filer = filer.copy(refundAccount = RefundAccount(), phone = "", tradeName = "", occupation = "", zipCode = ""))
-        val errors = validate(IncomeTaxXtx.build(noAccount, blue(), lines, null, LocalDate.of(2027, 2, 16)))
+        val errors = validate(IncomeTaxXtx.build(noAccount, blue(), lines, null, today = LocalDate.of(2027, 2, 16)))
         assertTrue(errors.isEmpty(), errors.joinToString("\n"))
     }
 
@@ -149,7 +149,7 @@ class IncomeTaxXtxTest {
     fun `ゆうちょ口座でもスキーマに合う`() {
         val ret = taxReturn()
         val yucho = ret.copy(filer = filer.copy(refundAccount = RefundAccount(yuchoSymbol = "10120", yuchoNumber = "12345671")))
-        val errors = validate(IncomeTaxXtx.build(yucho, blue(), lines, null, LocalDate.of(2027, 2, 16)))
+        val errors = validate(IncomeTaxXtx.build(yucho, blue(), lines, null, today = LocalDate.of(2027, 2, 16)))
         assertTrue(errors.isEmpty(), errors.joinToString("\n"))
     }
 
@@ -202,10 +202,10 @@ class IncomeTaxXtxTest {
     @Test
     fun `社会保険料の明細は3行に収める`() {
         val rows = IncomeTaxXtx.premiumRows(
-            listOf(PremiumItem("国民健康保険", 1), PremiumItem("国民年金", 2), PremiumItem("介護保険", 3)),
+            listOf(IncomeTaxXtx.PremiumRow("源泉徴収票のとおり", 1, 0), IncomeTaxXtx.PremiumRow("国民年金", 2), IncomeTaxXtx.PremiumRow("介護保険", 3)),
             listOf(PremiumItem("小規模企業共済", 4)),
         )
-        assertEquals(listOf(PremiumItem("社会保険料", 6), PremiumItem("小規模企業共済", 4)), rows)
+        assertEquals(listOf(IncomeTaxXtx.PremiumRow("社会保険料", 6, 5), IncomeTaxXtx.PremiumRow("小規模企業共済", 4)), rows)
     }
 
     @Test
@@ -230,5 +230,40 @@ class IncomeTaxXtxTest {
         assertEquals("本店", a.branchName)
         assertTrue(a.errors().isEmpty())
         assertEquals("渋谷", RefundAccount(bankName = "みずほ銀行", branchName = "渋谷支店").normalized().branchName)
+    }
+
+    private val sideJob = IncomeTaxInputs(
+        socialInsurance = listOf(PremiumItem("国民年金基金", 100_000)),
+        lifeInsurance = LifeInsurancePremiums(newGeneral = 80_000),
+        donations = listOf(DonationItem("北海道○○町", amount = 500_000)),
+        salaries = listOf(SalarySlip("株式会社ほんぎょう", "1234567890123", 25_000_000, 5_000_000, 1_500_000, yearEndAdjusted = false)),
+        spouse = SpouseInfo("青色 花子", "1987-06-01", income = 0),
+        dependents = listOf(
+            Dependent("青色 一郎", "子", "2016-04-01"),
+            Dependent("青色 次郎", "子", "2009-04-01", livingTogether = false, address = "京都府京都市左京区1-1"),
+        ),
+    )
+
+    @Test
+    fun `副業モード（給与と扶養）でもスキーマに合う`() {
+        val ret = taxReturn(inputs = sideJob, withholding = listOf(WithholdingRow("株式会社サンプル", 5_000_000, 510_500, "東京都千代田区1-1")))
+        val xml = xtx(ret, familyNumbers = mapOf("spouse" to "111122223333", "dependent-0" to "222233334444"))
+        java.io.File("build/etax-sample-shotoku-salary.xtx").writeText(xml)
+        val errors = validate(xml)
+        assertTrue(errors.isEmpty(), errors.joinToString("\n"))
+        val d = doc(xml)
+        assertEquals("25000000", d.value("ABB00080"))
+        assertEquals("1", d.value("ABB00075")) // 所得金額調整控除（23歳未満の子）
+        assertEquals((23_050_000 - 150_000).toString(), d.value("ABB00370"))
+        assertEquals("380000", d.value("ABB00540")) // 17歳の子だけ
+        assertEquals(null, d.value("ABB00520")) // 合計所得1,000万円超なので配偶者控除なし
+        assertEquals("5510500", d.value("ABD00070"))
+        assertEquals("1234567890123", d.value("ABD00030"))
+        assertEquals(2, d.getElementsByTagNameNS("*", "ABY00150").length)
+        assertEquals("1", (d.getElementsByTagNameNS("*", "ABY00120").item(0) as Element).textContent) // 住民税の同一生計配偶者
+        assertEquals("給与天引き分", d.value("ABH00130"))
+        assertEquals("1500000", d.value("ABH00580"))
+        assertEquals("80000", d.value("ABH00217"))
+        assertEquals("京都府京都市左京区1-1", d.value("ABI00040"))
     }
 }

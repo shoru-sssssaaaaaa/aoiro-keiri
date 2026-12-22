@@ -125,4 +125,100 @@ class IncomeTaxCalculatorTest {
         assertEquals(550_000, BlueDeduction.amount(1_000_000, 550_000, 2026))
         assertFailsWith<IllegalArgumentException> { BlueDeduction.amount(1_000_000, 550_000, 2027) }
     }
+
+    @Test
+    fun `給与所得控除（令和8年分は最低74万円、660万円未満は4,000円刻み）`() {
+        val c = IncomeTaxCalculator
+        assertEquals(0, c.salaryIncome(2026, 690_000))
+        assertEquals(260_000, c.salaryIncome(2026, 1_000_000))
+        assertEquals(1_450_000, c.salaryIncome(2026, 2_190_000))
+        assertEquals(1_451_000, c.salaryIncome(2026, 2_192_000))
+        assertEquals(1_456_000, c.salaryIncome(2026, 2_199_999))
+        assertEquals(1_460_000, c.salaryIncome(2026, 2_200_000))
+        assertEquals(2_020_000, c.salaryIncome(2026, 3_000_000))
+        assertEquals(2_020_000, c.salaryIncome(2026, 3_003_999))
+        assertEquals(3_560_000, c.salaryIncome(2026, 5_000_000))
+        assertEquals(6_100_000, c.salaryIncome(2026, 8_000_000))
+        assertEquals(23_050_000, c.salaryIncome(2026, 25_000_000))
+        // 令和7年分（国税庁の手引きの例: 1,920,500円 → 1,264,000円）
+        assertEquals(1_264_000, c.salaryIncome(2025, 1_920_500))
+        assertEquals(1_150_000, c.salaryIncome(2025, 1_800_000))
+    }
+
+    @Test
+    fun `所得金額調整控除は850万円超の部分の10%（15万円まで）`() {
+        assertEquals(0, IncomeTaxCalculator.incomeAdjustmentDeduction(8_500_000))
+        assertEquals(50_001, IncomeTaxCalculator.incomeAdjustmentDeduction(9_000_005))
+        assertEquals(150_000, IncomeTaxCalculator.incomeAdjustmentDeduction(25_000_000))
+    }
+
+    @Test
+    fun `副業モード 年末調整なしの高い給与と事業所得を合算する`() {
+        val inputs = IncomeTaxInputs(
+            salaries = listOf(SalarySlip("本業株式会社", "東京都", 25_000_000, 5_000_000, 1_500_000, yearEndAdjusted = false)),
+            donations = listOf(DonationItem("ふるさと町", amount = 500_000)),
+            spouse = SpouseInfo("配偶者", "1987-06-01", income = 0),
+            dependents = listOf(Dependent("子", "子", "2009-04-01")),
+        )
+        val r = IncomeTaxCalculator.calculate(2026, 5_000_000, 3_000_000, 100_000, inputs)
+        assertEquals(2_350_000, r.businessIncome)
+        assertEquals(150_000, r.incomeAdjustmentDeduction) // 17歳の子がいる
+        assertEquals(22_900_000, r.salaryIncome)
+        assertEquals(25_250_000, r.totalIncome)
+        assertEquals(0, r.basicDeduction) // 合計所得2,500万円超
+        assertEquals(0, r.spouseDeduction) // 合計所得1,000万円超
+        assertEquals(380_000, r.dependentDeduction)
+        assertEquals(498_000, r.donationDeduction)
+        assertEquals(1_500_000, r.socialInsuranceDeduction)
+        assertEquals(22_872_000, r.taxableIncome)
+        assertEquals(6_352_800, r.incomeTax)
+        assertEquals(133_408, r.reconstructionTax)
+        assertEquals(5_100_000, r.withholdingTax)
+        assertEquals(5_000_000, r.salaryWithholdingTax)
+        assertEquals(1_386_200, r.declaredTax)
+    }
+
+    @Test
+    fun `事業の赤字は給与と差し引きできる`() {
+        val inputs = IncomeTaxInputs(salaries = listOf(SalarySlip("会社", "", 5_000_000, 100_000)))
+        val r = IncomeTaxCalculator.calculate(2026, 500_000, -1_000_000, 0, inputs)
+        assertEquals(-1_000_000, r.businessIncome)
+        assertEquals(3_560_000, r.salaryIncome)
+        assertEquals(2_560_000, r.totalIncome)
+    }
+
+    @Test
+    fun `配偶者控除と配偶者特別控除`() {
+        fun f(income: Long, birth: String = "1980-01-02") = FamilyDeductions(2026, SpouseInfo("配偶者", birth, income), emptyList())
+        assertEquals(380_000, f(620_000).spouseDeduction(5_000_000))
+        assertEquals(480_000, f(0, "1955-05-05").spouseDeduction(5_000_000)) // 70歳以上
+        assertEquals(380_000, f(620_001).spouseDeduction(5_000_000)) // 特別控除 62万超95万以下
+        assertEquals(360_000, f(1_000_000).spouseDeduction(5_000_000))
+        assertEquals(10_000, f(1_330_000).spouseDeduction(9_800_000))
+        assertEquals(0, f(1_330_001).spouseDeduction(5_000_000))
+        assertEquals(130_000, f(0).spouseDeduction(10_000_000))
+        assertEquals(0, f(0).spouseDeduction(10_000_001))
+        // 令和7年分は58万円が境目
+        assertEquals(380_000, FamilyDeductions(2025, SpouseInfo("配偶者", "1980-01-02", 600_000), emptyList()).spouseDeduction(5_000_000))
+        assertEquals(false, FamilyDeductions(2025, SpouseInfo("配偶者", "1980-01-02", 600_000), emptyList()).spouseIsDependent)
+    }
+
+    @Test
+    fun `扶養控除と障害者控除`() {
+        val f = FamilyDeductions(2026, null, listOf(
+            Dependent("A", "子", "2015-06-01"), // 11歳: 0
+            Dependent("B", "子", "2010-06-01"), // 16歳: 38万
+            Dependent("C", "子", "2004-01-02"), // 22歳: 63万
+            Dependent("D", "子", "2004-01-01"), // 1月1日生まれは23歳: 38万
+            Dependent("E", "父", "1950-03-03"), // 同居老親: 58万
+            Dependent("F", "祖母", "1950-03-03", livingTogether = false), // 老人: 48万
+            Dependent("G", "子", "2008-06-01", income = 700_000), // 所得超過: 0
+            Dependent("H", "子", "2018-06-01", disability = Disability.SPECIAL), // 同居特別障害者: 75万
+        ))
+        assertEquals(380_000 + 630_000 + 380_000 + 580_000 + 480_000, f.dependentDeduction())
+        assertEquals(750_000, f.disabilityDeduction())
+        assertEquals(true, f.incomeAdjustmentEligible)
+        assertEquals(22, f.age("2004-01-02"))
+        assertEquals(23, f.age("2004-01-01"))
+    }
 }
