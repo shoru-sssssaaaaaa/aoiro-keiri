@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, ApiError, today, yen, type Account, type JournalEntry, type ReceiptSuggestion, type TaxCategory } from '../api'
 import { prepareForAi } from '../receiptImage'
+import { checkReceiptFile, RECEIPT_ACCEPT } from '../receiptUpload'
 import AmountInput from '../components/AmountInput'
 import Icon from '../components/Icon'
 import CameraCapture from '../components/CameraCapture'
@@ -15,7 +16,6 @@ import { Term, Tip, PageGuide } from '../components/Term'
 
 type Kind = 'expense' | 'income'
 
-const MAX_FILE_BYTES = 20 * 1024 * 1024
 const INVOICE_NO = /^T\d{13}$/
 const INCOME_PAYMENTS: { code: string; label: string; hint: string }[] = [
   { code: '102', label: '口座に入金', hint: '普通預金' },
@@ -220,7 +220,16 @@ export default function TransactionForm() {
     }
   }
 
-  const chooseFile = (f: File | null) => {
+  const chooseFile = (chosen: File | null) => {
+    let f = chosen
+    try {
+      if (f) f = checkReceiptFile(f)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      return
+    }
+    // 送信に失敗して選び直しているときは、その案内を残す
+    if (f && !pendingReceipt) setError('')
     setFile(f)
     if (f) setPicked(undefined)
     aiRequest.current++
@@ -291,6 +300,8 @@ export default function TransactionForm() {
     setError('')
   }
 
+  // スマホは撮影ボタンからそのままカメラが開くので、画面内のカメラは PC だけで使う
+  const pcCamera = cameraSupported() && !window.matchMedia('(pointer: coarse)').matches
   const errorText = (err: unknown) => (err instanceof ApiError ? err.errors.join('\n') : String(err))
   const amountValue = Number(amount)
   const invoiceInvalid = invoiceNo.trim() !== '' && !INVOICE_NO.test(invoiceNo.trim())
@@ -339,10 +350,6 @@ export default function TransactionForm() {
     const withholdingAccount = byCode('192')
     if (withholdingValue > 0 && !withholdingAccount) {
       setError('源泉所得税の科目が見つかりません')
-      return
-    }
-    if (file && file.size > MAX_FILE_BYTES) {
-      setError('ファイルが大きすぎます（20MBまで）')
       return
     }
     setSaving(true)
@@ -439,7 +446,7 @@ export default function TransactionForm() {
               {picked.receipt.contentType.startsWith('image/') && !/hei[cf]$/.test(picked.receipt.contentType)
                 ? <img src={api.receiptFileUrl(picked.receipt.id)} alt="選んだレシート" />
                 : <div className="pdf"><Icon name="doc" size={32} /><div>{picked.receipt.originalFilename}</div></div>}
-              <span className="picked-badge"><Icon name="clip" size={14} />アップロード済みの写真</span>
+              <span className="picked-badge"><Icon name="clip" size={14} />アップロード済みの証憑</span>
               <button type="button" className="remove" aria-label="写真を外す" onClick={() => { setPicked(undefined); aiRequest.current++; setAi({ status: 'idle' }) }}><Icon name="close" size={18} /></button>
             </div>
           ) : file ? (
@@ -448,24 +455,35 @@ export default function TransactionForm() {
               <button type="button" className="remove" aria-label="ファイルを外す" onClick={() => chooseFile(null)}><Icon name="close" size={18} /></button>
             </div>
           ) : (
-            <label className="capture">
-              <Icon name="camera" size={34} />
-              <strong>{kind === 'expense' ? 'レシートを撮影' : '請求書を添付'}</strong>
-              <span className="hint" style={{ margin: 0 }}>タップして撮影、またはファイルを選択（画像・PDF）</span>
-              <input type="file" accept="image/*,application/pdf" capture="environment" onChange={(e) => chooseFile(e.target.files?.[0] ?? null)} />
-            </label>
+            <div className="capture-choices">
+              {pcCamera ? (
+                <button type="button" className="capture" onClick={() => setCameraOpen(true)}>
+                  <Icon name="camera" size={34} />
+                  <strong>{kind === 'expense' ? 'レシートを撮影' : '請求書を撮影'}</strong>
+                  <span className="hint">パソコンのカメラで撮影</span>
+                </button>
+              ) : (
+                <label className="capture">
+                  <Icon name="camera" size={34} />
+                  <strong>{kind === 'expense' ? 'レシートを撮影' : '請求書を撮影'}</strong>
+                  <span className="hint">カメラを開きます</span>
+                  <input type="file" accept="image/*" capture="environment" onChange={(e) => { chooseFile(e.target.files?.[0] ?? null); e.target.value = '' }} />
+                </label>
+              )}
+              <label className="capture upload">
+                <Icon name="upload" size={34} />
+                <strong>ファイルを<wbr />アップロード</strong>
+                <span className="hint">PDF・画像（20MBまで）</span>
+                <input type="file" accept={RECEIPT_ACCEPT} onChange={(e) => { chooseFile(e.target.files?.[0] ?? null); e.target.value = '' }} />
+              </label>
+            </div>
           )}
           {!file && !picked && unlinkedCount > 0 && !pendingReceipt && (
             <button type="button" className="secondary block picker-open" onClick={() => setPickerOpen(true)}>
-              <Icon name="images" size={18} />アップロード済みの写真から選ぶ（{unlinkedCount}枚）
+              <Icon name="images" size={18} />アップロード済みの証憑から選ぶ（{unlinkedCount}件）
             </button>
           )}
           {pickerOpen && <ReceiptPicker onPick={pickReceipt} onClose={() => setPickerOpen(false)} />}
-          {!file && !picked && cameraSupported() && (
-            <button type="button" className="secondary block camera-open" onClick={() => setCameraOpen(true)}>
-              <Icon name="camera" size={18} />パソコンのカメラで撮影
-            </button>
-          )}
           {cameraOpen && <CameraCapture onCapture={chooseFile} onClose={() => setCameraOpen(false)} />}
           {ai.status === 'loading' && (
             <div className="ai-banner loading" role="status"><span className="spinner" aria-hidden="true" />AIがレシートを読み取っています…</div>

@@ -174,6 +174,31 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
         )
     }
 
+    /**
+     * 間違えたひも付けを外す。ファイルは消さず「ひも付け待ち」に戻す。
+     * 取引日・金額・取引先は空に戻す（違う取引の内容を残さず、次にひも付けた取引の内容を入れるため）。
+     * [entryId] は画面で見ていたひも付け先。その後ほかの取引に付け替えられていたら外さない。
+     */
+    fun detach(id: Long, entryId: Long) = db.tx {
+        val (current, invoiceId) = query(
+            "select entry_id, invoice_id from receipts where id = ? and company_id = ? for update", id, companyId,
+        ) { it.getLongOrNull("entry_id") to it.getLongOrNull("invoice_id") }.singleOrNull() ?: throw NotFoundException("証憑がありません")
+        if (current != entryId) throw ConflictException("この証憑のひも付けは変更されています。画面を読み込み直してください")
+        if (invoiceId != null) throw ConflictException("請求書の証憑です。「請求書」の画面でひも付けを外してください")
+        update("update receipts set entry_id = null, transaction_date = null, amount = null, partner = null where id = ?", id)
+        // 受信箱から来たものは受信箱にも戻す。ただし「OK」で作った取引が残っているうちは戻さない（もう一度 OK すると二重に登録されるため）。
+        // 読み取る前にひも付けていたものは「失敗」にして、もう一度読み取れるようにする
+        update(
+            """update receipt_inbox set
+                   status = case when suggestion is null then 'FAILED' else 'READY' end,
+                   error = case when suggestion is null then 'まだ読み取っていません' end,
+                   posted_entry_id = null, updated_at = now()
+               where receipt_id = ? and status = 'DONE'
+                 and not exists (select 1 from journal_entries j where j.id = posted_entry_id and j.deleted_at is null)""",
+            id,
+        )
+    }
+
     fun get(id: Long): Receipt? = db.read { query("$SELECT where id = ? and company_id = ?", id, companyId, map = ::map).singleOrNull() }
 
     fun file(id: Long): Pair<Receipt, ByteArray>? {

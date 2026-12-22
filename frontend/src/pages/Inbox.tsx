@@ -10,10 +10,10 @@ import { useToast } from '../components/Toast'
 import { cameraSupported } from '../camera'
 import { LAST_PAYMENT_KEY, lastPayment, PAYMENTS } from '../payments'
 import { canInstall, install, isIos, isStandalone, onInstallChange, takeSharedFiles } from '../pwa'
-import { prepareForAi, withFileType } from '../receiptImage'
+import { sendToInbox } from '../receiptUpload'
+import EntryPicker from '../components/EntryPicker'
 import { draftFrom, draftProblem, type Draft } from '../inboxDraft'
 
-const MAX_FILE_BYTES = 20 * 1024 * 1024
 const POLL_MS = 2500
 
 interface Upload {
@@ -43,6 +43,7 @@ export default function Inbox() {
   const [busy, setBusy] = useState<Set<number>>(new Set())
   const [bulkBusy, setBulkBusy] = useState(false)
   const [cameraOpen, setCameraOpen] = useState(false)
+  const [linking, setLinking] = useState<InboxItem>()
   const [error, setError] = useState('')
   const [installable, setInstallable] = useState(canInstall())
   const uploadKey = useRef(0)
@@ -80,12 +81,7 @@ export default function Inbox() {
   const send = useCallback(async (u: Upload) => {
     setUploads((list) => list.map((x) => (x.key === u.key ? { ...x, state: 'sending', message: undefined } : x)))
     try {
-      const f = withFileType(u.file)
-      if (f.size > MAX_FILE_BYTES) throw new Error('ファイルが大きすぎます（20MBまで）')
-      if (!f.type.startsWith('image/') && f.type !== 'application/pdf') throw new Error('画像かPDFを選んでください')
-      // AI には縮小した画像を送る（原本はそのまま証憑として保存）。縮小できない形式は原本だけ送る
-      const ai = f.type.startsWith('image/') ? await prepareForAi(f).then((r) => r.blob, () => undefined) : undefined
-      const item = await api.inboxUpload(f, ai)
+      const item = await sendToInbox(u.file)
       setUploads((list) => list.filter((x) => x.key !== u.key))
       setItems((list) => (list ? [...list.filter((x) => x.id !== item.id), item] : [item]))
     } catch (err) {
@@ -189,6 +185,27 @@ export default function Inbox() {
     }
   }
 
+  // もう登録してある取引に、このレシートをひも付ける（仕訳は増やさない）
+  const linkTo = async (item: InboxItem, entryId: number, label: string) => {
+    setLinking(undefined)
+    mark(item.id, true)
+    try {
+      await api.attachReceipt(item.receiptId, entryId)
+      remove(item.id)
+      toast('success', `「${label}」にひも付けました`, {
+        label: '取り消す',
+        run: () => api.detachReceipt(item.receiptId, entryId)
+          .then(() => { toast('info', 'ひも付けを外して受信箱に戻しました'); return load() })
+          .catch((err) => toast('error', errorText(err))),
+      })
+    } catch (err) {
+      toast('error', errorText(err))
+      void load()
+    } finally {
+      mark(item.id, false)
+    }
+  }
+
   const retry = async (item: InboxItem) => {
     mark(item.id, true)
     try {
@@ -247,7 +264,7 @@ export default function Inbox() {
 
       <PageGuide id="inbox" title="撮るだけ受信箱のつかい方">
         <p>①レシートを撮る（何枚でも続けて撮れます）→ ②AIが品名・金額・日付・<Term name="勘定科目">科目</Term>を読み取る → ③内容を確かめて「OK」。読み取りはサーバーで進むので、撮ったら画面を閉じても大丈夫です。</p>
-        <p>撮るだけ撮って、登録はあとでも大丈夫です。<Link to="/new">取引登録</Link>の「アップロード済みの写真から選ぶ」や、仕訳の画面からひも付けられます。</p>
+        <p>撮るだけ撮って、登録はあとでも大丈夫です。<Link to="/new">取引登録</Link>の「アップロード済みの証憑から選ぶ」や、仕訳の画面からひも付けられます。</p>
         <p>写真は届いた時点で<Term name="証憑" />として保存されます。私用の買い物などは「経費にしない」を押してください（写真は<Term name="電子帳簿保存法" />のため残ります）。</p>
       </PageGuide>
 
@@ -281,6 +298,14 @@ export default function Inbox() {
       </div>
 
       {cameraOpen && <CameraCapture continuous onCapture={(f) => enqueue([f])} onClose={() => setCameraOpen(false)} />}
+
+      {linking && (
+        <EntryPicker
+          hint={{ amount: linking.suggestion?.totalAmount, date: linking.suggestion?.transactionDate, partner: linking.suggestion?.partner }}
+          onPick={(e, label) => void linkTo(linking, e.id, label)}
+          onClose={() => setLinking(undefined)}
+        />
+      )}
 
       {uploads.length > 0 && (
         <div className="card inbox-uploads" role="status">
@@ -329,6 +354,7 @@ export default function Inbox() {
               onChange={(patch) => setDraft(item, patch)}
               onPost={() => void post(item)}
               onDismiss={() => void dismiss(item)}
+              onLink={() => setLinking(item)}
               onRetry={() => void retry(item)}
             />
           ))}
@@ -338,7 +364,7 @@ export default function Inbox() {
   )
 }
 
-function InboxCard({ item, draft, accounts, taxes, busy, aiEnabled, onChange, onPost, onDismiss, onRetry }: {
+function InboxCard({ item, draft, accounts, taxes, busy, aiEnabled, onChange, onPost, onDismiss, onLink, onRetry }: {
   item: InboxItem
   draft?: Draft
   accounts: Account[]
@@ -348,6 +374,7 @@ function InboxCard({ item, draft, accounts, taxes, busy, aiEnabled, onChange, on
   onChange: (patch: Partial<Draft>) => void
   onPost: () => void
   onDismiss: () => void
+  onLink: () => void
   onRetry: () => void
 }) {
   const url = api.receiptFileUrl(item.receiptId)
@@ -450,6 +477,7 @@ function InboxCard({ item, draft, accounts, taxes, busy, aiEnabled, onChange, on
 
         <div className="inbox-actions">
           <button type="button" className="secondary" disabled={busy} onClick={onDismiss}>経費にしない</button>
+          <button type="button" className="secondary" disabled={busy} onClick={onLink}><Icon name="clip" size={18} />登録済みの取引にひも付け</button>
           <button type="button" disabled={busy || !!problem} title={problem ?? undefined} onClick={onPost}>
             <Icon name="check" size={18} />{busy ? '登録中…' : amount > 0 ? `OK ${yen(amount)} を登録` : 'OK で登録'}
           </button>

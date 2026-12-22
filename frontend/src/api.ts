@@ -628,7 +628,10 @@ export const api = {
   receiptFileUrl: (id: number) => `/api${companyPath(`/receipts/${id}/file`)}`,
   /** 取引にまだひも付いていない証憑（スマホから写真だけ送ったものなど） */
   unlinkedReceipts: () => cr<Receipt[]>('/receipts?unlinked=true'),
+  getReceipt: (id: number) => cr<Receipt>(`/receipts/${id}`),
   attachReceipt: (id: number, entryId: number) => cr<void>(`/receipts/${id}/entry`, json('PUT', { entryId })),
+  /** 間違えたひも付けを外して「ひも付け待ち」に戻す */
+  detachReceipt: (id: number, entryId: number) => cr<void>(`/receipts/${id}/entry?entryId=${entryId}`, { method: 'DELETE' }),
   inbox: () => cr<InboxItem[]>('/inbox'),
   /** 原本は証憑としてそのまま保存し、aiImage（縮小した JPEG）を AI に読ませる */
   inboxUpload: (file: File, aiImage?: Blob) => {
