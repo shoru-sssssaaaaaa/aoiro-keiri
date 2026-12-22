@@ -347,6 +347,29 @@ class ApiIntegrationTest {
         assertTrue(sideXml.contains("<ABD00030>1234567890123</ABD00030>"))
         assertTrue(sideXml.contains("<ABY00170><gen:kojinbango>222233334444</gen:kojinbango></ABY00170>"))
 
+        // ふるさと納税サイトの証明書（XML）を読み込むと寄附金控除に入り、e-Tax 用ファイルに署名ごと添付される
+        val certXml = jp.aoiro.keiri.etax.DonationCertificateTest.signedTeg830()
+        val upload = kotlinx.serialization.json.buildJsonObject {
+            put("fileName", kotlinx.serialization.json.JsonPrimitive("C:\\Users\\me\\certificate.xml"))
+            put("xml", kotlinx.serialization.json.JsonPrimitive(certXml))
+        }.toString()
+        val cert = send(HttpMethod.Post, "/api/companies/1/income-tax/2026/donation-certificates", upload, HttpStatusCode.Created)!!.obj
+        assertEquals("certificate.xml", cert.getValue("fileName").jsonPrimitive.content)
+        assertEquals(50_000, cert.long("total"))
+        send(HttpMethod.Post, "/api/companies/1/income-tax/2026/donation-certificates", upload, HttpStatusCode.Conflict)
+        send(HttpMethod.Post, "/api/companies/1/income-tax/2025/donation-certificates", upload, HttpStatusCode.BadRequest)
+        val tampered = upload.replace("<WML00070>30000</WML00070>", "<WML00070>300000</WML00070>").replace("TEG83020270110093000123001", "TEG83020270110093000123009")
+        send(HttpMethod.Post, "/api/companies/1/income-tax/2026/donation-certificates", tampered, HttpStatusCode.BadRequest)
+        val withCert = get("/api/companies/1/income-tax/2026").obj
+        assertEquals(48_000, withCert.getValue("result").long("donationDeduction"))
+        assertEquals(50_000, withCert.long("hometownDonations"))
+        val certXtx = http.post("/api/companies/1/income-tax/2026/xtx") { contentType(ContentType.Application.Json); setBody("{}") }.bodyAsText()
+        assertTrue(certXtx.contains("<TENPU id=\"TENPU\"><TEG830"), certXtx.takeLast(300))
+        val certId = cert.long("id")
+        assertTrue(http.get("/api/companies/1/income-tax/2026/donation-certificates/$certId/xml").bodyAsText().contains("TEG830"))
+        send(HttpMethod.Delete, "/api/companies/1/income-tax/2026/donation-certificates/$certId", "", HttpStatusCode.NoContent)
+        assertEquals(0, get("/api/companies/1/income-tax/2026").obj.getValue("result").long("donationDeduction"))
+
         // 源泉所得税は翌年に繰り越さない（事業主貸と同じく元入金に入る）
         val carry = get("/api/companies/1/opening/2027/carry-forward").jsonArray
         assertTrue(carry.none { it.obj.getValue("accountId").jsonPrimitive.int == withholding })

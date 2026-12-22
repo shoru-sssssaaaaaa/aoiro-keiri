@@ -47,6 +47,8 @@ object IncomeTaxXtx {
         myNumber: String?,
         familyNumbers: Map<String, String> = emptyMap(),
         today: LocalDate = LocalDate.now(),
+        /** 第三者作成の証明書（寄附金控除の証明書の XML 要素。署名ごとそのまま入れる） */
+        attachments: List<String> = emptyList(),
     ): String {
         require(ret.year in supportedYears) { "e-Tax の書き出しは令和8年分（2026年分）に対応しています" }
         val missing = ret.filer.missingForEtax()
@@ -59,12 +61,16 @@ object IncomeTaxXtx {
         data.el(PROCEDURE) {
             attr("VR", PROCEDURE_VERSION)
             attr("id", PROCEDURE)
-            catalog(listOf("KOA020-1", "KOA210-1"))
+            catalog(listOf("KOA020-1", "KOA210-1"), attachments.map { attachmentId(it) })
             el("CONTENTS") {
                 attr("id", "CONTENTS")
                 it(this, f, ret.year, myNumber)
                 koa020(this, ret, myNumber != null, familyNumbers, today)
                 koa210(this, ret, blue, statementLines, today)
+                if (attachments.isNotEmpty()) el("TENPU") {
+                    attr("id", "TENPU")
+                    attachments.forEach { raw(it) }
+                }
             }
         }
         val sb = StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
@@ -73,6 +79,9 @@ object IncomeTaxXtx {
     }
 
     fun fileName(year: Int) = "shotoku_${year}.xtx"
+
+    private fun attachmentId(xml: String): String =
+        Regex("""^<[^>]*?\sid="([^"]+)"""").find(xml)?.groupValues?.get(1) ?: error("添付する証明書に id がありません")
 
     // ---- IT部（納税者の基本情報。帳票からは IDREF で参照する） ----
 
@@ -264,7 +273,7 @@ object IncomeTaxXtx {
                     amountText("ABH00260", quake.oldLongTerm)
                     if (noYearEnd) amountText("ABH00265", quake.oldLongTerm)
                 }
-                val donations = ret.inputs.donations.filter { it.amount > 0 }
+                val donations = ret.allDonations.filter { it.amount > 0 }
                 if (donations.isNotEmpty()) el("ABH00270") {
                     // 申告書の欄は1つなので、2件以上は「〇〇ほかN件」と合計にする
                     val first = donations.first()

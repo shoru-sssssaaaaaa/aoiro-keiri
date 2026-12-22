@@ -1,7 +1,10 @@
 package jp.aoiro.keiri.db
 
 import jp.aoiro.keiri.domain.*
+import jp.aoiro.keiri.etax.CertifiedDonation
 import jp.aoiro.keiri.etax.ConsumptionTaxXtx
+import jp.aoiro.keiri.etax.DonationCertificates
+import jp.aoiro.keiri.etax.ParsedDonationCertificate
 import jp.aoiro.keiri.etax.IncomeTaxXtx
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -152,6 +155,22 @@ data class ConsumptionTaxReturn(
     val checks: List<ReturnCheck>,
 )
 
+@Serializable
+data class CertificateUpload(val fileName: String = "", val xml: String)
+
+/** 読み込んだ寄附金控除の証明書（XML） */
+@Serializable
+data class DonationCertificateSummary(
+    val id: Long,
+    val fileName: String,
+    val formId: String,
+    val donorName: String,
+    val issuer: String,
+    val donations: List<CertifiedDonation>,
+    val total: Long,
+    val signatureValid: Boolean?,
+)
+
 /** 確定申告（所得税）の画面に出すもの一式 */
 @Serializable
 data class IncomeTaxReturn(
@@ -159,11 +178,23 @@ data class IncomeTaxReturn(
     val filer: TaxFiler,
     val inputs: IncomeTaxInputs,
     val withholding: List<WithholdingRow>,
+    /** 読み込んだ寄附金控除の証明書。寄附金は inputs.donations（手入力）と合わせて計算する */
+    val certificates: List<DonationCertificateSummary> = emptyList(),
     val result: IncomeTaxResult,
     /** 寄附金のうち都道府県・市区町村分（住民税の欄） */
     val hometownDonations: Long,
     val checks: List<ReturnCheck>,
-)
+) {
+    /** 証明書の分（都道府県・市区町村ごとに1行）を手入力の寄附に足したもの */
+    val allDonations: List<DonationItem>
+        get() = inputs.donations + certificateDonations(certificates)
+}
+
+/** 証明書の寄附を寄附先ごとにまとめる */
+fun certificateDonations(certs: List<DonationCertificateSummary>): List<DonationItem> =
+    certs.flatMap { it.donations }.groupBy { it.name to it.hometown }
+        .map { (k, v) -> DonationItem(name = k.first.ifBlank { "寄附先" }, amount = v.sumOf { it.amount }, hometown = k.second) }
+        .filter { it.amount > 0 }
 
 class TaxReturnRepository(
     private val db: Database,
@@ -283,21 +314,24 @@ class TaxReturnRepository(
         val inputs = inputs(year)
         val blue = statements.blueReturn(year, inputs.blueDeductionMaximum)
         val withholding = withholding(year).map { it.copy(location = inputs.payerLocations[it.payer].orEmpty()) }
+        val certificates = certificates(year)
+        val certDonations = certificateDonations(certificates)
         val result = IncomeTaxCalculator.calculate(
             year = year,
             businessRevenue = blue.sales + blue.miscIncome,
             incomeBeforeBlueDeduction = blue.incomeBeforeBlueDeduction,
             withholdingTax = withholding.sumOf { it.withheld },
-            inputs = inputs,
+            inputs = inputs.copy(donations = inputs.donations + certDonations),
         )
         return IncomeTaxReturn(
             year = year,
             filer = filer,
             inputs = inputs,
             withholding = withholding,
+            certificates = certificates,
             result = result,
-            hometownDonations = inputs.donations.filter { it.hometown }.sumOf { it.amount },
-            checks = checks(year, filer, inputs, blue, withholding, result),
+            hometownDonations = (inputs.donations + certDonations).filter { it.hometown }.sumOf { it.amount },
+            checks = checks(year, filer, inputs, blue, withholding, result) + certificateChecks(filer, inputs, certificates),
         )
     }
 
@@ -309,8 +343,70 @@ class TaxReturnRepository(
         val blue = statements.blueReturn(year, ret.inputs.blueDeductionMaximum)
         val lines = AccountRepository(db).list().associate { it.id to (it.statementLine ?: it.name) }
         val number = myNumber?.filter { it.isDigit() }?.takeIf { it.isNotEmpty() }
+        val attachments = db.read {
+            query("select xml from donation_certificates where company_id = ? and year = ? order by id", companyId, year) { it.getString(1) }
+        }.map { DonationCertificates.parse(it).element }
         val family = familyNumbers.mapValues { (_, v) -> v.filter { it.isDigit() } }.filterValues { it.isNotEmpty() }
-        return IncomeTaxXtx.build(ret, blue, lines, number, family)
+        return IncomeTaxXtx.build(ret, blue, lines, number, family, attachments = attachments)
+    }
+
+    // ---- 寄附金控除の証明書（XML） ----
+
+    fun certificates(year: Int): List<DonationCertificateSummary> = db.read {
+        query("select id, file_name, xml from donation_certificates where company_id = ? and year = ? order by id", companyId, year) {
+            Triple(it.getLong(1), it.getString(2), it.getString(3))
+        }
+    }.map { (id, name, xml) -> summary(id, name, DonationCertificates.parse(xml)) }
+
+    private fun summary(id: Long, fileName: String, c: ParsedDonationCertificate) = DonationCertificateSummary(
+        id = id, fileName = fileName, formId = c.formId, donorName = c.donorName, issuer = c.issuer,
+        donations = c.donations, total = c.donations.sumOf { it.amount }, signatureValid = c.signatureValid,
+    )
+
+    fun addCertificate(year: Int, fileName: String, xml: String): DonationCertificateSummary {
+        require(year in IncomeTaxCalculator.supportedYears) { "${year}年分には対応していません" }
+        require(xml.length <= 2_000_000) { "ファイルが大きすぎます" }
+        val c = DonationCertificates.parse(xml)
+        require(c.signatureValid != false) { "証明書の XML 署名が一致しません。発行元のサイトからダウンロードし直してください" }
+        if (c.year != null) require(c.year == year) { "${c.year}年分の証明書です。${year}年分には読み込めません" }
+        val name = fileName.substringAfterLast('/').substringAfterLast('\\').take(200).ifBlank { "${c.formId}.xml" }
+        val id = db.tx {
+            val dup = query("select 1 from donation_certificates where company_id = ? and year = ? and cert_id = ?", companyId, year, c.certId) { 1 }
+            if (dup.isNotEmpty()) throw ConflictException("この証明書はもう読み込んであります")
+            insertReturningId(
+                "insert into donation_certificates (company_id, year, form_id, cert_id, file_name, xml) values (?, ?, ?, ?, ?, ?)",
+                companyId, year, c.formId, c.certId, name, xml,
+            )
+        }
+        return summary(id, name, c)
+    }
+
+    fun certificateXml(year: Int, id: Long): Pair<String, String> = db.read {
+        query("select file_name, xml from donation_certificates where company_id = ? and year = ? and id = ?", companyId, year, id) {
+            it.getString(1) to it.getString(2)
+        }.singleOrNull()
+    } ?: throw NotFoundException("証明書が見つかりません")
+
+    fun deleteCertificate(year: Int, id: Long) {
+        val n = db.tx { update("delete from donation_certificates where company_id = ? and year = ? and id = ?", companyId, year, id) }
+        if (n == 0) throw NotFoundException("証明書が見つかりません")
+    }
+
+    private fun certificateChecks(filer: TaxFiler, inputs: IncomeTaxInputs, certs: List<DonationCertificateSummary>): List<ReturnCheck> = buildList {
+        if (certs.isEmpty()) return@buildList
+        add(ReturnCheck(CheckLevel.OK, "寄附金控除の証明書 ${certs.size}件を e-Tax 用ファイルに添付します", "証明書の寄附（${"%,d".format(certs.sumOf { it.total })}円）は寄附金控除に入っています。紙の受領証明書は不要です"))
+        val unsigned = certs.filter { it.signatureValid == null }
+        if (unsigned.isNotEmpty()) {
+            add(ReturnCheck(CheckLevel.WARN, "署名を確かめられない証明書があります", unsigned.joinToString("、") { it.fileName } + "。e-Tax で受け付けられないときは、発行元のサイトからダウンロードし直してください", "#donations"))
+        }
+        val myName = filer.name.replace(Regex("[\\s　]"), "")
+        val others = certs.filter { myName.isNotEmpty() && it.donorName.replace(Regex("[\\s　]"), "") != myName }
+        if (others.isNotEmpty()) {
+            add(ReturnCheck(CheckLevel.WARN, "寄附者の名前が申告者と違う証明書があります", others.joinToString("、") { "${it.fileName}（${it.donorName}）" } + "。寄附金控除は寄附した本人しか受けられません", "#donations"))
+        }
+        if (inputs.donations.any { it.amount > 0 }) {
+            add(ReturnCheck(CheckLevel.INFO, "手入力の寄附と証明書の寄附を合計しています", "同じ寄附を二重に入れていないか確かめてください", "#donations"))
+        }
     }
 
     // ---- 消費税 ----
@@ -395,6 +491,9 @@ class TaxReturnRepository(
         require(errors.isEmpty()) { errors.joinToString("\n") { "${it.title}: ${it.detail}" } }
         val figures = requireNotNull(ret.figures)
         val number = myNumber?.filter { it.isDigit() }?.takeIf { it.isNotEmpty() }
+        val attachments = db.read {
+            query("select xml from donation_certificates where company_id = ? and year = ? order by id", companyId, year) { it.getString(1) }
+        }.map { DonationCertificates.parse(it).element }
         return ConsumptionTaxXtx.build(year, filer(), figures, ret.inputs, number)
     }
 

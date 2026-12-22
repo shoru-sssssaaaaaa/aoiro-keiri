@@ -13,7 +13,7 @@ import { TAX_OFFICES } from '../taxOffices'
 import { saveBlob } from '../download'
 import ConsumptionTaxPanel from './ConsumptionTaxPanel'
 import { Checks, Row } from '../components/ReturnParts'
-import { FamilyNumbers, FamilySection, PayerLocations, SalarySection } from './TaxReturnSections'
+import { CertificatesSection, FamilyNumbers, FamilySection, PayerLocations, SalarySection } from './TaxReturnSections'
 
 /** e-Tax 用ファイルを書き出せる年分（国税庁のスキーマの版に合わせる） */
 const XTX_YEARS = [2026]
@@ -78,7 +78,7 @@ export default function TaxReturn() {
           <Checks checks={data.checks} />
           <ResultCard data={data} />
           <FilerForm initial={data.filer} onSaved={() => { toast('success', '申告者の情報を保存しました'); void load() }} />
-          <InputsForm key={data.year} year={data.year} initial={data.inputs} withholding={data.withholding} onSaved={() => { toast('success', '保存して計算し直しました'); void load() }} />
+          <InputsForm key={data.year} year={data.year} initial={data.inputs} withholding={data.withholding} certificates={data.certificates} onCertificatesChanged={() => void load()} onSaved={() => { toast('success', '保存して計算し直しました'); void load() }} />
           {/* 家族が変わったら入力中のマイナンバーを捨てる（並び順で人を対応させているため） */}
           <ExportCard key={JSON.stringify([data.year, data.inputs.spouse, data.inputs.dependents])} data={data} />
         </>
@@ -299,10 +299,12 @@ function Amount({ label, value, onChange }: { label: ReactNode; value: number; o
   )
 }
 
-function InputsForm({ year, initial, withholding, onSaved }: {
+function InputsForm({ year, initial, withholding, certificates, onCertificatesChanged, onSaved }: {
   year: number
   initial: IncomeTaxInputs
   withholding: IncomeTaxReturn['withholding']
+  certificates: IncomeTaxReturn['certificates']
+  onCertificatesChanged: () => void
   onSaved: () => void
 }) {
   const [x, setX] = useState<IncomeTaxInputs>(initial)
@@ -361,8 +363,9 @@ function InputsForm({ year, initial, withholding, onSaved }: {
           <p className="hint">新制度・旧制度は控除証明書に書いてあります（平成24年以降の契約は新制度）。</p>
         </details>
 
+        <CertificatesSection year={year} certificates={certificates} onChanged={onCertificatesChanged} />
         <div>
-          <div className="field-label"><span>寄附金（ふるさと納税など）</span></div>
+          <div className="field-label"><span>{certificates.length > 0 ? '寄附金（証明書の XML がないもの）' : '寄附金（ふるさと納税など）'}</span></div>
           {donations.map((d, i) => (
             <div className="row" key={i} style={{ marginBottom: '0.4rem' }}>
               <input value={d.name} placeholder="寄附先（例: 北海道○○町）" onChange={(e) => updateDonation(i, { name: e.target.value })} style={{ flex: 2, minWidth: 160 }} aria-label="寄附先" />
@@ -434,7 +437,7 @@ function ExportCard({ data }: { data: IncomeTaxReturn }) {
         <p className="hint">e-Tax 用ファイルは令和8年分（2026年分）から対応しています。この年分は上の数字を確定申告書等作成コーナーに入力して申告してください。</p>
       ) : (
         <>
-          <p>申告書 第一表・第二表と青色申告決算書をまとめた1つのファイルです。</p>
+          <p>申告書 第一表・第二表と青色申告決算書をまとめた1つのファイルです。{data.certificates.length > 0 && `読み込んだ寄附金控除の証明書 ${data.certificates.length}件も、署名ごと添付します。`}</p>
           <div className="form-grid">
             <label>
               <span>マイナンバー（12桁・保存しません）</span>

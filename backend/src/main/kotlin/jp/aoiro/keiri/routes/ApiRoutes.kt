@@ -333,6 +333,25 @@ fun Route.apiRoutes(s: Services) {
     route("/income-tax/{year}") {
         get { call.respond(call.company.services.taxReturns.incomeTaxReturn(call.intParam("year"))) }
         put("/inputs") { call.respond(call.company.services.taxReturns.saveInputs(call.intParam("year"), call.receive())) }
+        // ふるさと納税サイトなどの電子的控除証明書（XML）
+        route("/donation-certificates") {
+            post {
+                val req = call.receive<CertificateUpload>()
+                call.respond(HttpStatusCode.Created, call.company.services.taxReturns.addCertificate(call.intParam("year"), req.fileName, req.xml))
+            }
+            get("/{id}/xml") {
+                val (name, xml) = call.company.services.taxReturns.certificateXml(call.intParam("year"), call.longParam("id"))
+                call.response.header(
+                    HttpHeaders.ContentDisposition,
+                    ContentDisposition.Attachment.withParameter(ContentDisposition.Parameters.FileName, name).toString(),
+                )
+                call.respondBytes(xml.toByteArray(Charsets.UTF_8), ContentType.Application.Xml)
+            }
+            delete("/{id}") {
+                call.company.services.taxReturns.deleteCertificate(call.intParam("year"), call.longParam("id"))
+                call.respond(HttpStatusCode.NoContent)
+            }
+        }
         // e-Tax 用ファイル（.xtx）。マイナンバーは保存せず、このリクエストの中でだけ使う
         post("/xtx") {
             val year = call.intParam("year")
