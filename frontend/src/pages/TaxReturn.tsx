@@ -13,6 +13,7 @@ import { TAX_OFFICES } from '../taxOffices'
 import { saveBlob } from '../download'
 import ConsumptionTaxPanel from './ConsumptionTaxPanel'
 import { Checks, Row } from '../components/ReturnParts'
+import { FamilyNumbers, FamilySection, PayerLocations, SalarySection } from './TaxReturnSections'
 
 /** e-Tax 用ファイルを書き出せる年分（国税庁のスキーマの版に合わせる） */
 const XTX_YEARS = [2026]
@@ -63,11 +64,11 @@ export default function TaxReturn() {
       {tab === 'income' && <PageGuide id="tax-return" title="e-Tax で出すまでの流れ">
         <ol className="steps">
           <li><strong>1年分の記帳と決算を済ませる</strong><span><Link to="/closing">決算</Link>で減価償却と家事按分の仕訳を作り、<Link to="/statement">決算書</Link>を確かめます。</span></li>
-          <li><strong>このページで申告者の情報と控除を入れる</strong><span>国民年金や国民健康保険、ふるさと納税など、払った額を入れると税額を計算します。</span></li>
+          <li><strong>このページで申告者の情報・家族・控除を入れる</strong><span>会社からの給与（<Term name="副業モード" />）、扶養している家族、国民年金やふるさと納税などを入れると税額を計算します。</span></li>
           <li><strong>提出前チェックを確かめて、e-Tax 用ファイルを書き出す</strong><span>マイナンバーは保存しません。書き出すときにだけ入力します。</span></li>
           <li><strong>e-Taxソフト(WEB版) で読み込んで送信</strong><span>マイナンバーカードとスマホでログインし、「作成済みデータの利用」からファイルを読み込んで署名・送信します。</span></li>
         </ol>
-        <p className="hint">給与や年金などほかの所得がある方、医療費控除・扶養控除・住宅ローン控除を受ける方は、このページの数字を確定申告書等作成コーナーに入力して申告してください。</p>
+        <p className="hint">年金・株式・不動産などほかの所得がある方、医療費控除・住宅ローン控除を受ける方は、このページの数字を確定申告書等作成コーナーに入力して申告してください。</p>
       </PageGuide>}
 
       {tab === 'consumption' && <ConsumptionTaxPanel key={year} year={year} />}
@@ -77,8 +78,9 @@ export default function TaxReturn() {
           <Checks checks={data.checks} />
           <ResultCard data={data} />
           <FilerForm initial={data.filer} onSaved={() => { toast('success', '申告者の情報を保存しました'); void load() }} />
-          <InputsForm key={data.year} year={data.year} initial={data.inputs} onSaved={() => { toast('success', '控除を保存しました'); void load() }} />
-          <ExportCard data={data} />
+          <InputsForm key={data.year} year={data.year} initial={data.inputs} withholding={data.withholding} onSaved={() => { toast('success', '保存して計算し直しました'); void load() }} />
+          {/* 家族が変わったら入力中のマイナンバーを捨てる（並び順で人を対応させているため） */}
+          <ExportCard key={JSON.stringify([data.year, data.inputs.spouse, data.inputs.dependents])} data={data} />
         </>
       )}
     </section>
@@ -103,14 +105,25 @@ function ResultCard({ data }: { data: IncomeTaxReturn }) {
       <table>
         <tbody>
           <Row no="ア" label="収入金額等 事業（営業等）" value={r.businessRevenue} />
+          {r.salaryRevenue > 0 && <Row no="カ" label="収入金額等 給与" value={r.salaryRevenue} />}
           <Row no="①" label="所得金額等 事業（営業等）" value={r.businessIncome}>
             <span className="hint" style={{ margin: '0 0 0 0.4rem' }}>（<Term name="青色申告特別控除" /> {yen(r.blueDeduction)} を引いた後）</span>
           </Row>
+          {r.salaryRevenue > 0 && (
+            <Row no="⑥" label="所得金額等 給与" value={r.salaryIncome}>
+              <span className="hint" style={{ margin: '0 0 0 0.4rem' }}>
+                （給与所得控除 {yen(r.salaryDeduction)}{r.incomeAdjustmentDeduction > 0 && `・所得金額調整控除 ${yen(r.incomeAdjustmentDeduction)}`} を引いた後）
+              </span>
+            </Row>
+          )}
           <Row no="⑫" label="所得金額 合計" value={r.totalIncome} total />
           {r.socialInsuranceDeduction > 0 && <Row no="⑬" label="社会保険料控除" value={r.socialInsuranceDeduction} />}
           {r.smallBusinessMutualAidDeduction > 0 && <Row no="⑭" label="小規模企業共済等掛金控除" value={r.smallBusinessMutualAidDeduction} />}
           {r.lifeInsuranceDeduction > 0 && <Row no="⑮" label="生命保険料控除" value={r.lifeInsuranceDeduction} />}
           {r.earthquakeInsuranceDeduction > 0 && <Row no="⑯" label="地震保険料控除" value={r.earthquakeInsuranceDeduction} />}
+          {r.disabilityDeduction > 0 && <Row no="⑲⑳" label="障害者控除" value={r.disabilityDeduction} />}
+          {r.spouseDeduction > 0 && <Row no="㉑㉒" label={r.spouseSpecial ? '配偶者特別控除' : '配偶者控除'} value={r.spouseDeduction} />}
+          {r.dependentDeduction > 0 && <Row no="㉓" label={<Term name="扶養控除" />} value={r.dependentDeduction} />}
           <Row no="㉕" label={<Term name="基礎控除" />} value={r.basicDeduction} />
           <Row no="㉖" label="⑬から㉕までの計" value={r.subtotalDeductions} />
           {r.donationDeduction > 0 && <Row no="㉙" label="寄附金控除" value={r.donationDeduction} />}
@@ -128,14 +141,15 @@ function ResultCard({ data }: { data: IncomeTaxReturn }) {
       <p className="hint">番号は令和8年分の申告書（第一表）の欄の番号です。青色申告特別控除額は「その他」の59欄に入ります。住民税・事業税はこの申告をもとに市区町村・都道府県が計算します。</p>
 
       <h3>第二表 所得の内訳（源泉徴収税額）</h3>
-      {data.withholding.length === 0 ? (
+      {data.withholding.length === 0 && data.inputs.salaries.length === 0 ? (
         <p className="hint">源泉徴収された売上はありません。報酬から所得税を差し引かれて入金されたときは、<Link to="/new">取引登録</Link>の売上で「源泉徴収されて入金された」にチェックを入れてください。</p>
       ) : (
         <table>
-          <thead><tr><th>支払者</th><th className="num">収入金額</th><th className="num">源泉徴収税額</th></tr></thead>
+          <thead><tr><th>種類</th><th>支払者</th><th className="num">収入金額</th><th className="num">源泉徴収税額</th></tr></thead>
           <tbody>
-            {data.withholding.map((w) => <tr key={w.payer}><td>{w.payer}</td><td className="num">{yen(w.revenue)}</td><td className="num">{yen(w.withheld)}</td></tr>)}
-            <tr className="total"><td>合計</td><td></td><td className="num">{yen(r.withholdingTax)}</td></tr>
+            {data.inputs.salaries.map((s, i) => <tr key={`s${i}`}><td>給与</td><td>{s.payer}</td><td className="num">{yen(s.revenue)}</td><td className="num">{yen(s.withheld)}</td></tr>)}
+            {data.withholding.map((w) => <tr key={w.payer}><td>事業</td><td>{w.payer}</td><td className="num">{yen(w.revenue)}</td><td className="num">{yen(w.withheld)}</td></tr>)}
+            <tr className="total"><td>合計</td><td></td><td></td><td className="num">{yen(r.withholdingTax)}</td></tr>
           </tbody>
         </table>
       )}
@@ -285,7 +299,12 @@ function Amount({ label, value, onChange }: { label: ReactNode; value: number; o
   )
 }
 
-function InputsForm({ year, initial, onSaved }: { year: number; initial: IncomeTaxInputs; onSaved: () => void }) {
+function InputsForm({ year, initial, withholding, onSaved }: {
+  year: number
+  initial: IncomeTaxInputs
+  withholding: IncomeTaxReturn['withholding']
+  onSaved: () => void
+}) {
   const [x, setX] = useState<IncomeTaxInputs>(initial)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -315,10 +334,17 @@ function InputsForm({ year, initial, onSaved }: { year: number; initial: IncomeT
 
   return (
     <div className="card">
-      <h3><Term name="所得控除" />など（{year}年中に払った額）</h3>
+      <h3>給与・家族</h3>
+      <div className="form-stack">
+        <SalarySection salaries={x.salaries} onChange={(v) => set('salaries', v)} />
+        <FamilySection year={year} spouse={x.spouse} dependents={x.dependents} onSpouse={(v) => set('spouse', v)} onDependents={(v) => set('dependents', v)} />
+        <PayerLocations payers={withholding.filter((w) => w.payer !== '（取引先未入力）')} value={x.payerLocations} onChange={(v) => set('payerLocations', v)} />
+      </div>
+
+      <h3 style={{ marginTop: '1.5rem' }}><Term name="所得控除" />など（{year}年中に払った額）</h3>
       <p className="hint">控除証明書や領収書の金額を入れます。e-Tax なら証明書の提出は不要ですが、5年間保管してください。</p>
       <div className="form-stack">
-        <PremiumRows label="社会保険料（国民年金・国民健康保険など）" placeholder="国民年金" items={x.socialInsurance} onChange={(v) => set('socialInsurance', v)} />
+        <PremiumRows label={x.salaries.length > 0 ? '社会保険料（給与から引かれた分のほかに、自分で払ったもの）' : '社会保険料（国民年金・国民健康保険など）'} placeholder="国民年金" items={x.socialInsurance} onChange={(v) => set('socialInsurance', v)} />
         <PremiumRows label="小規模企業共済・iDeCo" placeholder="小規模企業共済" items={x.smallBusinessMutualAid} onChange={(v) => set('smallBusinessMutualAid', v)} />
 
         <details className="more">
@@ -375,6 +401,9 @@ function InputsForm({ year, initial, onSaved }: { year: number; initial: IncomeT
 function ExportCard({ data }: { data: IncomeTaxReturn }) {
   const toast = useToast()
   const [myNumber, setMyNumber] = useState('')
+  const [familyNumbers, setFamilyNumbers] = useState<Record<string, string>>({})
+  const familyDigits: Record<string, string> = Object.fromEntries(Object.entries(familyNumbers).map(([k, v]) => [k, v.replace(/\D/g, '')]).filter(([, v]) => v !== ''))
+  const familyInvalid = Object.values(familyDigits).some((v) => v.length !== 12)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const supported = XTX_YEARS.includes(data.year)
@@ -386,9 +415,10 @@ function ExportCard({ data }: { data: IncomeTaxReturn }) {
     setBusy(true)
     setError('')
     try {
-      const { blob, filename } = await api.incomeTaxXtx(data.year, digits)
+      const { blob, filename } = await api.incomeTaxXtx(data.year, digits, familyDigits)
       saveBlob(blob, filename)
       setMyNumber('')
+      setFamilyNumbers({})
       toast('success', `${filename} を書き出しました`)
     } catch (e) {
       setError(errorText(e))
@@ -411,10 +441,11 @@ function ExportCard({ data }: { data: IncomeTaxReturn }) {
               <input value={myNumber} onChange={(e) => setMyNumber(e.target.value)} inputMode="numeric" autoComplete="off" placeholder="空欄なら e-Tax で入力" />
               {myNumberInvalid && <span className="field-error">12桁の数字で入力してください</span>}
             </label>
+            <FamilyNumbers spouse={data.inputs.spouse} dependents={data.inputs.dependents} value={familyNumbers} onChange={setFamilyNumbers} />
           </div>
           {blocked && <div className="notice warn"><Icon name="alert" size={18} />提出前チェックの「要対応」を直すと書き出せます</div>}
           {error && <div className="notice error"><Icon name="alert" size={18} />{error}</div>}
-          <button type="button" className="big" onClick={exportFile} disabled={busy || blocked || myNumberInvalid}>
+          <button type="button" className="big" onClick={exportFile} disabled={busy || blocked || myNumberInvalid || familyInvalid}>
             <Icon name="upload" size={18} />{busy ? '書き出し中…' : 'e-Tax 用ファイルを書き出す'}
           </button>
 

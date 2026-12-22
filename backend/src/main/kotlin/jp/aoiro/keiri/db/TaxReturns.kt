@@ -134,7 +134,11 @@ enum class CheckLevel { OK, WARN, ERROR, INFO }
 data class ReturnCheck(val level: CheckLevel, val title: String, val detail: String = "", val link: String? = null)
 
 @Serializable
-data class XtxRequest(val myNumber: String? = null)
+data class XtxRequest(
+    val myNumber: String? = null,
+    /** 家族のマイナンバー（"spouse" と "dependent-0" など）。保存しない */
+    val familyNumbers: Map<String, String> = emptyMap(),
+)
 
 /** 消費税の申告の画面に出すもの一式。figures は2割特例・3割特例のときだけ */
 @Serializable
@@ -227,6 +231,9 @@ class TaxReturnRepository(
             socialInsurance = inputs.socialInsurance.map { it.copy(kind = it.kind.trim()) }.filter { it.kind.isNotEmpty() || it.amount != 0L },
             smallBusinessMutualAid = inputs.smallBusinessMutualAid.map { it.copy(kind = it.kind.trim()) }.filter { it.kind.isNotEmpty() || it.amount != 0L },
             donations = inputs.donations.map { it.copy(name = it.name.trim(), address = it.address.trim()) }.filter { it.name.isNotEmpty() || it.amount != 0L },
+            salaries = inputs.salaries.map { it.copy(payer = it.payer.trim(), payerLocation = it.payerLocation.trim()) }
+                .filter { it.payer.isNotEmpty() || it.revenue != 0L },
+            payerLocations = inputs.payerLocations.mapKeys { it.key.trim() }.mapValues { it.value.trim() }.filter { it.key.isNotEmpty() && it.value.isNotEmpty() },
         )
         cleaned.validate()
         // 計算できる組み合わせか（55万円は令和8年分までなど）を先に確かめる
@@ -275,7 +282,7 @@ class TaxReturnRepository(
         val filer = filer()
         val inputs = inputs(year)
         val blue = statements.blueReturn(year, inputs.blueDeductionMaximum)
-        val withholding = withholding(year)
+        val withholding = withholding(year).map { it.copy(location = inputs.payerLocations[it.payer].orEmpty()) }
         val result = IncomeTaxCalculator.calculate(
             year = year,
             businessRevenue = blue.sales + blue.miscIncome,
@@ -295,14 +302,15 @@ class TaxReturnRepository(
     }
 
     /** e-Tax 用ファイル。提出前チェックにエラーがあれば書き出さない */
-    fun incomeTaxXtx(year: Int, myNumber: String?): String {
+    fun incomeTaxXtx(year: Int, myNumber: String?, familyNumbers: Map<String, String> = emptyMap()): String {
         val ret = incomeTaxReturn(year)
         val errors = ret.checks.filter { it.level == CheckLevel.ERROR }
         require(errors.isEmpty()) { errors.joinToString("\n") { "${it.title}: ${it.detail}" } }
         val blue = statements.blueReturn(year, ret.inputs.blueDeductionMaximum)
         val lines = AccountRepository(db).list().associate { it.id to (it.statementLine ?: it.name) }
         val number = myNumber?.filter { it.isDigit() }?.takeIf { it.isNotEmpty() }
-        return IncomeTaxXtx.build(ret, blue, lines, number)
+        val family = familyNumbers.mapValues { (_, v) -> v.filter { it.isDigit() } }.filterValues { it.isNotEmpty() }
+        return IncomeTaxXtx.build(ret, blue, lines, number, family)
     }
 
     // ---- 消費税 ----
@@ -437,7 +445,35 @@ class TaxReturnRepository(
         if (withholding.any { it.revenue <= 0 }) {
             add(ReturnCheck(CheckLevel.WARN, "源泉徴収された取引先の売上が見つかりません", "売上の仕訳の取引先名と、源泉所得税の仕訳の取引先名をそろえてください", "/journal?tab=all"))
         }
-        if (withholding.size > 4) {
+        if (withholding.any { it.location.isEmpty() } || inputs.salaries.any { it.payerLocation.isEmpty() }) {
+            add(ReturnCheck(CheckLevel.WARN, "支払者の法人番号か所在地が入っていません", "申告書第二表「所得の内訳」に、源泉徴収した会社の法人番号（13桁）か所在地が必要です。e-Tax で送信する前のチェックで止まります", "#withholding"))
+        }
+        if (inputs.salaries.isNotEmpty()) {
+            val notAdjusted = inputs.salaries.any { !it.yearEndAdjusted }
+            add(ReturnCheck(
+                CheckLevel.INFO,
+                "給与と合算して計算しています（副業モード）",
+                if (notAdjusted) "年末調整を受けていない給与は、給与から差し引かれた社会保険料を給与明細の1年分の合計で入れてください。生命保険料なども下の欄に入れます"
+                else "年末調整で受けた生命保険料控除・地震保険料控除なども、源泉徴収票を見て下の欄に入れてください（申告書ではまとめて計算し直します）",
+            ))
+            if (result.incomeAdjustmentDeduction > 0) {
+                add(ReturnCheck(CheckLevel.OK, "所得金額調整控除 ${"%,d".format(result.incomeAdjustmentDeduction)}円を差し引いています", "給与が850万円を超えていて、23歳未満などの扶養親族がいるためです"))
+            }
+            if (result.salaryIncome + result.businessIncome < 0) {
+                add(ReturnCheck(CheckLevel.WARN, "給与と相殺しきれない赤字があります", "純損失の繰越しは申告書第四表が必要で、このアプリでは書き出せません。確定申告書等作成コーナーで申告してください"))
+            }
+        }
+        val family = FamilyDeductions(year, inputs.spouse, inputs.dependents)
+        family.possibleSpecificRelatives.forEach {
+            add(ReturnCheck(CheckLevel.WARN, "「${it.name}」は特定親族特別控除の対象かもしれません", "19〜22歳で所得が${family.incomeLimit / 10_000}万円を超え123万円以下の親族は、このアプリでは計算しません。確定申告書等作成コーナーで申告してください", "#family"))
+        }
+        inputs.dependents.filter { it.income > family.incomeLimit && it !in family.possibleSpecificRelatives }.forEach {
+            add(ReturnCheck(CheckLevel.INFO, "「${it.name}」は所得が${family.incomeLimit / 10_000}万円を超えるので扶養親族になりません", "", "#family"))
+        }
+        if (inputs.spouse != null && result.spouseDeduction == 0L && result.totalIncome > 10_000_000) {
+            add(ReturnCheck(CheckLevel.INFO, "合計所得金額が1,000万円を超えるので、配偶者控除・配偶者特別控除はありません", "配偶者は住民税のために第二表に書き出します"))
+        }
+        if (withholding.size + inputs.salaries.size > 4) {
             add(ReturnCheck(CheckLevel.INFO, "源泉徴収の支払者が5件以上あります", "申告書第二表の欄は4行なので、4行目に「〇〇ほかN件」とまとめて書き出します"))
         }
 
@@ -465,7 +501,7 @@ class TaxReturnRepository(
         add(ReturnCheck(
             CheckLevel.INFO,
             "このアプリで計算しない控除があります",
-            "給与・年金などほかの所得、医療費控除、配偶者控除・扶養控除、住宅ローン控除などがある場合は、確定申告書等作成コーナーで申告してください",
+            "年金・株式・不動産などほかの所得、医療費控除、ひとり親・寡婦控除、本人の障害者控除、国外に住む家族の扶養、住宅ローン控除などがある場合は、確定申告書等作成コーナーで申告してください",
         ))
     }
 }

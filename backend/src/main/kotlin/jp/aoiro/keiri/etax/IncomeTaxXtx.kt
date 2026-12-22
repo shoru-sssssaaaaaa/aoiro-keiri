@@ -8,7 +8,10 @@ import jp.aoiro.keiri.db.RentRow
 import jp.aoiro.keiri.db.TaxFiler
 import jp.aoiro.keiri.domain.DepreciationCalculator
 import jp.aoiro.keiri.domain.DepreciationMethod
+import jp.aoiro.keiri.domain.Disability
+import jp.aoiro.keiri.domain.FamilyDeductions
 import jp.aoiro.keiri.domain.PremiumItem
+import jp.aoiro.keiri.domain.SalarySlip
 import jp.aoiro.keiri.domain.WithholdingRow
 import java.time.LocalDate
 
@@ -42,12 +45,14 @@ object IncomeTaxXtx {
         blue: BlueReturnStatement,
         statementLines: Map<Int, String>,
         myNumber: String?,
+        familyNumbers: Map<String, String> = emptyMap(),
         today: LocalDate = LocalDate.now(),
     ): String {
         require(ret.year in supportedYears) { "e-Tax の書き出しは令和8年分（2026年分）に対応しています" }
         val missing = ret.filer.missingForEtax()
         require(missing.isEmpty()) { "申告者の情報が足りません: ${missing.joinToString("・")}" }
         require(myNumber == null || myNumber.matches(Regex("\\d{12}"))) { "マイナンバーは12桁の数字です" }
+        require(familyNumbers.values.all { it.matches(Regex("\\d{12}")) }) { "家族のマイナンバーは12桁の数字です" }
         val f = ret.filer
 
         val data = El("DATA").attr("xmlns", NS_SHOTOKU).attr("xmlns:gen", NS_GENERAL).attr("id", "DATA")
@@ -58,7 +63,7 @@ object IncomeTaxXtx {
             el("CONTENTS") {
                 attr("id", "CONTENTS")
                 it(this, f, ret.year, myNumber)
-                koa020(this, ret, myNumber != null, today)
+                koa020(this, ret, myNumber != null, familyNumbers, today)
                 koa210(this, ret, blue, statementLines, today)
             }
         }
@@ -118,7 +123,7 @@ object IncomeTaxXtx {
 
     // ---- 申告書 第一表・第二表 ----
 
-    private fun koa020(parent: El, ret: IncomeTaxReturn, hasMyNumber: Boolean, today: LocalDate) = parent.el("KOA020") {
+    private fun koa020(parent: El, ret: IncomeTaxReturn, hasMyNumber: Boolean, familyNumbers: Map<String, String>, today: LocalDate) = parent.el("KOA020") {
         formAttributes(KOA020_VERSION, "KOA020-1", ret.filer, today)
         val f = ret.filer
         val r = ret.result
@@ -149,9 +154,17 @@ object IncomeTaxXtx {
                 }
             }
             el("ABB00000") {
-                el("ABB00010") { el("ABB00020") { amount("ABB00030", r.businessRevenue) } }
+                el("ABB00010") {
+                    el("ABB00020") { amount("ABB00030", r.businessRevenue) }
+                    if (r.salaryRevenue > 0) {
+                        // 区分: 所得金額調整控除（子ども・特別障害者等）を受けるときは 1
+                        if (r.incomeAdjustmentDeduction > 0) text("ABB00075", "1")
+                        amount("ABB00080", r.salaryRevenue)
+                    }
+                }
                 el("ABB00270") {
                     el("ABB00280") { amount("ABB00300", r.businessIncome) }
+                    if (r.salaryRevenue > 0) amount("ABB00370", r.salaryIncome)
                     amount("ABB00410", r.totalIncome)
                 }
                 el("ABB00420") {
@@ -160,6 +173,10 @@ object IncomeTaxXtx {
                     amountIfNonZero("ABB00470", r.lifeInsuranceDeduction)
                     amountIfNonZero("ABB00480", r.earthquakeInsuranceDeduction)
                     amountIfNonZero("ABB00490", r.donationDeduction)
+                    amountIfNonZero("ABB00510", r.disabilityDeduction)
+                    if (r.spouseSpecial) text("ABB00515", "1")
+                    amountIfNonZero("ABB00520", r.spouseDeduction)
+                    amountIfNonZero("ABB00540", r.dependentDeduction)
                     amount("ABB00550", r.basicDeduction)
                     amount("ABB00555", r.subtotalDeductions)
                     amount("ABB00560", r.totalDeductions)
@@ -180,6 +197,7 @@ object IncomeTaxXtx {
                 }
                 el("ABB00770") {
                     amount("ABB00775", r.totalIncome)
+                    if (r.spouseDeduction > 0) amount("ABB00780", ret.inputs.spouse?.income ?: 0)
                     amountIfNonZero("ABB00800", r.blueDeduction)
                 }
                 if (r.refund > 0 && !f.refundAccount.isEmpty) el("ABB00940") { ref("ABB00950", "KANPU_KINYUKIKAN") }
@@ -197,13 +215,13 @@ object IncomeTaxXtx {
                     ref("ABC00070", "NOZEISHA_NM")
                 }
             }
-            if (ret.withholding.isNotEmpty()) el("ABD00000") {
-                limitRows(ret.withholding, 4) { rest ->
-                    WithholdingRow("${rest.first().payer}ほか${rest.size - 1}件", rest.sumOf { it.revenue }, rest.sumOf { it.withheld })
-                }.forEach { w ->
+            val incomeRows = incomeRows(ret)
+            if (incomeRows.isNotEmpty()) el("ABD00000") {
+                incomeRows.forEach { w ->
                     el("ABD00010") {
-                        text("ABD00020", "事業")
-                        text("ABD00025", "営業等")
+                        text("ABD00020", w.kind)
+                        text("ABD00025", w.item)
+                        if (w.location.isNotEmpty()) text("ABD00030", etaxText(w.location, 100))
                         text("ABD00040", etaxText(w.payer, 30))
                         amount("ABD00050", w.revenue)
                         amount("ABD00060", w.withheld)
@@ -212,27 +230,39 @@ object IncomeTaxXtx {
                 amount("ABD00070", r.withholdingTax)
             }
             group("ABH00000") {
-                val premiums = premiumRows(ret.inputs.socialInsurance, ret.inputs.smallBusinessMutualAid)
+                val salaries = ret.inputs.salaries
+                val premiums = premiumRows(salaryPremiums(salaries) + ret.inputs.socialInsurance.map { PremiumRow(it.kind, it.amount) }, ret.inputs.smallBusinessMutualAid)
                 group("ABH00110") {
                     premiums.forEach { p ->
                         el("ABH00120") {
                             text("ABH00130", etaxText(p.kind, 10))
                             amount("ABH00140", p.amount)
+                            // 給与がある人は「うち年末調整等以外」も書く（年末調整で控除済みの分を除いた額）
+                            if (salaries.isNotEmpty()) amount("ABH00580", p.outsideYearEnd)
                         }
                     }
                 }
+                // 生命保険料・地震保険料: 年末調整を受けた給与がなければ、全額が「年末調整等以外」
+                val noYearEnd = salaries.isNotEmpty() && salaries.none { it.yearEndAdjusted }
                 val life = ret.inputs.lifeInsurance
                 group("ABH00210") {
                     amountText("ABH00215", life.newGeneral)
+                    if (noYearEnd) amountText("ABH00217", life.newGeneral)
                     amountText("ABH00220", life.oldGeneral)
+                    if (noYearEnd) amountText("ABH00222", life.oldGeneral)
                     amountText("ABH00225", life.newPension)
+                    if (noYearEnd) amountText("ABH00227", life.newPension)
                     amountText("ABH00230", life.oldPension)
+                    if (noYearEnd) amountText("ABH00232", life.oldPension)
                     amountText("ABH00235", life.careMedical)
+                    if (noYearEnd) amountText("ABH00237", life.careMedical)
                 }
                 val quake = ret.inputs.earthquakeInsurance
                 group("ABH00240") {
                     amountText("ABH00250", quake.earthquake)
+                    if (noYearEnd) amountText("ABH00255", quake.earthquake)
                     amountText("ABH00260", quake.oldLongTerm)
+                    if (noYearEnd) amountText("ABH00265", quake.oldLongTerm)
                 }
                 val donations = ret.inputs.donations.filter { it.amount > 0 }
                 if (donations.isNotEmpty()) el("ABH00270") {
@@ -243,22 +273,109 @@ object IncomeTaxXtx {
                     amount("ABH00300", donations.sumOf { it.amount })
                 }
             }
+            family(this, ret, familyNumbers)
             el("ABI00000") {
                 kubun("ABI00010", ret.inputs.residentTaxCollection)
+                // 別居の配偶者・親族の氏名と住所（欄は1つなので最初の1人）
+                val apart = listOfNotNull(ret.inputs.spouse?.let { it.name to it.address }.takeIf { ret.inputs.spouse?.livingTogether == false }) +
+                    ret.inputs.dependents.filter { !it.livingTogether }.map { it.name to it.address }
+                apart.firstOrNull { it.second.isNotBlank() }?.let { (name, address) ->
+                    el("ABI00020") {
+                        text("ABI00030", etaxText(name, 30))
+                        text("ABI00040", etaxText(address, 60))
+                    }
+                }
                 if (ret.hometownDonations > 0) el("ABI00080") { el("ABI00230") { amount("ABI00240", ret.hometownDonations) } }
             }
         }
     }
 
+    /** 第二表「配偶者や親族に関する事項」。区分は 1 = 該当のときだけ書く */
+    private fun family(parent: El, ret: IncomeTaxReturn, numbers: Map<String, String>) {
+        val fam = FamilyDeductions(ret.year, ret.inputs.spouse, ret.inputs.dependents)
+        val adjustment = ret.result.incomeAdjustmentDeduction > 0
+        val sp = ret.inputs.spouse?.takeIf { fam.spouseIsDependent || ret.result.spouseDeduction > 0 }
+        val deps = fam.qualifiedDependents
+        if (sp == null && deps.isEmpty()) return
+        parent.el("ABY00000") {
+            if (sp != null) el("ABY00010") {
+                text("ABY00020", etaxText(sp.name, 30))
+                numbers["spouse"]?.let { n -> el("ABY00030") { text("gen:kojinbango", n) } }
+                yymmdd("ABY00040", LocalDate.parse(sp.birthDate))
+                disability(this, sp.disability, "ABY00050", "ABY00060", "ABY00070")
+                // 住民税: 合計所得1,000万円超で配偶者控除がない同一生計配偶者は「同一」、別居なら「別居」
+                val same = fam.spouseIsDependent && ret.result.spouseDeduction == 0L
+                if (same || !sp.livingTogether) el("ABY00110") {
+                    if (same) kubun("ABY00120", 1)
+                    if (!sp.livingTogether) kubun("ABY00130", 1)
+                }
+                if (adjustment && fam.spouseIsDependent && sp.disability == Disability.SPECIAL) kubun("ABY00133", 1)
+            }
+            deps.forEach { d ->
+                val index = ret.inputs.dependents.indexOf(d)
+                val age = fam.age(d.birthDate)
+                el("ABY00150") {
+                    text("ABY00160", etaxText(d.name, 30))
+                    numbers["dependent-$index"]?.let { n -> el("ABY00170") { text("gen:kojinbango", n) } }
+                    text("ABY00180", etaxText(d.relation, 5))
+                    yymmdd("ABY00190", LocalDate.parse(d.birthDate))
+                    disability(this, d.disability, "ABY00200", "ABY00210", "ABY00220")
+                    if (age < 16 || !d.livingTogether) el("ABY00260") {
+                        if (age < 16) kubun("ABY00270", 1)
+                        if (!d.livingTogether) kubun("ABY00280", 1)
+                    }
+                    // その他: 1 = 所得金額調整控除の対象（23歳未満・特別障害者）
+                    if (adjustment && (age < 23 || d.disability == Disability.SPECIAL)) kubun("ABY00283", 1)
+                }
+            }
+        }
+    }
+
+    private fun disability(parent: El, d: Int, group: String, ordinary: String, special: String) {
+        if (d == Disability.NONE) return
+        parent.el(group) { kubun(if (d == Disability.SPECIAL) special else ordinary, 1) }
+    }
+
+    /** 第二表の保険料の1行。outsideYearEnd は「うち年末調整等以外」 */
+    internal data class PremiumRow(val kind: String, val amount: Long, val outsideYearEnd: Long = amount)
+
+    /** 給与から差し引かれた社会保険料（年末調整を受けた分は「年末調整等以外」に入らない） */
+    internal fun salaryPremiums(salaries: List<SalarySlip>): List<PremiumRow> =
+        salaries.filter { it.socialInsurance > 0 }.map {
+            if (it.yearEndAdjusted) PremiumRow("源泉徴収票のとおり", it.socialInsurance, 0)
+            else PremiumRow("給与天引き分", it.socialInsurance)
+        }
+
     /** 社会保険料・小規模企業共済等掛金の明細（合わせて3行まで）。入りきらなければ種類ごとに1行にまとめる */
-    internal fun premiumRows(social: List<PremiumItem>, smallBusiness: List<PremiumItem>): List<PremiumItem> {
+    internal fun premiumRows(social: List<PremiumRow>, smallBusiness: List<PremiumItem>): List<PremiumRow> {
         val s = social.filter { it.amount > 0 }
-        val b = smallBusiness.filter { it.amount > 0 }
+        val b = smallBusiness.filter { it.amount > 0 }.map { PremiumRow(it.kind, it.amount) }
         if (s.size + b.size <= 3) return s + b
-        fun merge(items: List<PremiumItem>, label: String) =
-            if (items.size <= 1) items else listOf(PremiumItem(label, items.sumOf { it.amount }))
+        fun merge(items: List<PremiumRow>, label: String) =
+            if (items.size <= 1) items else listOf(PremiumRow(label, items.sumOf { it.amount }, items.sumOf { it.outsideYearEnd }))
         val merged = merge(s, "社会保険料") + merge(b, "小規模共済等")
         return if (merged.size <= 3) merged else merged.take(3)
+    }
+
+    /** 第二表「所得の内訳」の1行 */
+    internal data class IncomeRow(val kind: String, val item: String, val location: String, val payer: String, val revenue: Long, val withheld: Long)
+
+    /** 給与（源泉徴収票）と源泉徴収された報酬。欄は4行なので、入りきらない分は4行目に「〇〇ほかN件」とまとめる */
+    internal fun incomeRows(ret: IncomeTaxReturn): List<IncomeRow> {
+        val rows = ret.inputs.salaries.filter { it.revenue > 0 }.map { IncomeRow("給与", "給料", it.payerLocation, it.payer, it.revenue, it.withheld) } +
+            ret.withholding.map { IncomeRow("事業", "営業等", it.location, it.payer, it.revenue, it.withheld) }
+        return limitRows(rows, 4) { rest ->
+            val first = rest.first()
+            val sameKind = rest.all { it.kind == first.kind }
+            IncomeRow(
+                if (sameKind) first.kind else "事業等",
+                if (sameKind) first.item else "",
+                "",
+                "${first.payer.take(20)}ほか${rest.size - 1}件",
+                rest.sumOf { it.revenue },
+                rest.sumOf { it.withheld },
+            )
+        }
     }
 
     // ---- 青色申告決算書（一般用） ----

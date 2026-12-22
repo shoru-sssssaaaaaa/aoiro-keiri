@@ -492,6 +492,35 @@ export interface TaxFiler {
 export interface PremiumItem { kind: string; amount: number }
 export interface DonationItem { name: string; address: string; amount: number; hometown: boolean }
 
+/** 本業などの給与（源泉徴収票1枚分） */
+export interface SalarySlip {
+  payer: string
+  /** 法人番号または所在地 */
+  payerLocation: string
+  revenue: number
+  withheld: number
+  /** 給与から差し引かれた社会保険料 */
+  socialInsurance: number
+  yearEndAdjusted: boolean
+}
+
+/** 0 なし, 1 障害者, 2 特別障害者 */
+export type DisabilityKind = 0 | 1 | 2
+
+export interface SpouseInfo {
+  name: string
+  birthDate: string
+  /** 合計所得金額（見積） */
+  income: number
+  disability: DisabilityKind
+  livingTogether: boolean
+  address: string
+}
+
+export interface Dependent extends SpouseInfo {
+  relation: string
+}
+
 export interface IncomeTaxInputs {
   socialInsurance: PremiumItem[]
   smallBusinessMutualAid: PremiumItem[]
@@ -502,17 +531,31 @@ export interface IncomeTaxInputs {
   blueDeductionMaximum: number
   /** 住民税の徴収方法 1 特別徴収, 2 自分で納付 */
   residentTaxCollection: number
+  /** 副業モード: 本業などの給与。空なら事業所得だけ */
+  salaries: SalarySlip[]
+  spouse: SpouseInfo | null
+  dependents: Dependent[]
+  /** 源泉徴収された報酬の支払者 → 法人番号または所在地 */
+  payerLocations: Record<string, string>
 }
 
 export interface IncomeTaxResult {
   year: number
   businessRevenue: number
   businessIncome: number
+  salaryRevenue: number
+  salaryDeduction: number
+  incomeAdjustmentDeduction: number
+  salaryIncome: number
   totalIncome: number
   socialInsuranceDeduction: number
   smallBusinessMutualAidDeduction: number
   lifeInsuranceDeduction: number
   earthquakeInsuranceDeduction: number
+  disabilityDeduction: number
+  spouseDeduction: number
+  spouseSpecial: boolean
+  dependentDeduction: number
   basicDeduction: number
   subtotalDeductions: number
   donationDeduction: number
@@ -523,6 +566,7 @@ export interface IncomeTaxResult {
   reconstructionTax: number
   totalIncomeTax: number
   withholdingTax: number
+  salaryWithholdingTax: number
   declaredTax: number
   prepaidTax: number
   taxDue: number
@@ -537,7 +581,7 @@ export interface IncomeTaxReturn {
   year: number
   filer: TaxFiler
   inputs: IncomeTaxInputs
-  withholding: { payer: string; revenue: number; withheld: number }[]
+  withholding: { payer: string; revenue: number; withheld: number; location: string }[]
   result: IncomeTaxResult
   hometownDonations: number
   checks: ReturnCheck[]
@@ -684,8 +728,8 @@ export const api = {
   incomeTaxReturn: (year: number) => cr<IncomeTaxReturn>(`/income-tax/${year}`),
   saveIncomeTaxInputs: (year: number, inputs: IncomeTaxInputs) => cr<IncomeTaxInputs>(`/income-tax/${year}/inputs`, json('PUT', inputs)),
   /** マイナンバーはこのリクエストでだけ送り、サーバーには保存しない */
-  incomeTaxXtx: (year: number, myNumber: string) =>
-    download(companyPath(`/income-tax/${year}/xtx`), json('POST', { myNumber: myNumber || null })),
+  incomeTaxXtx: (year: number, myNumber: string, familyNumbers: Record<string, string> = {}) =>
+    download(companyPath(`/income-tax/${year}/xtx`), json('POST', { myNumber: myNumber || null, familyNumbers })),
 
   consumptionTaxReturn: (year: number) => cr<ConsumptionTaxReturn>(`/consumption-tax-return/${year}`),
   saveConsumptionTaxInputs: (year: number, inputs: ConsumptionTaxInputs) =>

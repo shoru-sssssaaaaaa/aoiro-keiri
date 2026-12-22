@@ -326,6 +326,27 @@ class ApiIntegrationTest {
         assertTrue(xml.contains("<ABB00760>102100</ABB00760>"))
         assertTrue(xml.contains("<gen:kojinbango>123456789012</gen:kojinbango>"))
 
+        // 副業モード: 給与・家族・支払者の所在地を入れると合算して計算し、第二表にも書き出す
+        send(HttpMethod.Put, "/api/companies/1/income-tax/2026/inputs",
+            """{"salaries":[{"payer":" 本業株式会社 ","payerLocation":"東京都港区1-1","revenue":5000000,"withheld":150000,"socialInsurance":700000}],
+                "dependents":[{"name":"青色 一郎","relation":"子","birthDate":"2008-05-01"}],
+                "payerLocations":{"株式会社サンプル":"1234567890123"}}""", HttpStatusCode.OK)
+        send(HttpMethod.Put, "/api/companies/1/income-tax/2026/inputs", """{"dependents":[{"name":"","relation":"子","birthDate":""}]}""", HttpStatusCode.BadRequest)
+        val side = get("/api/companies/1/income-tax/2026").obj
+        assertEquals("本業株式会社", side.getValue("inputs").obj.getValue("salaries").jsonArray.single().obj.getValue("payer").jsonPrimitive.content)
+        val sr = side.getValue("result")
+        assertEquals(3_560_000, sr.long("salaryIncome"))
+        assertEquals(3_910_000, sr.long("totalIncome"))
+        assertEquals(380_000, sr.long("dependentDeduction"))
+        assertEquals(252_100, sr.long("withholdingTax"))
+        val sideXml = http.post("/api/companies/1/income-tax/2026/xtx") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"familyNumbers":{"dependent-0":"2222 3333 4444"}}""")
+        }.bodyAsText()
+        assertTrue(sideXml.contains("<ABB00080>5000000</ABB00080>"), sideXml.take(300))
+        assertTrue(sideXml.contains("<ABD00030>1234567890123</ABD00030>"))
+        assertTrue(sideXml.contains("<ABY00170><gen:kojinbango>222233334444</gen:kojinbango></ABY00170>"))
+
         // 源泉所得税は翌年に繰り越さない（事業主貸と同じく元入金に入る）
         val carry = get("/api/companies/1/opening/2027/carry-forward").jsonArray
         assertTrue(carry.none { it.obj.getValue("accountId").jsonPrimitive.int == withholding })

@@ -173,6 +173,8 @@ h3 { font-size: 0.95rem; margin: 1rem 0 0.5rem; }
 
 /* ===== 部品 ===== */
 .card { background: var(--surface); border: 2px solid var(--border); border-radius: var(--radius); padding: 1.2rem 1.3rem; margin-bottom: 1rem; box-shadow: var(--shadow); }
+.subcard { background: var(--surface-2); border: 2px solid var(--border); border-radius: var(--radius-sm); padding: 0.8rem 1rem; margin: 0.6rem 0; }
+.subcard h4 { margin: 0 0 0.5rem; }
 .card-head h2::before, .page-head h2::before {
   content: ''; display: inline-block; width: 0.55em; height: 0.55em; margin-right: 0.45em; border-radius: 50%;
   background: var(--pop-pink); box-shadow: 0.35em 0.3em 0 -0.12em var(--pop-lemon); vertical-align: 0.08em;
