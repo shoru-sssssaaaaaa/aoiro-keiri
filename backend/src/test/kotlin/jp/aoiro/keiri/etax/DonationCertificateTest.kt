@@ -26,6 +26,8 @@ class DonationCertificateTest {
             donor: String = "青色 太郎",
             wrapInData: Boolean = false,
             exclusive: Boolean = false,
+            /** 既定の名前空間を使わず k: 接頭辞で書く */
+            prefixed: Boolean = false,
             rows: List<Triple<String, Long, Boolean>> = listOf(Triple("北海道○○町", 30_000, false), Triple("福岡県△△市", 20_000, false), Triple("長野県□□村", 10_000, true)),
         ): String {
             val details = rows.joinToString("") { (name, amount, canceled) ->
@@ -40,7 +42,10 @@ class DonationCertificateTest {
                 """<WMC00000>$donor</WMC00000><WMF00000>$total</WMF00000>""" +
                 """<WMI00000><gen:era>5</gen:era><gen:yy>9</gen:yy><gen:mm>1</gen:mm><gen:dd>10</gen:dd></WMI00000><WMJ00000>ふるさとサイト</WMJ00000>""" +
                 """<WML00000>$details</WML00000></TEG830-1></TEG830>"""
-            val xml = if (wrapInData) """<DATA $ns>$form</DATA>""" else form
+            val xml = (if (wrapInData) """<DATA $ns>$form</DATA>""" else form).let {
+                if (!prefixed) it else it.replace("xmlns=\"http://xml.e-tax.nta.go.jp/XSD/kyotsu\"", "xmlns:k=\"http://xml.e-tax.nta.go.jp/XSD/kyotsu\"")
+                    .replace(Regex("<(/?)(TEG830(?:-1)?|W[A-Z0-9]+|kubun_CD)\\b"), "<$1k:$2")
+            }
             val doc = DonationCertificates.builder().parse(xml.byteInputStream())
             DonationCertificates.markIds(doc.documentElement)
             val target = doc.getElementsByTagNameNS("*", "TEG830").item(0) as Element
@@ -86,6 +91,13 @@ class DonationCertificateTest {
     fun `改ざんされた証明書は署名が合わない`() {
         val tampered = signedTeg830().replace("<WML00070>30000</WML00070>", "<WML00070>300000</WML00070>")
         assertEquals(false, DonationCertificates.parse(tampered).signatureValid)
+    }
+
+    @Test
+    fun `様式の一部だけに付いた署名では OK にしない`() {
+        // 署名の対象（Reference URI）を、様式ではなく存在しない別の id にすり替える
+        val partial = signedTeg830().replace("URI=\"#TEG83020270110093000123001\"", "URI=\"#other\"")
+        assertEquals(false, DonationCertificates.parse(partial).signatureValid)
     }
 
     @Test

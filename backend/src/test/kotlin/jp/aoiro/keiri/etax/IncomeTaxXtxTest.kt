@@ -269,8 +269,10 @@ class IncomeTaxXtxTest {
 
     @Test
     fun `寄附金控除の証明書を署名ごと添付し、添付後も署名が合う`() {
-        listOf(false, true).forEach { exclusive ->
-            val cert = DonationCertificates.parse(DonationCertificateTest.signedTeg830(exclusive = exclusive))
+        // 接頭辞つき（既定の名前空間なし）の証明書も、入れ先 DATA の既定の名前空間を拾わずに署名が合う
+        listOf(false to false, true to false, false to true).forEach { (exclusive, prefixed) ->
+            val cert = DonationCertificates.parse(DonationCertificateTest.signedTeg830(exclusive = exclusive, prefixed = prefixed))
+            assertEquals(true, cert.signatureValid)
             val xml = IncomeTaxXtx.build(taxReturn(), blue(), lines, null, today = LocalDate.of(2027, 2, 16), attachments = listOf(cert.element))
             java.io.File("build/etax-sample-shotoku-tenpu.xtx").writeText(xml)
             val errors = validate(xml)
@@ -279,7 +281,7 @@ class IncomeTaxXtxTest {
             DonationCertificates.markIds(d.documentElement)
             val embedded = d.getElementsByTagNameNS(DonationCertificates.NS_KYOTSU, "TEG830").item(0) as Element
             assertEquals("TENPU", (embedded.parentNode as Element).localName)
-            assertEquals(true, DonationCertificates.verify(embedded), "exclusive=$exclusive")
+            assertEquals(true, DonationCertificates.verify(embedded), "exclusive=$exclusive prefixed=$prefixed")
             assertTrue(xml.contains("""<TENPU_SEC><rdf:Seq><rdf:li><rdf:description about="#TEG83020270110093000123001"/>"""))
         }
     }

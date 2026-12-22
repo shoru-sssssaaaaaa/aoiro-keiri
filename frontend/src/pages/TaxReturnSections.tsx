@@ -283,7 +283,7 @@ export function CertificatesSection({ year, certificates, onChanged }: {
                 <td><a href={api.donationCertificateUrl(year, c.id)}>{c.fileName}</a></td>
                 <td>{c.issuer}<div className="hint" style={{ margin: 0 }}>{c.donations.map((d) => d.name).filter((n, i, a) => a.indexOf(n) === i).join('・')}</div></td>
                 <td className="num">{c.donations.length}件 {yen(c.total)}</td>
-                <td>{c.signatureValid ? 'OK' : '確認できません'}</td>
+                <td>{c.signatureValid ? '改ざんなし' : '確認できません'}</td>
                 <td><button type="button" className="icon-button" aria-label={`${c.fileName} を外す`} onClick={() => void remove(c)}><Icon name="close" size={16} /></button></td>
               </tr>
             ))}

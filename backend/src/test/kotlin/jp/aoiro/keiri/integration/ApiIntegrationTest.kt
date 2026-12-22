@@ -360,6 +360,13 @@ class ApiIntegrationTest {
         send(HttpMethod.Post, "/api/companies/1/income-tax/2025/donation-certificates", upload, HttpStatusCode.BadRequest)
         val tampered = upload.replace("<WML00070>30000</WML00070>", "<WML00070>300000</WML00070>").replace("TEG83020270110093000123001", "TEG83020270110093000123009")
         send(HttpMethod.Post, "/api/companies/1/income-tax/2026/donation-certificates", tampered, HttpStatusCode.BadRequest)
+        val unsigned = upload.replace(Regex("<dsig:Signature.*</dsig:Signature>"), "").replace("TEG83020270110093000123001", "TEG83020270110093000123008")
+        send(HttpMethod.Post, "/api/companies/1/income-tax/2026/donation-certificates", unsigned, HttpStatusCode.BadRequest)
+        // 同じ寄附が入った別の証明書を読み込むと、二重計上の警告が出る
+        val dup = send(HttpMethod.Post, "/api/companies/1/income-tax/2026/donation-certificates",
+            buildJsonObject { put("fileName", JsonPrimitive("city.xml")); put("xml", JsonPrimitive(jp.aoiro.keiri.etax.DonationCertificateTest.signedTeg830(id = "TEG83020270110093000123007"))) }.toString(), HttpStatusCode.Created)!!.obj
+        assertTrue(get("/api/companies/1/income-tax/2026").obj.getValue("checks").jsonArray.any { it.jsonObject.getValue("title").jsonPrimitive.content.contains("同じ寄附が複数の証明書") })
+        send(HttpMethod.Delete, "/api/companies/1/income-tax/2026/donation-certificates/${dup.long("id")}", "", HttpStatusCode.NoContent)
         val withCert = get("/api/companies/1/income-tax/2026").obj
         assertEquals(48_000, withCert.getValue("result").long("donationDeduction"))
         assertEquals(50_000, withCert.long("hometownDonations"))

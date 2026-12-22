@@ -14,6 +14,7 @@ import javax.xml.crypto.KeySelector
 import javax.xml.crypto.KeySelectorException
 import javax.xml.crypto.KeySelectorResult
 import javax.xml.crypto.XMLCryptoContext
+import javax.xml.crypto.dsig.Reference
 import javax.xml.crypto.dsig.XMLSignature
 import javax.xml.crypto.dsig.XMLSignatureFactory
 import javax.xml.crypto.dsig.dom.DOMValidateContext
@@ -53,6 +54,8 @@ data class ParsedDonationCertificate(
     val statedTotal: Long?,
     /** XML 署名: true 検証OK、false 改ざんの疑い、null 署名がない・鍵がなく検証できない */
     val signatureValid: Boolean?,
+    /** dsig:Signature があるか（e-Tax の様式では必須） */
+    val signed: Boolean,
     /** e-Tax の送信データ（TENPU）にそのまま入れる要素の XML */
     val element: String,
 )
@@ -134,6 +137,7 @@ object DonationCertificates {
             donations = donations,
             statedTotal = statedTotal,
             signatureValid = verify(form),
+            signed = form.getElementsByTagNameNS(XMLSignature.XMLNS, "Signature").length > 0,
             element = standalone(form),
         )
     }
@@ -153,7 +157,10 @@ object DonationCertificates {
         return try {
             val ctx = DOMValidateContext(KeyFromSignature, sig)
             val signature = XMLSignatureFactory.getInstance("DOM").unmarshalXMLSignature(ctx)
-            signature.validate(ctx)
+            // 署名が様式全体を対象にしているか（一部の要素だけに付いた署名で全体を OK にしない）
+            val formRef = form.getAttribute("id").let { if (it.isEmpty()) null else "#$it" }
+            val coversForm = signature.signedInfo.references.any { (it as Reference).uri.let { u -> u == formRef || (u == "" && sig.parentNode == form) } }
+            coversForm && signature.validate(ctx)
         } catch (e: Exception) {
             if (generateSequence<Throwable>(e) { it.cause }.any { it is NoKeyException }) null else false
         }
@@ -178,7 +185,12 @@ object DonationCertificates {
         t.setOutputProperty(OutputKeys.ENCODING, "UTF-8")
         val w = StringWriter()
         t.transform(DOMSource(copy), StreamResult(w))
-        return w.toString()
+        val out = w.toString()
+        // 既定の名前空間がない様式（接頭辞つき）は、入れ先（DATA）の既定の名前空間を引き継がないよう xmlns="" で打ち消す。
+        // シリアライザは単体では不要な xmlns="" を出さないので文字列で足す。xmlns="" は正規化（C14N）では出力されないので署名は変わらない
+        if (form.lookupNamespaceURI(null) != null) return out
+        val nameEnd = out.indexOfFirst { it == ' ' || it == '>' || it == '/' }
+        return out.substring(0, nameEnd) + " xmlns=\"\"" + out.substring(nameEnd)
     }
 
     fun builder() = DocumentBuilderFactory.newInstance().apply {

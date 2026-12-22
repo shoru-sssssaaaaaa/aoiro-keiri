@@ -367,6 +367,7 @@ class TaxReturnRepository(
         require(year in IncomeTaxCalculator.supportedYears) { "${year}年分には対応していません" }
         require(xml.length <= 2_000_000) { "ファイルが大きすぎます" }
         val c = DonationCertificates.parse(xml)
+        require(c.signed) { "XML 署名のない証明書です。e-Tax で受け付けられないので、発行元のサイトからダウンロードした XML を読み込んでください" }
         require(c.signatureValid != false) { "証明書の XML 署名が一致しません。発行元のサイトからダウンロードし直してください" }
         if (c.year != null) require(c.year == year) { "${c.year}年分の証明書です。${year}年分には読み込めません" }
         val name = fileName.substringAfterLast('/').substringAfterLast('\\').take(200).ifBlank { "${c.formId}.xml" }
@@ -403,6 +404,12 @@ class TaxReturnRepository(
         val others = certs.filter { myName.isNotEmpty() && it.donorName.replace(Regex("[\\s　]"), "") != myName }
         if (others.isNotEmpty()) {
             add(ReturnCheck(CheckLevel.WARN, "寄附者の名前が申告者と違う証明書があります", others.joinToString("、") { "${it.fileName}（${it.donorName}）" } + "。寄附金控除は寄附した本人しか受けられません", "#donations"))
+        }
+        // 年間まとめ（TEG830）と自治体の受領証明書の両方を読み込むと、同じ寄附が二重に入る
+        val seen = certs.flatMap { c -> c.donations.map { d -> Triple(d.name, d.date, d.amount) to c.fileName } }
+            .groupBy({ it.first }, { it.second }).filterValues { it.size > 1 }
+        if (seen.isNotEmpty()) {
+            add(ReturnCheck(CheckLevel.WARN, "同じ寄附が複数の証明書に入っています", seen.entries.take(5).joinToString("、") { (k, files) -> "${k.first} ${k.second} ${"%,d".format(k.third)}円（${files.distinct().joinToString("・")}）" } + "。同じ寄附の証明書は1つだけにしてください（二重に控除されます）", "#donations"))
         }
         if (inputs.donations.any { it.amount > 0 }) {
             add(ReturnCheck(CheckLevel.INFO, "手入力の寄附と証明書の寄附を合計しています", "同じ寄附を二重に入れていないか確かめてください", "#donations"))
