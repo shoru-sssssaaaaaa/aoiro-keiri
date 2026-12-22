@@ -344,9 +344,12 @@ table.raw td { color: var(--text-2); }
 .capture-preview img { display: block; width: 100%; max-height: 420px; object-fit: contain; }
 .capture-preview .pdf { padding: 2rem; text-align: center; color: var(--text-2); }
 .capture-preview .remove { position: absolute; top: 0.5rem; right: 0.5rem; background: rgb(0 0 0 / 0.55); color: #fff; border-radius: 50%; width: 34px; height: 34px; min-height: 0; padding: 0; }
-.camera-open { margin-top: 0.75rem; }
-/* スマホはファイル選択からそのままカメラが開くので、PC 用のボタンは出さない */
-@media (pointer: coarse) { .camera-open { display: none; } }
+.capture-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+.capture-choices .capture { padding: 1rem 0.5rem; font-size: 0.88rem; }
+.capture-choices strong { word-break: keep-all; }
+.capture-choices .hint { margin: 0; font-weight: 400; }
+button.capture { width: 100%; box-shadow: none; }
+.capture.upload { border-color: var(--pop-sky); background: var(--surface-2); }
 
 /* ===== モーダル（カメラ撮影） ===== */
 .modal-backdrop {
@@ -638,7 +641,7 @@ button.small, a.button.small { min-height: 32px; padding: 0.25rem 0.75rem; font-
   .invoice-actions button.big { flex: 1; }
 }
 
-/* ===== アップロード済みの写真から選ぶ ===== */
+/* ===== アップロード済みの証憑から選ぶ ===== */
 button.picker-item { display: block; width: 100%; padding: 0; min-height: 0; background: var(--surface); color: inherit; text-align: left; font-weight: inherit; border-radius: var(--radius); box-shadow: var(--shadow); }
 button.picker-item:hover { background: var(--surface); }
 .picker-item .pdf small, .receipt .pdf small { display: block; font-size: 0.7rem; word-break: break-all; padding: 0 0.4rem; }
@@ -646,3 +649,14 @@ button.picker-item:hover { background: var(--surface); }
 .receipt .badge { margin: 0.3rem 0 0; }
 .picker-open { margin-top: 0.75rem; }
 .picked-badge { position: absolute; left: 0.5rem; top: 0.5rem; display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.15rem 0.6rem; border-radius: 999px; background: rgb(0 0 0 / 0.55); color: #fff; font-size: 0.75rem; font-weight: 700; }
+
+/* ===== 登録済みの取引を選ぶ ===== */
+.entry-pick-list { display: flex; flex-direction: column; gap: 0.5rem; margin: 0.5rem 0 1rem; }
+button.entry-pick { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; width: 100%; padding: 0.6rem 0.9rem; background: var(--surface); color: inherit; border: 2px solid var(--border); border-radius: 14px; box-shadow: none; text-align: left; font-weight: 500; }
+button.entry-pick:hover { background: var(--tint-pink); border-color: var(--pop-pink); }
+.entry-pick .main { min-width: 0; }
+.entry-pick .title { display: block; font-weight: 700; overflow-wrap: anywhere; }
+.entry-pick .sub { display: block; font-size: 0.78rem; color: var(--text-2); }
+.entry-pick .amount-col { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.entry-pick-head { margin: 0.9rem 0 0; font-size: 0.85rem; font-weight: 700; color: var(--text-2); }
+.receipt-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }

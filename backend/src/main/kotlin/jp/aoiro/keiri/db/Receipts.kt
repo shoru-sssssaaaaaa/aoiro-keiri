@@ -174,6 +174,18 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
         )
     }
 
+    /**
+     * 間違えたひも付けを外す。ファイルは消さず「ひも付け待ち」に戻す。
+     * 取引から記録した取引日・金額・取引先は空に戻し（次にひも付けた取引の内容が入る）、受信箱から来たものは受信箱にも戻す。
+     */
+    fun detach(id: Long) = db.tx {
+        val invoiceId = query("select invoice_id from receipts where id = ? and company_id = ? for update", id, companyId) { it.getLongOrNull("invoice_id") }
+            .also { if (it.isEmpty()) throw NotFoundException("証憑がありません") }.single()
+        if (invoiceId != null) throw ConflictException("請求書の証憑です。「請求書」の画面でひも付けを外してください")
+        update("update receipts set entry_id = null, transaction_date = null, amount = null, partner = null where id = ? and entry_id is not null", id)
+        update("update receipt_inbox set status = 'READY', posted_entry_id = null, updated_at = now() where receipt_id = ? and status = 'DONE'", id)
+    }
+
     fun get(id: Long): Receipt? = db.read { query("$SELECT where id = ? and company_id = ?", id, companyId, map = ::map).singleOrNull() }
 
     fun file(id: Long): Pair<Receipt, ByteArray>? {

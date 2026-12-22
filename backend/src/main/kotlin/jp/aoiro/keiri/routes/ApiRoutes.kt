@@ -250,7 +250,7 @@ fun Route.apiRoutes(s: Services) {
             val data = bytes ?: throw IllegalArgumentException("ファイルがありません")
             val receipt = call.company.services.receipts.upload(
                 filename = fileName,
-                contentType = contentType,
+                contentType = receiptFileType(fileName, contentType),
                 bytes = data,
                 entryId = fields["entryId"]?.takeIf { it.isNotBlank() }?.toLong(),
                 transactionDate = fields["transactionDate"]?.takeIf { it.isNotBlank() }?.let(LocalDate::parse),
@@ -266,6 +266,10 @@ fun Route.apiRoutes(s: Services) {
         }
         put("/{id}/entry") {
             call.company.services.receipts.attach(call.longParam("id"), call.receive<AttachRequest>().entryId)
+            call.respond(HttpStatusCode.NoContent)
+        }
+        delete("/{id}/entry") {
+            call.company.services.receipts.detach(call.longParam("id"))
             call.respond(HttpStatusCode.NoContent)
         }
     }
