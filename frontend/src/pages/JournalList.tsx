@@ -18,6 +18,7 @@ export default function JournalList() {
   const [params, setParams] = useSearchParams()
   const [entries, setEntries] = useState<JournalEntry[]>()
   const [accounts, setAccounts] = useState<Account[]>()
+  const [accountsFailed, setAccountsFailed] = useState(false)
   const [query, setQuery] = useState('')
   const [month, setMonth] = useState('')
   const [accountId, setAccountId] = useState('')
@@ -30,7 +31,11 @@ export default function JournalList() {
     api.journalEntries(year).then(setEntries).catch((e) => toast('error', e.message))
   }, [year, toast])
   useEffect(load, [load])
-  useEffect(() => { api.accounts().then(setAccounts).catch((e) => toast('error', `科目を読み込めませんでした: ${e.message}`)) }, [toast])
+  const loadAccounts = useCallback(() => {
+    api.accounts().then((a) => { setAccounts(a); setAccountsFailed(false) })
+      .catch((e) => { setAccountsFailed(true); toast('error', `科目を読み込めませんでした: ${e.message}`) })
+  }, [toast])
+  useEffect(loadAccounts, [loadAccounts])
 
   const category = useCallback((id: number) => accounts?.find((a) => a.id === id)?.category, [accounts])
 
@@ -168,7 +173,16 @@ export default function JournalList() {
         </div>
       )}
 
-      <div className="summary-bar">
+      {/* 科目がわからないと収入・支出を分けられないので、0件・0円とは表示しない */}
+      {accountsFailed && tab !== 'all' && (
+        <div className="card">
+          <EmptyState icon="alert" title="科目を読み込めなかったため、収入と支出を分けて表示できません">
+            <div className="row"><button type="button" onClick={loadAccounts}>もう一度読み込む</button></div>
+          </EmptyState>
+        </div>
+      )}
+
+      {(accounts || tab === 'all') && <div className="summary-bar">
         <span><strong>{filtered.length}</strong> 件</span>
         {tab === 'all' ? (
           <>
@@ -176,7 +190,7 @@ export default function JournalList() {
             <span>経費 <strong>{yen(totals.expense)}</strong></span>
           </>
         ) : <span>{accountName ?? `${tabLabel}の合計`} <strong>{yen(tabTotal)}</strong></span>}
-      </div>
+      </div>}
 
       {entries && accounts && filtered.length === 0 ? (
         <div className="card">
