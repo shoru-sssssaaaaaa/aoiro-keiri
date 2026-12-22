@@ -577,11 +577,27 @@ export interface IncomeTaxResult {
 export type CheckLevel = 'OK' | 'WARN' | 'ERROR' | 'INFO'
 export interface ReturnCheck { level: CheckLevel; title: string; detail: string; link: string | null }
 
+export interface CertifiedDonation { name: string; date: string | null; amount: number; hometown: boolean }
+
+/** 読み込んだ寄附金控除の証明書（XML） */
+export interface DonationCertificate {
+  id: number
+  fileName: string
+  formId: string
+  donorName: string
+  issuer: string
+  donations: CertifiedDonation[]
+  total: number
+  /** true 署名OK, false 不一致, null 確かめられない */
+  signatureValid: boolean | null
+}
+
 export interface IncomeTaxReturn {
   year: number
   filer: TaxFiler
   inputs: IncomeTaxInputs
   withholding: { payer: string; revenue: number; withheld: number; location: string }[]
+  certificates: DonationCertificate[]
   result: IncomeTaxResult
   hometownDonations: number
   checks: ReturnCheck[]
@@ -728,6 +744,11 @@ export const api = {
   incomeTaxReturn: (year: number) => cr<IncomeTaxReturn>(`/income-tax/${year}`),
   saveIncomeTaxInputs: (year: number, inputs: IncomeTaxInputs) => cr<IncomeTaxInputs>(`/income-tax/${year}/inputs`, json('PUT', inputs)),
   /** マイナンバーはこのリクエストでだけ送り、サーバーには保存しない */
+  addDonationCertificate: (year: number, fileName: string, xml: string) =>
+    cr<DonationCertificate>(`/income-tax/${year}/donation-certificates`, json('POST', { fileName, xml })),
+  deleteDonationCertificate: (year: number, id: number) =>
+    cr<void>(`/income-tax/${year}/donation-certificates/${id}`, { method: 'DELETE' }),
+  donationCertificateUrl: (year: number, id: number) => `/api${companyPath(`/income-tax/${year}/donation-certificates/${id}/xml`)}`,
   incomeTaxXtx: (year: number, myNumber: string, familyNumbers: Record<string, string> = {}) =>
     download(companyPath(`/income-tax/${year}/xtx`), json('POST', { myNumber: myNumber || null, familyNumbers })),
 

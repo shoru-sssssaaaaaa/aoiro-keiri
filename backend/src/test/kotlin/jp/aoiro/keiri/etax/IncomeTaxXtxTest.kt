@@ -97,7 +97,7 @@ class IncomeTaxXtxTest {
     ): IncomeTaxReturn {
         val b = blue(year)
         val result = IncomeTaxCalculator.calculate(year, b.sales + b.miscIncome, b.incomeBeforeBlueDeduction, withholding.sumOf { it.withheld }, inputs)
-        return IncomeTaxReturn(year, filer, inputs, withholding, result, inputs.donations.filter { it.hometown }.sumOf { it.amount }, emptyList())
+        return IncomeTaxReturn(year, filer, inputs, withholding, emptyList(), result, inputs.donations.filter { it.hometown }.sumOf { it.amount }, emptyList())
     }
 
     private fun xtx(ret: IncomeTaxReturn = taxReturn(), myNumber: String? = "123456789012", familyNumbers: Map<String, String> = emptyMap()) =
@@ -265,5 +265,24 @@ class IncomeTaxXtxTest {
         assertEquals("1500000", d.value("ABH00580"))
         assertEquals("80000", d.value("ABH00217"))
         assertEquals("京都府京都市左京区1-1", d.value("ABI00040"))
+    }
+
+    @Test
+    fun `寄附金控除の証明書を署名ごと添付し、添付後も署名が合う`() {
+        // 接頭辞つき（既定の名前空間なし）の証明書も、入れ先 DATA の既定の名前空間を拾わずに署名が合う
+        listOf(false to false, true to false, false to true).forEach { (exclusive, prefixed) ->
+            val cert = DonationCertificates.parse(DonationCertificateTest.signedTeg830(exclusive = exclusive, prefixed = prefixed))
+            assertEquals(true, cert.signatureValid)
+            val xml = IncomeTaxXtx.build(taxReturn(), blue(), lines, null, today = LocalDate.of(2027, 2, 16), attachments = listOf(cert.element))
+            java.io.File("build/etax-sample-shotoku-tenpu.xtx").writeText(xml)
+            val errors = validate(xml)
+            assertTrue(errors.isEmpty(), errors.joinToString("\n"))
+            val d = DonationCertificates.builder().parse(xml.byteInputStream())
+            DonationCertificates.markIds(d.documentElement)
+            val embedded = d.getElementsByTagNameNS(DonationCertificates.NS_KYOTSU, "TEG830").item(0) as Element
+            assertEquals("TENPU", (embedded.parentNode as Element).localName)
+            assertEquals(true, DonationCertificates.verify(embedded), "exclusive=$exclusive prefixed=$prefixed")
+            assertTrue(xml.contains("""<TENPU_SEC><rdf:Seq><rdf:li><rdf:description about="#TEG83020270110093000123001"/>"""))
+        }
     }
 }

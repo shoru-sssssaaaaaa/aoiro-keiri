@@ -7,6 +7,8 @@ class El(val name: String) {
     private val attrs = linkedMapOf<String, String>()
     private val children = mutableListOf<El>()
     private var text: String? = null
+    /** そのまま書き出す XML（署名つきの添付書類など） */
+    private var rawXml: String? = null
 
     fun attr(key: String, value: String): El = apply { attrs[key] = value }
 
@@ -43,9 +45,15 @@ class El(val name: String) {
     /** 帳票の区分（各帳票のスキーマで kubun_CD を定義し直しているので、帳票側の名前空間） */
     fun kubun(name: String, code: Int) = el(name) { text("kubun_CD", code.toString()) }
 
+    /** 子として XML をそのまま入れる（中身はエスケープしない） */
+    fun raw(xml: String) {
+        children += El("").also { it.rawXml = xml }
+    }
+
     fun isEmpty() = children.isEmpty() && text == null
 
     fun write(sb: StringBuilder) {
+        rawXml?.let { sb.append(it); return }
         sb.append('<').append(name)
         attrs.forEach { (k, v) -> sb.append(' ').append(k).append("=\"").append(escape(v)).append('"') }
         when {
@@ -73,6 +81,16 @@ data class Wareki(val era: Int, val year: Int) {
             date >= LocalDate.of(1926, 12, 25) -> Wareki(3, date.year - 1925)
             date >= LocalDate.of(1912, 7, 30) -> Wareki(2, date.year - 1911)
             else -> Wareki(1, date.year - 1867)
+        }
+
+        /** 和暦の年を西暦にする */
+        fun toYear(era: Int, year: Int): Int? = when (era) {
+            5 -> 2018 + year
+            4 -> 1988 + year
+            3 -> 1925 + year
+            2 -> 1911 + year
+            1 -> 1867 + year
+            else -> null
         }
 
         /** 年分（その年の12月31日時点の元号） */
@@ -141,7 +159,7 @@ fun etaxText(s: String, maxLength: Int? = null): String {
  * 管理部（CATALOG）。データ形式等仕様書の RDF の形で、IT部と帳票の id を並べる。
  * 仕様書に具体例がないため、e-Taxソフト(WEB版) で読み込めるかの確認が必要。
  */
-fun El.catalog(formIds: List<String>) = el("CATALOG") {
+fun El.catalog(formIds: List<String>, attachmentIds: List<String> = emptyList()) = el("CATALOG") {
     attr("id", "CATALOG")
     el("rdf:RDF") {
         attr("xmlns:rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#")
@@ -154,7 +172,11 @@ fun El.catalog(formIds: List<String>) = el("CATALOG") {
                     formIds.forEach { id -> el("rdf:li") { el("rdf:description") { attr("about", "#$id") } } }
                 }
             }
-            el("TENPU_SEC")
+            el("TENPU_SEC") {
+                if (attachmentIds.isNotEmpty()) el("rdf:Seq") {
+                    attachmentIds.forEach { id -> el("rdf:li") { el("rdf:description") { attr("about", "#$id") } } }
+                }
+            }
             el("XBRL_SEC")
             el("SOFUSHO_SEC")
             el("ATTACH_SEC")

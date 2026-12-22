@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react'
-import { yen, type Dependent, type DisabilityKind, type SalarySlip, type SpouseInfo } from '../api'
+import { useRef, useState, type ReactNode } from 'react'
+import { api, ApiError, yen, type DonationCertificate, type Dependent, type DisabilityKind, type SalarySlip, type SpouseInfo } from '../api'
 import AmountInput from '../components/AmountInput'
 import Icon from '../components/Icon'
 import { Term } from '../components/Term'
@@ -221,5 +221,85 @@ export function FamilyNumbers({ spouse, dependents, value, onChange }: {
         )
       })}
     </>
+  )
+}
+
+const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('\n') : e instanceof Error ? e.message : String(e))
+
+/**
+ * ふるさと納税サイト・自治体の電子的控除証明書（XML）。読み込むと寄附金控除に入り、
+ * e-Tax 用ファイルに署名ごと添付される（紙の受領証明書がいらなくなる）
+ */
+export function CertificatesSection({ year, certificates, onChanged }: {
+  year: number
+  certificates: DonationCertificate[]
+  onChanged: () => void
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [messages, setMessages] = useState<{ ok: boolean; text: string }[]>([])
+
+  const upload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return
+    setBusy(true)
+    const out: { ok: boolean; text: string }[] = []
+    for (const f of Array.from(files)) {
+      try {
+        const c = await api.addDonationCertificate(year, f.name, await f.text())
+        out.push({ ok: true, text: `${f.name}: ${c.donations.length}件 ${yen(c.total)} を読み込みました` })
+      } catch (e) {
+        out.push({ ok: false, text: `${f.name}: ${errorText(e)}` })
+      }
+    }
+    setMessages(out)
+    setBusy(false)
+    if (input.current) input.current.value = ''
+    onChanged()
+  }
+
+  const remove = async (c: DonationCertificate) => {
+    try {
+      await api.deleteDonationCertificate(year, c.id)
+      setMessages([{ ok: true, text: `${c.fileName} を外しました` }])
+      onChanged()
+    } catch (e) {
+      setMessages([{ ok: false, text: errorText(e) }])
+    }
+  }
+
+  return (
+    <div id="donations">
+      <div className="field-label"><span>ふるさと納税の証明書（XML）</span></div>
+      <p className="hint" style={{ marginTop: 0 }}>
+        ふるさとチョイス・さとふる・楽天などのサイトでダウンロードできる「寄附金控除に関する証明書」（XML ファイル）を読み込むと、
+        寄附金控除に自動で入り、e-Tax 用ファイルに証明書が添付されます。自治体の「寄附金受領証明書」の XML も読み込めます。
+      </p>
+      {certificates.length > 0 && (
+        <table>
+          <thead><tr><th>ファイル</th><th>発行元</th><th className="num">寄附</th><th>署名</th><th></th></tr></thead>
+          <tbody>
+            {certificates.map((c) => (
+              <tr key={c.id}>
+                <td><a href={api.donationCertificateUrl(year, c.id)}>{c.fileName}</a></td>
+                <td>{c.issuer}<div className="hint" style={{ margin: 0 }}>{c.donations.map((d) => d.name).filter((n, i, a) => a.indexOf(n) === i).join('・')}</div></td>
+                <td className="num">{c.donations.length}件 {yen(c.total)}</td>
+                <td>{c.signatureValid ? '改ざんなし' : '確認できません'}</td>
+                <td><button type="button" className="icon-button" aria-label={`${c.fileName} を外す`} onClick={() => void remove(c)}><Icon name="close" size={16} /></button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <label className="button secondary" style={{ display: 'inline-flex', gap: '0.4rem', cursor: busy ? 'wait' : 'pointer' }}>
+        <Icon name="upload" size={16} />{busy ? '読み込み中…' : '証明書の XML を読み込む'}
+        <input ref={input} type="file" accept=".xml,application/xml,text/xml" multiple hidden disabled={busy} onChange={(e) => void upload(e.target.files)} />
+      </label>
+      {messages.map((m, i) => (
+        <div key={i} className={`notice ${m.ok ? 'info' : 'error'}`} style={{ marginTop: '0.5rem', marginBottom: 0 }}>
+          <Icon name={m.ok ? 'check' : 'alert'} size={16} />{m.text}
+        </div>
+      ))}
+      <p className="hint">証明書で読み込んだ寄附は、下の「寄附金」の欄には入れないでください（二重になります）。</p>
+    </div>
   )
 }
