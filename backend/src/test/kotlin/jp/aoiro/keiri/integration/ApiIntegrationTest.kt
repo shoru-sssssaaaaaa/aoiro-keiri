@@ -565,14 +565,22 @@ class ApiIntegrationTest {
             // 生きている取引の証憑は、ほかの取引へ黙って付け替えない
             send(HttpMethod.Put, "/api/companies/1/receipts/$later/entry", """{"entryId":$other}""", HttpStatusCode.Conflict)
             // 間違えたひも付けは外せる。取引の内容は空に戻り、受信箱とひも付け待ちに戻って、別の取引に付け直せる
-            send(HttpMethod.Delete, "/api/companies/1/receipts/$later/entry", "", HttpStatusCode.NoContent)
+            send(HttpMethod.Delete, "/api/companies/1/receipts/$later/entry", "", HttpStatusCode.BadRequest)
+            send(HttpMethod.Delete, "/api/companies/1/receipts/$later/entry?entryId=$other", "", HttpStatusCode.Conflict)
+            send(HttpMethod.Delete, "/api/companies/1/receipts/$later/entry?entryId=$redo", "", HttpStatusCode.NoContent)
             val detached = get("/api/companies/1/receipts/$later").jsonObject
             for (k in listOf("entryId", "transactionDate", "amount", "partner")) assertEquals(JsonNull, detached.getValue(k), k)
             assertEquals(true, later in unlinked())
             assertEquals(true, get(inbox).jsonArray.any { it.jsonObject.long("receiptId") == later })
             send(HttpMethod.Put, "/api/companies/1/receipts/$later/entry", """{"entryId":$other}""", HttpStatusCode.NoContent)
             assertEquals(1100, get("/api/companies/1/receipts/$later").jsonObject.long("amount"))
-            send(HttpMethod.Delete, "/api/companies/1/receipts/999999/entry", "", HttpStatusCode.NotFound)
+            send(HttpMethod.Delete, "/api/companies/1/receipts/999999/entry?entryId=$other", "", HttpStatusCode.NotFound)
+            // 「OK」で作った取引が残っているうちは、外しても受信箱には戻さない（二重登録を防ぐ）
+            val ok = send(HttpMethod.Post, "$inbox/$id/post", entry, HttpStatusCode.OK)!!.jsonObject.getValue("entry").jsonObject
+            send(HttpMethod.Delete, "/api/companies/1/receipts/$receiptId/entry?entryId=${ok.long("id")}", "", HttpStatusCode.NoContent)
+            assertEquals(false, get(inbox).jsonArray.any { it.jsonObject.long("receiptId") == receiptId })
+            assertEquals(true, receiptId in unlinked())
+            send(HttpMethod.Post, "$inbox/$id/undo", """{"version":${ok.long("version")}}""", HttpStatusCode.OK)
             // 「経費にしない」にした写真は、ひも付けても受信箱の状態を変えない（一覧には出ないが API からは付けられる）
             send(HttpMethod.Put, "/api/companies/1/receipts/${failed.long("receiptId")}/entry", """{"entryId":$manual}""", HttpStatusCode.NotFound)
 
@@ -765,7 +773,7 @@ class ApiIntegrationTest {
         val secondReceipt = send(HttpMethod.Post, "$base/$second/issue", "", HttpStatusCode.OK)!!.long("receiptId")
         assertEquals(sale, get("/api/companies/1/receipts/$secondReceipt").long("entryId"))
         // 請求書の証憑は、証憑側からは外せない（請求書の画面で外す）
-        send(HttpMethod.Delete, "/api/companies/1/receipts/$secondReceipt/entry", "", HttpStatusCode.Conflict)
+        send(HttpMethod.Delete, "/api/companies/1/receipts/$secondReceipt/entry?entryId=$sale", "", HttpStatusCode.Conflict)
         // 売掛金でない売上には入金の記録は不要
         send(HttpMethod.Post, "$base/$second/payment", """{"entryDate":"2026-12-25"}""", HttpStatusCode.Conflict)
         val unlinked = send(HttpMethod.Delete, "$base/$second/entry", "", HttpStatusCode.OK)!!

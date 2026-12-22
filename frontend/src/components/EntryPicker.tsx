@@ -11,15 +11,25 @@ export default function EntryPicker({ hint, onPick, onClose }: { hint: EntryHint
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(PAGE)
   const [error, setError] = useState('')
+  const [fromYear, setFromYear] = useState<number>()
+  const [loadingOlder, setLoadingOlder] = useState(false)
+
+  const loadOlder = (year: number) => {
+    setLoadingOlder(true)
+    api.journalEntries(year)
+      .then((list) => { setEntries((cur) => [...(cur ?? []), ...list]); setFromYear(year); setError('') }, (e) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setLoadingOlder(false))
+  }
 
   // 今年と去年、証憑の日付がそれより前ならその年も
   const hintYear = Number(hint.date?.slice(0, 4)) || undefined
   useEffect(() => {
     let cancelled = false
     const y = new Date().getFullYear()
-    const years = [...new Set([y, y - 1, ...(hintYear ? [hintYear] : [])])]
-    Promise.all(years.map((n) => api.journalEntries(n)))
-      .then((lists) => !cancelled && setEntries(lists.flat()), (e) => !cancelled && setError(e instanceof Error ? e.message : String(e)))
+    // 日付の読み違いで何十年分も読まないよう、さかのぼるのは10年まで
+    const from = Math.max(y - 10, Math.min(y - 1, hintYear ?? y))
+    Promise.all(Array.from({ length: y - from + 1 }, (_, i) => api.journalEntries(from + i)))
+      .then((lists) => { if (!cancelled) { setEntries(lists.flat()); setFromYear(from) } }, (e) => !cancelled && setError(e instanceof Error ? e.message : String(e)))
     return () => { cancelled = true }
   }, [hintYear])
 
@@ -61,7 +71,10 @@ export default function EntryPicker({ hint, onPick, onClose }: { hint: EntryHint
         {suggested.length > 0 && <><p className="entry-pick-head">金額や日付が近い取引</p><div className="entry-pick-list">{suggested.map(row)}</div></>}
         {others.length > 0 && <><p className="entry-pick-head">{suggested.length > 0 ? 'そのほかの取引' : '取引（新しい順）'}</p><div className="entry-pick-list">{others.slice(0, limit).map(row)}</div></>}
         {others.length > limit && <button type="button" className="secondary block" onClick={() => setLimit(limit + PAGE)}>もっと見る（残り {others.length - limit} 件）</button>}
-        {entries && suggested.length + others.length === 0 && <p className="hint">{query ? '条件に合う取引はありません。' : '取引がまだありません。'}</p>}
+        {entries && suggested.length + others.length === 0 && <p className="hint">{query ? `${fromYear}年からの取引には、条件に合うものがありません。` : `${fromYear}年からの取引はありません。`}</p>}
+        {fromYear !== undefined && others.length <= limit && (
+          <button type="button" className="secondary block" disabled={loadingOlder} onClick={() => loadOlder(fromYear - 1)}>{loadingOlder ? '読み込み中…' : `${fromYear - 1}年の取引も探す`}</button>
+        )}
       </div>
     </div>
   )

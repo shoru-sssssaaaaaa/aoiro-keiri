@@ -65,7 +65,7 @@ export default function Receipts() {
       .then(() => {
         toast('success', `「${label}」にひも付けました`, {
           label: '取り消す',
-          run: () => { api.detachReceipt(receipt.id).then(() => { toast('info', 'ひも付けを外しました'); search(q) }, (err) => toast('error', err.message)) },
+          run: () => { api.detachReceipt(receipt.id, entryId).then(() => { toast('info', 'ひも付けを外しました'); search(q) }, (err) => toast('error', err.message)) },
         })
         search(q)
       })

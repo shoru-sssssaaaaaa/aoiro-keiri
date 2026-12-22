@@ -194,7 +194,7 @@ export default function Inbox() {
       remove(item.id)
       toast('success', `「${label}」にひも付けました`, {
         label: '取り消す',
-        run: () => api.detachReceipt(item.receiptId)
+        run: () => api.detachReceipt(item.receiptId, entryId)
           .then(() => { toast('info', 'ひも付けを外して受信箱に戻しました'); return load() })
           .catch((err) => toast('error', errorText(err))),
       })

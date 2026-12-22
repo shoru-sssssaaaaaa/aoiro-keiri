@@ -269,7 +269,10 @@ fun Route.apiRoutes(s: Services) {
             call.respond(HttpStatusCode.NoContent)
         }
         delete("/{id}/entry") {
-            call.company.services.receipts.detach(call.longParam("id"))
+            call.company.services.receipts.detach(
+                call.longParam("id"),
+                call.request.queryParameters["entryId"]?.toLongOrNull() ?: throw IllegalArgumentException("entryId を指定してください"),
+            )
             call.respond(HttpStatusCode.NoContent)
         }
     }

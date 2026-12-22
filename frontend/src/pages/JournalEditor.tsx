@@ -38,17 +38,19 @@ export default function JournalEditor() {
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [receipts, setReceipts] = useState<Receipt[]>([])
+  const [receipts, setReceipts] = useState<{ id: number; info?: Receipt }[]>([])
   const [attaching, setAttaching] = useState(false)
 
   // PDF か写真かで表示を変えるため、証憑の情報も読む
   const receiptKey = entry?.receiptIds.join(',') ?? ''
   useEffect(() => {
     let cancelled = false
-    Promise.all(receiptKey === '' ? [] : receiptKey.split(',').map((rid) => api.getReceipt(Number(rid))))
-      .then((list) => !cancelled && setReceipts(list), (err) => !cancelled && toast('error', `証憑を読み込めませんでした: ${err.message}`))
+    const ids = receiptKey === '' ? [] : receiptKey.split(',').map(Number)
+    // 情報を読めなかった証憑も、ファイルへのリンクは出す
+    void Promise.all(ids.map(async (rid) => ({ id: rid, info: await api.getReceipt(rid).catch(() => undefined) })))
+      .then((list) => { if (!cancelled) setReceipts(list) })
     return () => { cancelled = true }
-  }, [receiptKey, toast])
+  }, [receiptKey])
 
   useEffect(() => {
     let cancelled = false
@@ -90,7 +92,7 @@ export default function JournalEditor() {
     setAttaching(true)
     try {
       await run()
-      toast('success', done)
+      if (done) toast('success', done)
     } catch (err) {
       toast('error', errorText(err))
     } finally {
@@ -104,18 +106,24 @@ export default function JournalEditor() {
 
   const uploadFiles = (target: JournalEntry, files: File[]) => {
     if (files.length === 0) return
-    void changeReceipts(target, `${files.length}件の証憑をひも付けました`, async () => {
-      const checked = files.map(checkReceiptFile)
+    void changeReceipts(target, '', async () => {
       const amount = target.lines.filter((l) => l.side === 'D').reduce((s, l) => s + l.amount, 0)
-      for (const f of checked) {
-        await api.uploadReceipt(f, { entryId: target.id, transactionDate: target.entryDate, amount, partner: target.partner ?? undefined })
+      const failed: string[] = []
+      for (const f of files) {
+        try {
+          await api.uploadReceipt(checkReceiptFile(f), { entryId: target.id, transactionDate: target.entryDate, amount, partner: target.partner ?? undefined })
+        } catch (err) {
+          failed.push(`${f.name}: ${errorText(err)}`)
+        }
       }
+      if (failed.length > 0) toast('error', `${failed.length}件はアップロードできませんでした\n${failed.join('\n')}`)
+      if (files.length > failed.length) toast('success', `${files.length - failed.length}件の証憑をひも付けました`)
     })
   }
 
-  const detach = (target: JournalEntry, r: Receipt) => {
+  const detach = (target: JournalEntry, r: { id: number }) => {
     if (!window.confirm('この証憑のひも付けを外しますか？\nファイルは消えず「ひも付け待ち」に戻ります。')) return
-    void changeReceipts(target, 'ひも付けを外しました（証憑の「ひも付け待ち」に戻りました）', () => api.detachReceipt(r.id))
+    void changeReceipts(target, 'ひも付けを外しました（証憑の「ひも付け待ち」に戻りました）', () => api.detachReceipt(r.id, target.id))
   }
 
   const readOnly = entry?.deleted || (entry && entry.kind !== 'NORMAL')
@@ -220,7 +228,9 @@ export default function JournalEditor() {
           <div className="grid">
             {receipts.map((r) => (
               <div key={r.id} className="receipt">
-                <a href={api.receiptFileUrl(r.id)} target="_blank" rel="noreferrer" aria-label={`${r.originalFilename} を開く`}><ReceiptThumb receipt={r} /></a>
+                <a href={api.receiptFileUrl(r.id)} target="_blank" rel="noreferrer" aria-label={`${r.info?.originalFilename ?? '証憑'} を開く`}>
+                  {r.info ? <ReceiptThumb receipt={r.info} /> : <div className="pdf"><Icon name="doc" size={28} /><small>証憑を開く</small></div>}
+                </a>
                 {!entry.deleted && <div className="meta"><button type="button" className="link" disabled={attaching} onClick={() => detach(entry, r)}>ひも付けを外す</button></div>}
               </div>
             ))}
