@@ -330,7 +330,7 @@ object IncomeTaxCalculator {
             }
             2026, 2027 -> when {
                 // 令和8年分・令和9年分は最低74万円（令和8年度改正）。220万円未満は別表の金額
-                revenue < 691_000 -> return 0
+                revenue < 741_000 -> return 0
                 revenue < 2_191_000 -> return revenue - 740_000
                 revenue < 2_193_000 -> return 1_451_000
                 revenue < 2_196_000 -> return 1_453_000

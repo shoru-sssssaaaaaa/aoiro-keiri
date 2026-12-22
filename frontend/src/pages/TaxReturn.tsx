@@ -79,7 +79,8 @@ export default function TaxReturn() {
           <ResultCard data={data} />
           <FilerForm initial={data.filer} onSaved={() => { toast('success', '申告者の情報を保存しました'); void load() }} />
           <InputsForm key={data.year} year={data.year} initial={data.inputs} withholding={data.withholding} onSaved={() => { toast('success', '保存して計算し直しました'); void load() }} />
-          <ExportCard data={data} />
+          {/* 家族が変わったら入力中のマイナンバーを捨てる（並び順で人を対応させているため） */}
+          <ExportCard key={JSON.stringify([data.year, data.inputs.spouse, data.inputs.dependents])} data={data} />
         </>
       )}
     </section>

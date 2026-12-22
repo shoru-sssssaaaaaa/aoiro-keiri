@@ -130,6 +130,8 @@ class IncomeTaxCalculatorTest {
     fun `給与所得控除（令和8年分は最低74万円、660万円未満は4,000円刻み）`() {
         val c = IncomeTaxCalculator
         assertEquals(0, c.salaryIncome(2026, 690_000))
+        assertEquals(0, c.salaryIncome(2026, 700_000))
+        assertEquals(1_000, c.salaryIncome(2026, 741_000))
         assertEquals(260_000, c.salaryIncome(2026, 1_000_000))
         assertEquals(1_450_000, c.salaryIncome(2026, 2_190_000))
         assertEquals(1_451_000, c.salaryIncome(2026, 2_192_000))
