@@ -432,10 +432,10 @@ class TaxReturnRepository(
         }
 
         if (withholding.any { it.payer == "（取引先未入力）" }) {
-            add(ReturnCheck(CheckLevel.WARN, "取引先のない源泉所得税があります", "申告書第二表に支払者の名前が必要です。仕訳に取引先を入れてください", "/journal"))
+            add(ReturnCheck(CheckLevel.WARN, "取引先のない源泉所得税があります", "申告書第二表に支払者の名前が必要です。仕訳に取引先を入れてください", "/journal?tab=all"))
         }
         if (withholding.any { it.revenue <= 0 }) {
-            add(ReturnCheck(CheckLevel.WARN, "源泉徴収された取引先の売上が見つかりません", "売上の仕訳の取引先名と、源泉所得税の仕訳の取引先名をそろえてください", "/journal"))
+            add(ReturnCheck(CheckLevel.WARN, "源泉徴収された取引先の売上が見つかりません", "売上の仕訳の取引先名と、源泉所得税の仕訳の取引先名をそろえてください", "/journal?tab=all"))
         }
         if (withholding.size > 4) {
             add(ReturnCheck(CheckLevel.INFO, "源泉徴収の支払者が5件以上あります", "申告書第二表の欄は4行なので、4行目に「〇〇ほかN件」とまとめて書き出します"))
