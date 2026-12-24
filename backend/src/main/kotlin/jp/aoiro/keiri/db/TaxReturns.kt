@@ -368,6 +368,7 @@ class TaxReturnRepository(
         require(xml.length <= 2_000_000) { "ファイルが大きすぎます" }
         val c = DonationCertificates.parse(xml)
         require(c.signed) { "XML 署名のない証明書です。e-Tax で受け付けられないので、発行元のサイトからダウンロードした XML を読み込んでください" }
+        require(c.signatureValid != null) { "証明書の署名を確かめられません（署名に鍵が入っていません）。発行元のサイトからダウンロードし直してください" }
         require(c.signatureValid != false) { "証明書の XML 署名が一致しません。発行元のサイトからダウンロードし直してください" }
         if (c.year != null) require(c.year == year) { "${c.year}年分の証明書です。${year}年分には読み込めません" }
         val name = fileName.substringAfterLast('/').substringAfterLast('\\').take(200).ifBlank { "${c.formId}.xml" }

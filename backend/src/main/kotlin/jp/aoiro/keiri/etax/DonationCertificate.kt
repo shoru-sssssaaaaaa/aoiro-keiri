@@ -14,7 +14,9 @@ import javax.xml.crypto.KeySelector
 import javax.xml.crypto.KeySelectorException
 import javax.xml.crypto.KeySelectorResult
 import javax.xml.crypto.XMLCryptoContext
+import javax.xml.crypto.dsig.CanonicalizationMethod
 import javax.xml.crypto.dsig.Reference
+import javax.xml.crypto.dsig.Transform
 import javax.xml.crypto.dsig.XMLSignature
 import javax.xml.crypto.dsig.XMLSignatureFactory
 import javax.xml.crypto.dsig.dom.DOMValidateContext
@@ -156,15 +158,54 @@ object DonationCertificates {
         val sig = form.getElementsByTagNameNS(XMLSignature.XMLNS, "Signature").item(0) as Element? ?: return null
         return try {
             val ctx = DOMValidateContext(KeyFromSignature, sig)
+            // secureValidation は既定のまま有効（重複 id・弱い鍵・MD5 などを拒否）。SHA-1 だけを下の init で許可している
+            ctx.setProperty("org.jcp.xml.dsig.secureValidation", true)
             val signature = XMLSignatureFactory.getInstance("DOM").unmarshalXMLSignature(ctx)
+            val refs = signature.signedInfo.references.map { it as Reference }
+            // 同じ文書の中だけを参照し（外部 URI は読みに行かない）、変換は enveloped と正規化だけ
+            val safe = refs.size in 1..MAX_REFERENCES && refs.all { r ->
+                (r.uri == "" || r.uri?.startsWith("#") == true) &&
+                    r.transforms.size <= MAX_TRANSFORMS && r.transforms.all { (it as Transform).algorithm in allowedTransforms }
+            }
             // 署名が様式全体を対象にしているか（一部の要素だけに付いた署名で全体を OK にしない）
-            val formRef = form.getAttribute("id").let { if (it.isEmpty()) null else "#$it" }
-            val coversForm = signature.signedInfo.references.any { (it as Reference).uri.let { u -> u == formRef || (u == "" && sig.parentNode == form) } }
-            coversForm && signature.validate(ctx)
+            val formId = form.getAttribute("id")
+            val formRef = if (formId.isEmpty()) null else "#$formId"
+            // 同じ id の要素がほかにあると、署名の対象と読み取る様式がすり替えられる（signature wrapping）
+            if (formId.isNotEmpty() && form.ownerDocument.getElementById(formId) !== form) return false
+            val coversForm = refs.any { r -> r.uri == formRef || (r.uri == "" && sig.parentNode == form) }
+            safe && coversForm && signature.validate(ctx)
         } catch (e: Exception) {
             if (generateSequence<Throwable>(e) { it.cause }.any { it is NoKeyException }) null else false
         }
     }
+
+    init {
+        allowSha1Signatures()
+    }
+
+    /**
+     * 実際のポータル（例: Yahoo!ふるさと納税）の証明書は RSA-SHA1・SHA1 ダイジェストで署名されているが、
+     * JDK の XML 署名の secureValidation は既定で SHA-1 を拒否する。secureValidation 自体は切らず、
+     * その方針（jdk.xml.dsig.secureValidationPolicy）から SHA-1 の 2 つだけを外す。
+     * 方針は最初の検証時に一度だけ読まれるので、検証より前（このオブジェクトの初期化時）に設定する
+     */
+    private fun allowSha1Signatures() {
+        val key = "jdk.xml.dsig.secureValidationPolicy"
+        val current = java.security.Security.getProperty(key) ?: return
+        val allowed = setOf("http://www.w3.org/2000/09/xmldsig#sha1", "http://www.w3.org/2000/09/xmldsig#rsa-sha1")
+        val entries = current.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val updated = entries.filterNot { e -> e.startsWith("disallowAlg") && e.removePrefix("disallowAlg").trim() in allowed }
+        if (updated.size != entries.size) java.security.Security.setProperty(key, updated.joinToString(","))
+    }
+
+    private const val MAX_REFERENCES = 5
+    private const val MAX_TRANSFORMS = 5
+    private val allowedTransforms = setOf(
+        Transform.ENVELOPED,
+        CanonicalizationMethod.INCLUSIVE, CanonicalizationMethod.INCLUSIVE_WITH_COMMENTS,
+        CanonicalizationMethod.EXCLUSIVE, CanonicalizationMethod.EXCLUSIVE_WITH_COMMENTS,
+        "http://www.w3.org/2006/12/xml-c14n11", "http://www.w3.org/2006/12/xml-c14n11#WithComments",
+    )
 
     /** 送信データにそのまま入れられるよう、祖先で宣言された名前空間も持たせた要素の XML（XML 宣言なし） */
     private fun standalone(form: Element): String {
