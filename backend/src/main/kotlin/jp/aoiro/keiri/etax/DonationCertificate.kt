@@ -14,7 +14,9 @@ import javax.xml.crypto.KeySelector
 import javax.xml.crypto.KeySelectorException
 import javax.xml.crypto.KeySelectorResult
 import javax.xml.crypto.XMLCryptoContext
+import javax.xml.crypto.dsig.CanonicalizationMethod
 import javax.xml.crypto.dsig.Reference
+import javax.xml.crypto.dsig.Transform
 import javax.xml.crypto.dsig.XMLSignature
 import javax.xml.crypto.dsig.XMLSignatureFactory
 import javax.xml.crypto.dsig.dom.DOMValidateContext
@@ -156,15 +158,33 @@ object DonationCertificates {
         val sig = form.getElementsByTagNameNS(XMLSignature.XMLNS, "Signature").item(0) as Element? ?: return null
         return try {
             val ctx = DOMValidateContext(KeyFromSignature, sig)
+            // 実際のポータル（例: Yahoo!ふるさと納税）の証明書は RSA-SHA1 で署名されている。JDK の secureValidation は
+            // SHA-1 を拒否するので切り、その代わりに参照先・変換・個数を下で自前に絞る
+            ctx.setProperty("org.jcp.xml.dsig.secureValidation", false)
             val signature = XMLSignatureFactory.getInstance("DOM").unmarshalXMLSignature(ctx)
+            val refs = signature.signedInfo.references.map { it as Reference }
+            // 同じ文書の中だけを参照し（外部 URI は読みに行かない）、変換は enveloped と正規化だけ
+            val safe = refs.size in 1..MAX_REFERENCES && refs.all { r ->
+                (r.uri == "" || r.uri?.startsWith("#") == true) &&
+                    r.transforms.size <= MAX_TRANSFORMS && r.transforms.all { (it as Transform).algorithm in allowedTransforms }
+            }
             // 署名が様式全体を対象にしているか（一部の要素だけに付いた署名で全体を OK にしない）
             val formRef = form.getAttribute("id").let { if (it.isEmpty()) null else "#$it" }
-            val coversForm = signature.signedInfo.references.any { (it as Reference).uri.let { u -> u == formRef || (u == "" && sig.parentNode == form) } }
-            coversForm && signature.validate(ctx)
+            val coversForm = refs.any { r -> r.uri == formRef || (r.uri == "" && sig.parentNode == form) }
+            safe && coversForm && signature.validate(ctx)
         } catch (e: Exception) {
             if (generateSequence<Throwable>(e) { it.cause }.any { it is NoKeyException }) null else false
         }
     }
+
+    private const val MAX_REFERENCES = 5
+    private const val MAX_TRANSFORMS = 5
+    private val allowedTransforms = setOf(
+        Transform.ENVELOPED,
+        CanonicalizationMethod.INCLUSIVE, CanonicalizationMethod.INCLUSIVE_WITH_COMMENTS,
+        CanonicalizationMethod.EXCLUSIVE, CanonicalizationMethod.EXCLUSIVE_WITH_COMMENTS,
+        "http://www.w3.org/2006/12/xml-c14n11", "http://www.w3.org/2006/12/xml-c14n11#WithComments",
+    )
 
     /** 送信データにそのまま入れられるよう、祖先で宣言された名前空間も持たせた要素の XML（XML 宣言なし） */
     private fun standalone(form: Element): String {
