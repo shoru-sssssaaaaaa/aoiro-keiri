@@ -111,6 +111,23 @@ class DonationCertificateTest {
     }
 
     @Test
+    fun `同じ id の様式を2つ並べて署名をすり替えても OK にしない`() {
+        val genuine = signedTeg830(wrapInData = true)
+        val inner = genuine.substring(genuine.indexOf("<TEG830 "), genuine.indexOf("</DATA>"))
+        val forged = inner.replace("<WML00070>30000</WML00070>", "<WML00070>3000000</WML00070>")
+        val unsignedCopy = inner.replace(Regex("<dsig:Signature.*</dsig:Signature>", RegexOption.DOT_MATCHES_ALL), "")
+        // 先頭の改ざん版に本物の署名、2つ目に署名なしの本物（Reference は後ろの同じ id を指しうる）
+        val wrapped = genuine.replace(inner, forged + unsignedCopy)
+        assertEquals(false, DonationCertificates.parse(wrapped).signatureValid)
+    }
+
+    @Test
+    fun `MD5 の署名は OK にしない`() {
+        val md5 = signedTeg830().replace("http://www.w3.org/2001/04/xmldsig-more#rsa-sha256", "http://www.w3.org/2001/04/xmldsig-more#rsa-md5")
+        assertEquals(false, DonationCertificates.parse(md5).signatureValid)
+    }
+
+    @Test
     fun `様式の一部だけに付いた署名では OK にしない`() {
         // 署名の対象（Reference URI）を、様式ではなく存在しない別の id にすり替える
         val partial = signedTeg830().replace("URI=\"#TEG83020270110093000123001\"", "URI=\"#other\"")
