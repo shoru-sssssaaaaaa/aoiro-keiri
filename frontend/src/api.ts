@@ -330,7 +330,8 @@ export class ApiError extends Error {
 /** ログインが切れた（401）ときに画面へ知らせるイベント */
 export const UNAUTHORIZED_EVENT = 'keiri:unauthorized'
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/** エラー（JSON）を ApiError にして投げる fetch */
+async function rawFetch(path: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers)
   // サーバーは書き込みにこのヘッダーを求める（他のサイトからの書き込み対策）
   headers.set('X-Requested-With', 'aoiro-keiri')
@@ -346,6 +347,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(res.status, errors)
   }
+  return res
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await rawFetch(path, init)
   if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
 }
@@ -637,27 +643,21 @@ export interface ConsumptionTaxReturn {
 
 /** ファイルを受け取るリクエスト（エラーは JSON） */
 async function download(path: string, init: RequestInit): Promise<{ blob: Blob; filename: string }> {
-  const headers = new Headers(init.headers)
-  headers.set('X-Requested-With', 'aoiro-keiri')
-  const res = await fetch(`/api${path}`, { credentials: 'same-origin', ...init, headers })
-  if (res.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
-  if (!res.ok) {
-    let errors = [`エラー (${res.status})`]
-    try {
-      const body = await res.json()
-      if (Array.isArray(body.errors)) errors = body.errors
-    } catch {
-      /* 本文なし */
-    }
-    throw new ApiError(res.status, errors)
-  }
+  const res = await rawFetch(path, init)
   const disposition = res.headers.get('Content-Disposition') ?? ''
   const filename = /filename="?([^";]+)"?/.exec(disposition)?.[1] ?? 'download'
   return { blob: await res.blob(), filename }
 }
 
+/** AI に質問する。答えはできたところから届くので、レスポンスの本文をそのまま返す */
+export async function openChat(messages: { role: 'user' | 'assistant'; text: string }[], screen: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+  const res = await rawFetch(companyPath('/ai/chat'), { ...json('POST', { messages, screen }), signal })
+  if (!res.body) throw new Error('答えを受け取れませんでした')
+  return res.body
+}
+
 export const api = {
-  aiStatus: () => cr<{ enabled: boolean; model: string | null }>('/ai/status'),
+  aiStatus: () => cr<{ enabled: boolean; model: string | null; chat: boolean }>('/ai/status'),
   receiptSuggestion: (file: Blob, name: string) => {
     const form = new FormData()
     form.append('file', file, name)

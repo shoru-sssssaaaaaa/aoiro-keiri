@@ -9,6 +9,7 @@ import io.ktor.utils.io.*
 import jp.aoiro.keiri.Services
 import jp.aoiro.keiri.ai.InboxWorker
 import jp.aoiro.keiri.ai.AiUnavailableException
+import jp.aoiro.keiri.ai.ChatLimits
 import jp.aoiro.keiri.ai.ClaudeStructured
 import jp.aoiro.keiri.ai.ReturnFile
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +32,7 @@ data class UpdateEntryRequest(val version: Int, val entry: JournalEntryInput)
 data class AttachRequest(val entryId: Long)
 
 @Serializable
-data class AiStatus(val enabled: Boolean, val model: String? = null)
+data class AiStatus(val enabled: Boolean, val model: String? = null, val chat: Boolean = false)
 
 @Serializable
 data class OpeningRequest(val balances: List<OpeningBalance>)
@@ -102,7 +103,12 @@ fun Route.apiRoutes(s: Services) {
     }
 
     route("/ai") {
-        get("/status") { call.respond(AiStatus(s.receiptAnalyzer != null, s.receiptAnalyzer?.model)) }
+        get("/status") { call.respond(AiStatus(s.receiptAnalyzer != null, s.receiptAnalyzer?.model, s.chatAssistant != null)) }
+        // 1行に1つの JSON（ChatEvent）を、できたところから順に返す。会話は保存しない
+        post("/chat") {
+            val assistant = s.chatAssistant ?: throw AiUnavailableException("AIへの質問は無効です（ANTHROPIC_API_KEY が未設定）")
+            respondChat(ChatLimits.check(call.receive()), assistant)
+        }
         // multipart: file。読み取り結果を返すだけで、証憑の保存や仕訳の登録はしない
         post("/receipt-suggestion") {
             val analyzer = s.receiptAnalyzer ?: throw AiUnavailableException("AI読み取りは無効です（ANTHROPIC_API_KEY が未設定）")

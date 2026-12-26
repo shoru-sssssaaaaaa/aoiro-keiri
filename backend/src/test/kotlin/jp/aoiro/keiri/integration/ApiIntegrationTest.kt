@@ -49,12 +49,13 @@ class ApiIntegrationTest {
     private fun app(
         analyzer: ReceiptAnalyzer? = null,
         returnAnalyzer: PreviousReturnAnalyzer? = null,
+        chat: ChatAssistant? = null,
         block: suspend ApplicationTestBuilder.() -> Unit,
     ) {
         val db = Database.connect(url, user, password)
         try {
             testApplication {
-                application { module(Services(db, LocalFileStorage(Files.createTempDirectory("receipts")), analyzer, returnAnalyzer), AppConfig("admin", "admin-password")) }
+                application { module(Services(db, LocalFileStorage(Files.createTempDirectory("receipts")), analyzer, returnAnalyzer, chat), AppConfig("admin", "admin-password")) }
                 http = login("admin", "admin-password")
                 block()
             }
@@ -99,6 +100,38 @@ class ApiIntegrationTest {
 
     private val JsonElement.obj get() = jsonObject
     private fun JsonElement.long(key: String) = jsonObject.getValue(key).jsonPrimitive.long
+
+    /** AIチャットは1行1イベントで返り、途中の失敗もイベントで伝わる */
+    @Test
+    fun chatStreamsEvents() {
+        val body = """{"messages":[{"role":"user","text":"請求書は？"}],"screen":"ホーム"}"""
+        val path = "/api/companies/1/ai/chat"
+        suspend fun lines() = http.post(path) { contentType(ContentType.Application.Json); setBody(body) }
+            .also { assertEquals(HttpStatusCode.OK, it.status) }.bodyAsText().trim().lines().map { Json.parseToJsonElement(it).jsonObject }
+        fun JsonObject.type() = getValue("type").jsonPrimitive.content
+        val answers = object : ChatAssistant {
+            override fun answer(request: ChatRequest, today: LocalDate, emit: (ChatEvent) -> Unit) {
+                assertEquals("ホーム", request.screen)
+                emit(ChatEvent.Delta("答"))
+                emit(ChatEvent.Done("答え", emptyList(), emptyList()))
+            }
+        }
+        app(chat = answers) {
+            assertEquals(listOf("delta", "done"), lines().map { it.type() })
+            assertEquals(true, get("/api/companies/1/ai/status").obj.getValue("chat").jsonPrimitive.boolean)
+            send(HttpMethod.Post, path, """{"messages":[]}""", HttpStatusCode.BadRequest)
+            assertEquals(HttpStatusCode.Unauthorized, newClient().post(path) { contentType(ContentType.Application.Json); setBody(body) }.status)
+        }
+        val fails = object : ChatAssistant {
+            override fun answer(request: ChatRequest, today: LocalDate, emit: (ChatEvent) -> Unit): Unit = throw AiFailedException("失敗しました")
+        }
+        app(chat = fails) {
+            val e = lines().single()
+            assertEquals("error", e.type())
+            assertEquals("失敗しました", e.getValue("message").jsonPrimitive.content)
+        }
+        app { send(HttpMethod.Post, path, body, HttpStatusCode.ServiceUnavailable) }
+    }
 
     /** 認証がないと 401 */
     @Test
