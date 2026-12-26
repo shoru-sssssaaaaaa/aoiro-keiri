@@ -643,7 +643,7 @@ label.button { flex-direction: row; display: inline-flex; color: var(--text); fo
 .inbox-body .ai-banner { margin-top: 0; margin-bottom: 0.8rem; }
 .inbox-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem 0.9rem; }
 .inbox-fields .wide { grid-column: 1 / -1; }
-.inbox-fields label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.82rem; color: var(--text-2); font-weight: 500; }
+.inbox-fields label:not(.inline) { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.82rem; color: var(--text-2); font-weight: 500; }
 .inbox-fields details .inbox-fields { margin-top: 0.2rem; }
 .inbox-actions { display: flex; justify-content: flex-end; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.9rem; }
 @media (max-width: 640px) {

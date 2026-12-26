@@ -75,6 +75,7 @@ class JournalRepository(private val db: Database, private val equipment: Equipme
     fun update(id: Long, input: JournalEntryInput, expectedVersion: Int): JournalEntry {
         JournalValidator.requireValid(input)
         return db.tx {
+            val old = load(id)
             val updated = update(
                 """update journal_entries
                    set entry_date = ?, description = ?, partner = ?, partner_invoice_no = ?, kind = ?,
@@ -88,6 +89,7 @@ class JournalRepository(private val db: Database, private val equipment: Equipme
             insertLines(id, input.lines)
             val entry = load(id)!!
             writeHistory(entry, "UPDATE")
+            if (old != null) equipment.followIn(this, old, entry)
             entry
         }
     }

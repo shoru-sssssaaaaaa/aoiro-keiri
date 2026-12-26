@@ -17,6 +17,8 @@ create table equipment (
     last_checked_on date,
     -- 廃棄・売却した日
     disposed_on     date,
+    -- 2人が同時に編集したときに、先の変更を消さないための版
+    version         int         not null default 1,
     created_at      timestamptz not null default now(),
     updated_at      timestamptz not null default now(),
     unique (company_id, asset_no),

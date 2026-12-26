@@ -3,7 +3,7 @@ import type { Equipment } from './api'
 import { filterEquipment, issueProblem, numbersLabel, toIssue } from './equipment'
 
 const item = (assetNo: string, patch: Partial<Equipment> = {}): Equipment => ({
-  id: 1, assetNo, name: 'いす', acquiredOn: null, cost: null, location: null, memo: null, entryId: null, entryDeleted: false, lastCheckedOn: null, disposedOn: null, ...patch,
+  id: 1, assetNo, name: 'いす', acquiredOn: null, cost: null, location: null, memo: null, entryId: null, entryDeleted: false, lastCheckedOn: null, disposedOn: null, version: 1, ...patch,
 })
 
 describe('資産管理番号', () => {
@@ -35,6 +35,7 @@ describe('資産管理番号', () => {
     expect(nos('unchecked', '')).toEqual(['A-0002', 'CAM-1'])
     expect(nos('disposed', '')).toEqual(['A-0003'])
     expect(nos('all', 'ｃａｍ')).toEqual(['CAM-1'])
+    expect(nos('all', 'cam−1')).toEqual(['CAM-1'])
     expect(nos('all', '事務所')).toEqual(['A-0001'])
   })
 })

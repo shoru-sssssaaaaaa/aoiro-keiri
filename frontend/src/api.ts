@@ -57,9 +57,10 @@ export interface Equipment {
   /** 最後に棚卸しで確かめた日 */
   lastCheckedOn: string | null
   disposedOn: string | null
+  version: number
 }
 
-export type EquipmentInput = Pick<Equipment, 'name' | 'acquiredOn' | 'cost' | 'location' | 'memo' | 'disposedOn'> & { assetNo: string | null }
+export type EquipmentInput = Pick<Equipment, 'name' | 'acquiredOn' | 'cost' | 'location' | 'memo' | 'disposedOn'> & { assetNo: string | null; version?: number }
 
 export interface JournalEntry {
   id: number
@@ -701,7 +702,7 @@ export const api = {
   entryHistory: (id: number) => cr<HistoryItem[]>(`/journal-entries/${id}/history`),
   deleteEntry: (id: number, version: number) =>
     cr<void>(`/journal-entries/${id}?version=${version}`, { method: 'DELETE' }),
-  /** 登録した直後の取り消し。一緒に付けた資産管理番号も消す */
+  /** 仕訳と、それに付けた資産管理番号を消す（登録した直後の取り消しなど） */
   undoEntry: (id: number, version: number) =>
     cr<void>(`/journal-entries/${id}?version=${version}&withEquipment=true`, { method: 'DELETE' }),
 

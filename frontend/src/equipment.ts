@@ -44,12 +44,15 @@ export type EquipmentFilter = 'using' | 'unchecked' | 'disposed' | 'all'
 /** 棚卸しは年に1回を想定し、その年にまだ確かめていない使用中の物を「未確認」とする */
 export const isUnchecked = (e: Equipment, year: number) => !e.disposedOn && !(e.lastCheckedOn && Number(e.lastCheckedOn.slice(0, 4)) >= year)
 
+// 全角・半角と、「-」のつもりで入る記号のちがいを気にせず探せるようにする（サーバーの AssetNumber.normalize と同じ）
+const searchable = (s: string) => s.normalize('NFKC').replace(/[\u2010-\u2015\u2212]|(?<![\u3040-\u30ff])\u30fc/g, '-').toLowerCase()
+
 export function filterEquipment(list: Equipment[], filter: EquipmentFilter, query: string, year: number): Equipment[] {
-  const q = query.normalize('NFKC').trim().toLowerCase()
+  const q = searchable(query).trim()
   return list.filter((e) => {
     if (filter === 'using' && e.disposedOn) return false
     if (filter === 'disposed' && !e.disposedOn) return false
     if (filter === 'unchecked' && !isUnchecked(e, year)) return false
-    return !q || [e.assetNo, e.name, e.location, e.memo].join(' ').normalize('NFKC').toLowerCase().includes(q)
+    return !q || searchable([e.assetNo, e.name, e.location, e.memo].join(' ')).includes(q)
   })
 }

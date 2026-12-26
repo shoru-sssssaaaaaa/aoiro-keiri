@@ -24,6 +24,7 @@ data class Equipment(
     val entryDeleted: Boolean,
     val lastCheckedOn: String?,
     val disposedOn: String?,
+    val version: Int,
 )
 
 @Serializable
@@ -36,6 +37,8 @@ data class EquipmentInput(
     val location: String? = null,
     val memo: String? = null,
     val disposedOn: String? = null,
+    /** 変更のとき、画面で見ていた版 */
+    val version: Int? = null,
 )
 
 @Serializable
@@ -68,10 +71,11 @@ class EquipmentRepository(private val db: Database, private val companyId: Int) 
     fun update(id: Long, input: EquipmentInput): Equipment = db.tx {
         lockNumbers()
         val current = load(id) ?: throw NotFoundException(NOT_FOUND)
+        if (input.version != current.version) throw ConflictException("ほかの操作で変更されています。画面を開き直してから、もう一度編集してください")
         val no = AssetNumber.normalize(input.assetNo.orEmpty()).let { if (it == current.assetNo) it else unused(it) }
         val v = checked(input)
         update(
-            """update equipment set asset_no = ?, name = ?, acquired_on = ?, cost = ?, location = ?, memo = ?, disposed_on = ?, updated_at = now()
+            """update equipment set asset_no = ?, name = ?, acquired_on = ?, cost = ?, location = ?, memo = ?, disposed_on = ?, version = version + 1, updated_at = now()
                where id = ? and company_id = ?""",
             no, v.name, v.acquiredOn, input.cost, v.location, v.memo, v.disposedOn, id, companyId,
         )
@@ -102,11 +106,10 @@ class EquipmentRepository(private val db: Database, private val companyId: Int) 
         require(custom == null || issue.quantity == 1) { "番号を自分で決められるのは1つのときだけです" }
         lockNumbers()
         val nos = custom?.let { listOf(unused(it)) } ?: AssetNumber.next(numbers(), issue.quantity)
-        val debits = entry.lines.filter { it.side == Side.D }
         // あとから追加した分は、金額を二重に数えないよう空にする
         val first = query("select 1 from equipment where entry_id = ? limit 1", entry.id) { true }.isEmpty()
-        val costs = if (first) AssetNumber.splitCost(debits.sumOf { it.amount }, issue.quantity) else null
-        val name = entry.description.trim().ifEmpty { debits.first().accountName }
+        val costs = if (first) purchaseCost(entry)?.let { AssetNumber.splitCost(it, issue.quantity) } else null
+        val name = nameFrom(entry)
         nos.mapIndexed { i, no ->
             load(
                 insertReturningId(
@@ -115,6 +118,33 @@ class EquipmentRepository(private val db: Database, private val companyId: Int) 
                 ),
             )!!
         }
+    }
+
+    /** 仕訳を訂正したら、仕訳から写したままの品名・日付・金額も合わせる。備品管理で直した値はそのまま残す */
+    fun followIn(conn: Connection, old: JournalEntry, new: JournalEntry) = with(conn) {
+        val items = query("$SELECT where q.company_id = ? and q.entry_id = ? order by q.id", companyId, new.id, map = ::map)
+        val priced = items.filter { it.cost != null }
+        val copied = priced.isNotEmpty() && priced.map { it.cost } == purchaseCost(old)?.let { AssetNumber.splitCost(it, priced.size) }
+        val costs = if (copied) purchaseCost(new)?.let { priced.map(Equipment::id).zip(AssetNumber.splitCost(it, priced.size)).toMap() } else null
+        for (e in items) {
+            val name = if (e.name == nameFrom(old)) nameFrom(new) else e.name
+            val date = if (e.acquiredOn == old.entryDate) new.entryDate else e.acquiredOn
+            val cost = costs?.get(e.id) ?: e.cost
+            if (name == e.name && date == e.acquiredOn && cost == e.cost) continue
+            update(
+                "update equipment set name = ?, acquired_on = ?, cost = ?, version = version + 1, updated_at = now() where id = ?",
+                name, date?.let(Date::valueOf), cost, e.id,
+            )
+        }
+    }
+
+    private fun nameFrom(entry: JournalEntry): String =
+        entry.description.trim().ifEmpty { entry.lines.first { it.side == Side.D }.accountName }
+
+    /** 物の代金。経費か固定資産の行が1つのときだけ分かる（事業主貸などは含めず、複数あれば決めない） */
+    private fun Connection.purchaseCost(entry: JournalEntry): Long? {
+        val purchases = query("select id from accounts where category = 'EXPENSE' or code in ('110', '111')") { it.getInt(1) }.toSet()
+        return entry.lines.filter { it.side == Side.D && it.accountId in purchases }.singleOrNull()?.amount
     }
 
     /** 登録の取り消し: 仕訳と一緒に付けた番号も消す */
@@ -165,6 +195,7 @@ class EquipmentRepository(private val db: Database, private val companyId: Int) 
         entryDeleted = rs.getBoolean("entry_deleted"),
         lastCheckedOn = rs.getDate("last_checked_on")?.toString(),
         disposedOn = rs.getDate("disposed_on")?.toString(),
+        version = rs.getInt("version"),
     )
 
     private companion object {

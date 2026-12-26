@@ -26,12 +26,13 @@ export default function EquipmentList() {
   const load = useCallback(() => { api.equipment().then(setItems, (err) => toast('error', errorText(err))) }, [toast])
   useEffect(load, [load])
 
-  const check = async (e: Equipment, value: string | null) => {
+  const check = async (e: Equipment, value: string | null, undo = false) => {
     setBusy(e.id)
     try {
       const saved = await api.checkEquipment(e.id, value)
       setItems((list) => list?.map((x) => (x.id === saved.id ? saved : x)))
-      if (value) toast('success', `${e.assetNo} ${e.name} を確認しました`, { label: '取り消す', run: () => void check(e, e.lastCheckedOn) })
+      if (undo) toast('info', `${e.assetNo} の確認を取り消しました`)
+      else toast('success', `${e.assetNo} ${e.name} を確認しました`, { label: '取り消す', run: () => void check(e, e.lastCheckedOn, true) })
     } catch (err) {
       toast('error', errorText(err))
     } finally {
@@ -136,7 +137,10 @@ function EquipmentDialog({ item, onClose, onDone }: { item?: Equipment; onClose:
 
   useEffect(() => { if (!item) api.nextAssetNo().then((r) => setNext(r.assetNo), () => undefined) }, [item])
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    const onKey = (e: KeyboardEvent) => { 
+      // 日本語の変換を取り消す Esc では閉じない
+      if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) onClose()
+    }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
@@ -155,7 +159,7 @@ function EquipmentDialog({ item, onClose, onDone }: { item?: Equipment; onClose:
     e.preventDefault()
     const input = {
       assetNo: form.assetNo.trim() || null, name: form.name, acquiredOn: form.acquiredOn || null, cost: form.cost === '' ? null : Number(form.cost),
-      location: form.location || null, memo: form.memo || null, disposedOn: form.disposedOn || null,
+      location: form.location || null, memo: form.memo || null, disposedOn: form.disposedOn || null, version: item?.version,
     }
     void run(async () => {
       if (item) return `${(await api.updateEquipment(item.id, input)).assetNo} を保存しました`
