@@ -110,6 +110,19 @@ class ClaudeChatAssistantTest {
     }
 
     @Test
+    fun listsOnlySectionsThatWereRead() {
+        reply("tool_use", read("other"))
+        reply("end_turn", text("[ほか](#other)と[請求書](#invoice-create)"))
+        val done = ask().last() as ChatEvent.Done
+        assertEquals("[ほか](#other)と[請求書](#invoice-create)", done.text)
+        assertEquals(listOf("other"), done.manual.map { it.id })
+        // 章を読んだら、その中の節も読んだことになる
+        reply("tool_use", read("income"))
+        reply("end_turn", text("[請求書](#invoice-create)"))
+        assertEquals(listOf("invoice-create"), (ask().last() as ChatEvent.Done).manual.map { it.id })
+    }
+
+    @Test
     fun numbersWebSourcesAcrossPausedTurn() {
         reply("pause_turn", text("一", "https://a.example/"))
         reply("end_turn", text("二", "https://b.example/", "https://a.example/"), text("三", "javascript:alert(1)"))
@@ -154,6 +167,10 @@ class ClaudeChatAssistantTest {
         val a = ChatMessage(ChatRole.ASSISTANT, "あ".repeat(10_000))
         val kept = ChatLimits.check(ChatRequest(listOf(q, a, q, a, q, a, q))).messages
         assertEquals(listOf(q, a, q, a, q), kept)
+        // 長すぎる答えが会話にあっても、次の質問は断らない
+        val long = ChatLimits.check(ChatRequest(listOf(q, a.copy(text = "あ".repeat(25_000)), q))).messages
+        assertEquals(3, long.size)
+        assertTrue(long[1].text.length < 20_100)
         assertFailsWith<IllegalArgumentException> { ChatLimits.check(ChatRequest(listOf(q, a))) }
         assertFailsWith<IllegalArgumentException> { ChatLimits.check(ChatRequest(listOf(q, q))) }
         assertFailsWith<IllegalArgumentException> { ChatLimits.check(ChatRequest(emptyList())) }

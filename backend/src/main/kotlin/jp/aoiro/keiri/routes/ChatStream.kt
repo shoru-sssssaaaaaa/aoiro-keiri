@@ -13,11 +13,13 @@ import jp.aoiro.keiri.ai.ChatEvent
 import jp.aoiro.keiri.ai.ChatRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.getOrElse
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.time.LocalDate
@@ -33,6 +35,7 @@ internal suspend fun RoutingContext.respondChat(request: ChatRequest, assistant:
     call.application.log.info("AI chat was stopped by the client")
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 private suspend fun RoutingContext.streamChat(request: ChatRequest, assistant: ChatAssistant) {
     val log = call.application.log
     // nginx にためさせず、届いた分からすぐ画面に出す
@@ -61,8 +64,11 @@ private suspend fun RoutingContext.streamChat(request: ChatRequest, assistant: C
             }
             try {
                 while (true) {
-                    val next = withTimeoutOrNull(PING_MILLIS) { events.receiveCatching() }
-                    val event = if (next == null) ChatEvent.Ping else next.getOrNull() ?: break
+                    // withTimeoutOrNull だと、時間切れと同時に届いたものを落とすことがある
+                    val event = select<ChatEvent?> {
+                        events.onReceiveCatching { it.getOrNull() }
+                        onTimeout(PING_MILLIS) { ChatEvent.Ping }
+                    } ?: break
                     out.writeStringUtf8(Json.encodeToString(ChatEvent.serializer(), event) + "\n")
                     out.flush()
                 }

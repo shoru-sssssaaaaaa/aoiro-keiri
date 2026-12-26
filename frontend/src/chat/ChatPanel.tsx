@@ -7,6 +7,8 @@ import './chat.css'
 
 const EXAMPLES = ['レシートのない支払いは、どう登録する？', '自宅の家賃は経費にできる？', 'ふるさと納税はどこに入力する？']
 const MAX_LENGTH = 2000
+/** 日本語の変換中か。Safari は変換を決める Enter で isComposing が false になるので、keyCode も見る */
+const converting = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229
 const THINKING = '考えています…'
 
 /** 画面の右側に開く「AIに質問」。閉じても会話は残り、ログアウトか再読み込みで消える */
@@ -72,13 +74,13 @@ export default function ChatPanel({ open, screen, onClose }: { open: boolean; sc
 
   const onKeyDown = (e: KeyboardEvent) => {
     // 日本語の変換を決める Enter では送らない。スマホの Enter は改行にする
-    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || window.matchMedia('(pointer: coarse)').matches) return
+    if (e.key !== 'Enter' || e.shiftKey || converting(e) || window.matchMedia('(pointer: coarse)').matches) return
     e.preventDefault()
     submit()
   }
 
   return (
-    <aside className="chat-panel no-print" hidden={!open} aria-label="AIに質問" onKeyDown={(e) => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) onClose() }}>
+    <aside className="chat-panel no-print" hidden={!open} aria-label="AIに質問" onKeyDown={(e) => { if (e.key === 'Escape' && !converting(e)) onClose() }}>
       <div className="chat-head">
         <strong><Icon name="chat" size={18} />AIに質問</strong>
         {turns.length > 0 && (
@@ -129,7 +131,7 @@ export default function ChatPanel({ open, screen, onClose }: { open: boolean; sc
 /** 答えのもとにした情報 */
 function Sources({ answer }: { answer: Answer }) {
   const { manual, web } = answer
-  if (manual.length === 0 && web.length === 0) return <p className="chat-basis">マニュアルや検索の出典はありません（AIの知識による答えです）</p>
+  if (manual.length === 0 && web.length === 0) return <p className="chat-basis">この答えには、もとにした情報の表示がありません。大事なことは、マニュアルや公的なサイトで確かめてください</p>
   return (
     <div className="chat-sources">
       {manual.length > 0 && (

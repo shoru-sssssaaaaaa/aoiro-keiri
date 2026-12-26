@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState, type ComponentType } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import Icon, { type IconName } from './components/Icon'
 import { ToastProvider } from './components/Toast'
@@ -24,7 +24,18 @@ import Account from './pages/Account'
 import { useSession } from './session'
 import { api, ROLE_LABEL } from './api'
 
-const ChatPanel = lazy(() => import('./chat/ChatPanel'))
+/** 読み込めないとき（新しい版に入れ替わった直後や、電波が切れたとき）も、入力中の画面を消さない */
+function ChatLoadFailed({ open, onClose }: { open: boolean; onClose: () => void }) {
+  if (!open) return null
+  return (
+    <div className="chat-load-failed card" role="alert">
+      <p>「AIに質問」を読み込めませんでした。入力中のものを保存してから、ページを読み込み直してください。</p>
+      <button type="button" className="secondary small" onClick={onClose}>閉じる</button>
+    </div>
+  )
+}
+const ChatPanel = lazy<ComponentType<{ open: boolean; screen: string; onClose: () => void }>>(() =>
+  import('./chat/ChatPanel').catch(() => ({ default: ChatLoadFailed })))
 
 type Visibility = 'all' | 'superAdmin'
 

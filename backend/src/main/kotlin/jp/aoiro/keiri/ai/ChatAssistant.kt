@@ -65,11 +65,13 @@ object ChatLimits {
         val all = request.messages
         require(all.isNotEmpty() && all.last().role == ChatRole.USER) { "質問がありません" }
         require(all.all { it.text.isNotBlank() }) { "質問を入力してください" }
-        require(all.all { it.text.length <= if (it.role == ChatRole.USER) MAX_QUESTION else MAX_ANSWER }) { "質問は${MAX_QUESTION}文字までにしてください" }
+        require(all.all { it.role == ChatRole.ASSISTANT || it.text.length <= MAX_QUESTION }) { "質問は${MAX_QUESTION}文字までにしてください" }
         require(all.zipWithNext().all { (a, b) -> a.role != b.role }) { "会話の形式が正しくありません" }
         require((request.screen?.length ?: 0) <= MAX_SCREEN) { "画面の名前が長すぎます" }
         var total = 0
-        val recent = all.takeLast(MAX_MESSAGES).takeLastWhile { total += it.text.length; total <= MAX_TOTAL }
+        // 前の答えが長いときは、質問を断らずに、答えの後ろを省いて渡す
+        val recent = all.map { if (it.text.length > MAX_ANSWER) it.copy(text = it.text.take(MAX_ANSWER) + "…（以下略）") else it }
+            .takeLast(MAX_MESSAGES).takeLastWhile { total += it.text.length; total <= MAX_TOTAL }
         return request.copy(messages = recent.dropWhile { it.role != ChatRole.USER })
     }
 }

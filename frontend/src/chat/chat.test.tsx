@@ -18,6 +18,12 @@ describe('答えの表示', () => {
     expect(html('<script>alert(1)</script>')).not.toContain('<script')
   })
 
+  it('そのまま書かれた URL に、続きの文を含めない', () => {
+    expect(html('国税庁（https://www.nta.go.jp/）を見てください。')).toBe(
+      '<div class="rich"><p>国税庁（<a href="https://www.nta.go.jp/" target="_blank" rel="noopener noreferrer">https://www.nta.go.jp/</a>）を見てください。</p></div>',
+    )
+  })
+
   it('出典の番号と記号を正しく出す', () => {
     expect(html('A&B は 1 < 2[※1](<https://e.example/a?x=1&y=(2)>)')).toBe(
       '<div class="rich"><p>A&amp;B は 1 &lt; 2<a href="https://e.example/a?x=1&amp;y=(2)" target="_blank" rel="noopener noreferrer">※1</a></p></div>',

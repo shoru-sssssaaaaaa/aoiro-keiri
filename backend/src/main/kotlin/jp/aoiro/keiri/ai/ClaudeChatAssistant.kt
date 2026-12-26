@@ -46,6 +46,8 @@ class ClaudeChatAssistant(private val client: AnthropicClient, private val model
         var params = baseParams(request, today, webSearch)
         /** 答えになる文。道具を使う前の前置きは入れない */
         val answer = mutableListOf<BetaTextBlock>()
+        /** 本文を読んだ場所。もくじを見ただけの場所は、答えのもとにした情報に入れない */
+        val read = mutableSetOf<String>()
         repeat(MAX_ROUNDS) { round ->
             val message = stream(params, firstRound = round == 0, webSearch, emit)
             logUsage(message)
@@ -57,15 +59,15 @@ class ClaudeChatAssistant(private val client: AnthropicClient, private val model
                     val content = resendable(message.content())
                     params = params.toBuilder()
                         .addAssistantMessageOfContentBlockParams(content.map { it.toParam() })
-                        .addUserMessageOfContentBlockParams(content.mapNotNull { it.toolUse().orElse(null) }.map(::readManual))
+                        .addUserMessageOfContentBlockParams(content.mapNotNull { it.toolUse().orElse(null) }.map { readManual(it, read) })
                         .build()
                 }
                 // 検索が長引いて区切られた。そのまま送り返すと続きから再開する
                 BetaStopReason.PAUSE_TURN ->
                     params = params.toBuilder().addAssistantMessageOfContentBlockParams(resendable(message.content()).map { it.toParam() }).build()
                 BetaStopReason.REFUSAL -> throw AiFailedException("AIがこの質問への回答を控えました。聞き方を変えてみてください")
-                BetaStopReason.MAX_TOKENS -> return emit(finish(answer, cutOff = true))
-                else -> return emit(finish(answer, cutOff = false))
+                BetaStopReason.MAX_TOKENS -> return emit(finish(answer, read, cutOff = true))
+                else -> return emit(finish(answer, read, cutOff = false))
             }
         }
         throw AiFailedException("調べきれませんでした。質問を短く分けて、もう一度聞いてください")
@@ -127,10 +129,11 @@ class ClaudeChatAssistant(private val client: AnthropicClient, private val model
         return content.filterIndexed { i, b -> i >= switched || b.text().isPresent || b.fallback().isPresent }
     }
 
-    private fun readManual(use: BetaToolUseBlock): BetaContentBlockParam {
+    private fun readManual(use: BetaToolUseBlock, read: MutableSet<String>): BetaContentBlockParam {
         val input = runCatching { use._input().convert(Map::class.java) }.getOrNull()
         val ids = (input?.get("ids") as? List<*>)?.filterIsInstance<String>()?.distinct()?.take(MAX_READ).orEmpty()
         val found = ids.mapNotNull(manual::read)
+        ids.flatMapTo(read, manual::covered)
         val missing = ids.filter { manual.ref(it) == null }
         val text = buildList {
             addAll(found)
@@ -143,7 +146,7 @@ class ClaudeChatAssistant(private val client: AnthropicClient, private val model
     }
 
     /** Web の引用には番号付きの出典を付け、マニュアルにない行き先へのリンクは文字だけにする */
-    private fun finish(blocks: List<BetaTextBlock>, cutOff: Boolean): ChatEvent.Done {
+    private fun finish(blocks: List<BetaTextBlock>, read: Set<String>, cutOff: Boolean): ChatEvent.Done {
         val web = mutableListOf<WebRef>()
         val used = linkedSetOf<ManualRef>()
         val text = blocks.joinToString("") { block ->
@@ -162,7 +165,7 @@ class ClaudeChatAssistant(private val client: AnthropicClient, private val model
         }.let { joined ->
             MANUAL_LINK.replace(joined) { m ->
                 val ref = manual.ref(m.groupValues[2])
-                if (ref == null) m.groupValues[1] else m.value.also { used += ref }
+                if (ref == null) m.groupValues[1] else m.value.also { if (ref.id in read) used += ref }
             }
         }.trim()
         if (text.isEmpty()) throw AiFailedException("AIの応答に答えがありませんでした。もう一度聞いてください")
@@ -224,8 +227,9 @@ class ClaudeChatAssistant(private val client: AnthropicClient, private val model
             .build()
 
         private val WEB_SEARCH_TOOL: BetaWebSearchTool20260318 = BetaWebSearchTool20260318.builder()
+            // 上限は1つの質問の全体で数えられる（道具の結果や pause_turn の続きを送っても、数え直しにならない）
             .maxUses(MAX_SEARCHES)
-            // 回数の上限が確実に効き、どのモデルでも使えるように、直接呼び出させる
+            // それは直接呼び出しのときだけ。どのモデルでも使えるように、直接呼び出させる
             .addAllowedCaller(BetaWebSearchTool20260318.AllowedCaller.DIRECT)
             .userLocation(BetaUserLocation.builder().country("JP").timezone("Asia/Tokyo").build())
             .build()

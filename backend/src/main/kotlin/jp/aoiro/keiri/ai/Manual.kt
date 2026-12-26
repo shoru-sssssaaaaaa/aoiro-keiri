@@ -29,6 +29,10 @@ class Manual(val chapters: List<ManualChapter>) {
 
     fun ref(id: String): ManualRef? = refs[id]
 
+    /** その id を読むと本文が届く場所（章なら、その中の節もすべて） */
+    fun covered(id: String): List<String> =
+        chapters.find { it.id == id }?.let { c -> listOf(c.id) + c.sections.map { it.id } } ?: listOfNotNull(ref(id)?.id)
+
     /** 章の id なら章の全体、節の id ならその節の本文。なければ null */
     fun read(id: String): String? {
         chapters.find { it.id == id }?.let { c ->

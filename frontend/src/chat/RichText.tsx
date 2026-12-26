@@ -27,7 +27,12 @@ function render(token: Token): ReactNode {
     case 'codespan': return <code>{t.text}</code>
     case 'code': return <pre>{t.text}</pre>
     case 'blockquote': return <blockquote>{all(t.tokens)}</blockquote>
-    case 'link': return <Link href={t.href}>{all(t.tokens)}</Link>
+    case 'link': {
+      // そのまま書かれた URL は、日本語の文や「）」まで URL に含まれてしまうので、英数字の部分で切る
+      const bare = /^(https?:\/\/[!-~]+)([^!-~][\s\S]*)$/.exec(t.raw)
+      if (bare) return <><Link href={bare[1]}>{bare[1]}</Link>{bare[2]}</>
+      return <Link href={t.href}>{all(t.tokens)}</Link>
+    }
     case 'list': {
       const items = (t as Tokens.List).items.map((item, i) => <li key={i}>{all(item.tokens)}</li>)
       return t.ordered ? <ol start={t.start || 1}>{items}</ol> : <ul>{items}</ul>

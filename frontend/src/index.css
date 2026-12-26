@@ -165,6 +165,7 @@ h3 { font-size: 0.95rem; margin: 1rem 0 0.5rem; }
 @keyframes slide-up { 0% { transform: translateY(24px); opacity: 0; } 70% { transform: translateY(-3px); opacity: 1; } 100% { transform: none; opacity: 1; } }
 
 .chat-launcher { display: none; }
+.chat-load-failed { position: fixed; right: 1rem; bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 25; max-width: 320px; }
 @media (min-width: 900px) {
   .sidebar { display: block; }
   .topbar, .bottom-nav { display: none; }
