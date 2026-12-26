@@ -1,4 +1,5 @@
-import { Marked, type TokenizerAndRendererExtension, type Tokens } from 'marked'
+import { Marked, type Tokens } from 'marked'
+import { JA_STRONG } from './jaStrong'
 
 /**
  * 使い方マニュアルの本文。1章 = content/NN-<章id>.md の1ファイル。
@@ -64,26 +65,9 @@ const CALLOUTS: Record<string, string> = { TIP: 'ヒント', WARN: '注意', EXA
 const escape = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 
 /** 本文は自分たちで書いた Markdown だけなので、変換した HTML をそのまま表示する */
-/**
- * 太字。標準の Markdown は「**「保存」**を押す」のように、かっこと日本語が隣り合うと太字にしないので、
- * ** で囲まれた部分は必ず太字にする
- */
-const STRONG: TokenizerAndRendererExtension = {
-  name: 'jaStrong',
-  level: 'inline',
-  start: (src) => src.indexOf('**'),
-  tokenizer(src) {
-    const m = /^\*\*(?=\S)([^\n]*?\S)\*\*/.exec(src)
-    return m ? { type: 'jaStrong', raw: m[0], tokens: this.lexer.inlineTokens(m[1]) } : undefined
-  },
-  renderer(token) {
-    return `<strong>${this.parser.parseInline(token.tokens ?? [])}</strong>`
-  },
-}
-
 export function toHtml(markdown: string, sizes: ImageSizes): string {
   const md = new Marked({
-    extensions: [STRONG],
+    extensions: [JA_STRONG],
     gfm: true,
     renderer: {
       blockquote({ tokens }: Tokens.Blockquote) {

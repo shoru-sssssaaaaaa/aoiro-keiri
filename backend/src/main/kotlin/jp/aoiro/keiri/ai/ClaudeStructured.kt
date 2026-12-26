@@ -17,7 +17,7 @@ import java.util.Base64
 
 /** Claude API に画像・PDF・テキストを渡し、JSON スキーマどおりの応答（JSON 文字列）を受け取る */
 class ClaudeStructured(apiKey: String, val model: String, baseUrl: String? = null) {
-    private val client: AnthropicClient = AnthropicOkHttpClient.builder().apiKey(apiKey)
+    internal val client: AnthropicClient = AnthropicOkHttpClient.builder().apiKey(apiKey)
         .apply { if (baseUrl != null) baseUrl(baseUrl) }
         .build()
 

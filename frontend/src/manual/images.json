@@ -99,6 +99,14 @@
     "width": 888,
     "height": 260
   },
+  "chat-button.webp": {
+    "width": 1280,
+    "height": 820
+  },
+  "chat.webp": {
+    "width": 1280,
+    "height": 820
+  },
   "household-entry.webp": {
     "width": 888,
     "height": 402
@@ -108,6 +116,10 @@
     "height": 780
   },
   "m-menu.webp": {
+    "width": 390,
+    "height": 780
+  },
+  "m-chat.webp": {
     "width": 390,
     "height": 780
   },

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState, type ComponentType } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import Icon, { type IconName } from './components/Icon'
 import { ToastProvider } from './components/Toast'
@@ -23,6 +23,19 @@ import SystemAdmin from './pages/SystemAdmin'
 import Account from './pages/Account'
 import { useSession } from './session'
 import { api, ROLE_LABEL } from './api'
+
+/** 読み込めないとき（新しい版に入れ替わった直後や、電波が切れたとき）も、入力中の画面を消さない */
+function ChatLoadFailed({ open, onClose }: { open: boolean; onClose: () => void }) {
+  if (!open) return null
+  return (
+    <div className="chat-load-failed card" role="alert">
+      <p>「AIに質問」を読み込めませんでした。入力中のものを保存してから、ページを読み込み直してください。</p>
+      <button type="button" className="secondary small" onClick={onClose}>閉じる</button>
+    </div>
+  )
+}
+const ChatPanel = lazy<ComponentType<{ open: boolean; screen: string; onClose: () => void }>>(() =>
+  import('./chat/ChatPanel').catch(() => ({ default: ChatLoadFailed })))
 
 type Visibility = 'all' | 'superAdmin'
 
@@ -137,9 +150,21 @@ export default function App() {
     return () => { cancelled = true }
   }, [companyId, location.pathname])
 
+  // AIに質問: API キーがあるときだけボタンを出す。閉じても会話が残るよう、一度開いたら画面に置いたままにする
+  const [chatEnabled, setChatEnabled] = useState(false)
+  const [chat, setChat] = useState<'unused' | 'open' | 'closed'>('unused')
+  useEffect(() => {
+    if (!companyId) return
+    let cancelled = false
+    api.aiStatus().then((s) => { if (!cancelled) setChatEnabled(s.chat) }, () => undefined)
+    return () => { cancelled = true }
+  }, [companyId])
+  const closeChat = useCallback(() => setChat('closed'), [])
+  const showChat = chatEnabled && !!company
+
   return (
     <ToastProvider>
-      <div className="shell">
+      <div className={`shell ${showChat && chat === 'open' ? 'chat-open' : ''}`}>
         <aside className="sidebar">
           <div className="brand">
             <span className="brand-mark">青</span>
@@ -153,6 +178,7 @@ export default function App() {
           <span className="brand-mark small">青</span>
           <h1>{title}</h1>
           {company && <span className="topbar-company">{company.name}</span>}
+          {showChat && <button type="button" className="icon-button topbar-chat" aria-label="AIに質問" onClick={() => setChat('open')}><Icon name="chat" />AI</button>}
           <ThemeToggle />
         </header>
 
@@ -198,6 +224,13 @@ export default function App() {
           <NavLink to="/receipts"><Icon name="receipt" /><span>証憑</span></NavLink>
           <button type="button" onClick={() => setMenuOpen(true)}><Icon name="menu" /><span>メニュー</span></button>
         </nav>
+
+        {showChat && chat !== 'open' && (
+          <button type="button" className="chat-launcher no-print" onClick={() => setChat('open')}><Icon name="chat" />AIに質問</button>
+        )}
+        {showChat && chat !== 'unused' && (
+          <Suspense fallback={null}><ChatPanel open={chat === 'open'} screen={title} onClose={closeChat} /></Suspense>
+        )}
 
         {menuOpen && (
           <div className="sheet-backdrop" onClick={() => setMenuOpen(false)}>

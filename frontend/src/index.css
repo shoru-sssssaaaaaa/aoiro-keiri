@@ -164,11 +164,18 @@ h3 { font-size: 0.95rem; margin: 1rem 0 0.5rem; }
 .sheet-head { display: flex; justify-content: space-between; align-items: center; padding: 0.25rem 0.5rem 0.75rem; }
 @keyframes slide-up { 0% { transform: translateY(24px); opacity: 0; } 70% { transform: translateY(-3px); opacity: 1; } 100% { transform: none; opacity: 1; } }
 
+.chat-launcher { display: none; }
+.chat-load-failed { position: fixed; right: 1rem; bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 25; max-width: 320px; }
 @media (min-width: 900px) {
   .sidebar { display: block; }
   .topbar, .bottom-nav { display: none; }
   .shell { padding-left: 252px; }
-  .content { padding: 2rem 2rem 3rem; }
+  .content { padding: 2rem 2rem 5rem; }
+  /* AIに質問: スマホは上のバー、パソコンは右下から開く */
+  .chat-launcher {
+    display: inline-flex; align-items: center; gap: 0.45rem;
+    position: fixed; right: 1.5rem; bottom: 1.5rem; z-index: 8; border-radius: 999px; box-shadow: var(--shadow-lg);
+  }
 }
 
 /* ===== 部品 ===== */
@@ -457,7 +464,9 @@ button.breakdown-row.active { background: var(--accent-soft); font-weight: 700; 
 .empty-body .row { justify-content: center; margin-top: 0.9rem; }
 
 .toasts { position: fixed; z-index: 30; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 0.5rem; width: min(92vw, 440px); }
-@media (min-width: 900px) { .toasts { bottom: 1.5rem; left: auto; right: 1.5rem; transform: none; } }
+@media (min-width: 900px) { .toasts { bottom: 5.5rem; left: auto; right: 1.5rem; transform: none; } .chat-open .toasts { right: calc(400px + 1.5rem); } }
+/* 広い画面では、AIに質問を開いても作業中の画面が隠れないように寄せる */
+@media (min-width: 1200px) { .shell.chat-open { padding-right: 400px; } }
 .toast { display: flex; align-items: center; gap: 0.6rem; padding: 0.75rem 0.9rem; border-radius: 18px; background: var(--text); color: var(--surface); box-shadow: var(--shadow-lg); font-size: 0.9rem; animation: slide-up 0.18s ease-out; white-space: pre-line; }
 .toast > span { flex: 1; }
 .toast-success svg:first-child { color: #6ee7a0; }
@@ -596,7 +605,8 @@ label.button { flex-direction: row; display: inline-flex; color: var(--text); fo
 /* ===== ライト／ダーク切り替え ===== */
 .brand .theme-toggle { margin-left: auto; }
 .topbar .theme-toggle { margin-left: auto; }
-.topbar .topbar-company + .theme-toggle { margin-left: 0; }
+.topbar .topbar-company + .theme-toggle, .topbar .topbar-chat + .theme-toggle { margin-left: 0; }
+.topbar-chat { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--accent); font-size: 0.85rem; font-weight: 700; }
 
 /* ===== 撮るだけ受信箱 ===== */
 .nav-count { margin-left: auto; min-width: 22px; padding: 0 7px; border-radius: 999px; background: var(--pop-sky); color: #fff; font-size: 0.75rem; font-weight: 700; line-height: 22px; text-align: center; }

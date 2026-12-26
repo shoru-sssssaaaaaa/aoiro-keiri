@@ -32,10 +32,37 @@ const RECEIPTS = [
   { shop: 'カフェ ひだまり', date: '2026-12-23', item: '打ち合わせ コーヒー 2杯', amount: 1100, no: 'T2345678901234', code: '521' },
   { shop: 'ほんの森書店', date: '2026-12-24', item: 'Webデザインの教科書', amount: 2860, no: 'T3456789012345', code: '520' },
 ]
+// 「AIに質問」の見本: 1回目はマニュアルを読み、2回目に答える
+const CHAT_ANSWER = `はい、仕事に使っている分だけ経費にできます。これを[家事按分](#term-家事按分)といいます。
+
+1. 左のメニューの**「家事按分」**を開きます。
+2. **「かんたん設定」**で、仕事に使う広さなどを入れます。
+3. 家賃は、ふだんは**全額をそのまま登録**します。年末に、生活に使った分をアプリが引きます。
+
+くわしくは[自宅の家賃・電気代](#setup-household)を見てください。`
+function chatReply(res, body) {
+  const answered = body.messages.at(-1).content?.[0]?.type === 'tool_result'
+  const [start, delta] = answered
+    ? [{ type: 'text', text: '' }, { type: 'text_delta', text: CHAT_ANSWER }]
+    : [{ type: 'tool_use', id: 'toolu_x', name: 'read_manual', input: {} }, { type: 'input_json_delta', partial_json: '{"ids":["setup-household","term-家事按分"]}' }]
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+  for (const e of [
+    { type: 'message_start', message: { id: 'msg_x', type: 'message', role: 'assistant', model: 'mock', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } },
+    { type: 'content_block_start', index: 0, content_block: start },
+    { type: 'content_block_delta', index: 0, delta },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: answered ? 'end_turn' : 'tool_use', stop_sequence: null }, usage: { output_tokens: 1 } },
+    { type: 'message_stop' },
+  ]) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`)
+  res.end()
+}
 let aiCalls = 0
 const ai = createServer((req, res) => {
-  req.resume()
+  const chunks = []
+  req.on('data', (d) => chunks.push(d))
   req.on('end', () => {
+    const body = JSON.parse(Buffer.concat(chunks).toString())
+    if (body.stream) return chatReply(res, body)
     const r = RECEIPTS[aiCalls++ % RECEIPTS.length]
     const text = JSON.stringify({
       is_receipt: true, transaction_date: r.date, total_amount: r.amount, partner: r.shop, invoice_registration_number: r.no,
@@ -164,6 +191,8 @@ async function shot(page, name, { marks = [], clip, pad = 12, inView = false, be
       document.body.append(d)
     })
   }, boxes)
+  // 切り抜いた写真に、右下に浮いているボタンが重ならないようにする
+  await page.evaluate((hide) => document.querySelector('.chat-launcher')?.style.setProperty('visibility', hide ? 'hidden' : ''), !!clip && !inView)
   const png = join(tmp, `${name}.png`)
   let area
   if (clip) {
@@ -413,6 +442,25 @@ await open(page, '/closing?year=2026')
   await page.locator('.notice.info').waitFor()
 }
 
+// ---- AIに質問 ----
+const askHome = async (p) => {
+  const chat = p.locator('.chat-panel')
+  await chat.getByRole('button', { name: '自宅の家賃は経費にできる？' }).click()
+  await chat.locator('.chat-sources').waitFor()
+  await rest()
+  return chat
+}
+{
+  const ctx = await newContext({ ...contextOptions, viewport: { width: 1280, height: 820 }, storageState: await pc.storageState() })
+  const p = await ctx.newPage()
+  await open(p, '/')
+  await shot(p, 'chat-button', { marks: [button(p, 'AIに質問')] })
+  await button(p, 'AIに質問').click()
+  const chat = await askHome(p)
+  await shot(p, 'chat', { marks: [chat.getByRole('textbox'), chat.locator('.chat-answer'), chat.locator('.chat-sources')] })
+  await ctx.close()
+}
+
 // ---- 家事按分の仕訳 ----
 await open(page, '/household?year=2026')
 {
@@ -431,6 +479,10 @@ await open(m, '/')
   await m.waitForTimeout(300)
   await shot(m, 'm-menu')
 }
+await open(m, '/')
+await button(m.locator('.topbar'), 'AIに質問').click()
+await askHome(m)
+await shot(m, 'm-chat')
 await open(m, '/inbox')
 {
   await m.getByRole('button', { name: '説明を閉じる' }).click()

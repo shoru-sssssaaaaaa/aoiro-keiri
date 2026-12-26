@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "manual:export": "vitest run src/manual/export.test.ts -u"
   },
   "dependencies": {
     "@fontsource/zen-maru-gothic": "^5.3.2",

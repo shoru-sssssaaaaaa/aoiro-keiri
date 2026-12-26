@@ -4,6 +4,8 @@ import jp.aoiro.keiri.ai.AccountChoice
 import jp.aoiro.keiri.ai.AiFailedException
 import jp.aoiro.keiri.ai.InboxWorker
 import jp.aoiro.keiri.ai.AiUnavailableException
+import jp.aoiro.keiri.ai.ChatAssistant
+import jp.aoiro.keiri.ai.ClaudeChatAssistant
 import jp.aoiro.keiri.ai.ClaudePreviousReturnAnalyzer
 import jp.aoiro.keiri.ai.ClaudeReceiptAnalyzer
 import jp.aoiro.keiri.ai.ClaudeStructured
@@ -39,6 +41,7 @@ class Services(
     private val storage: FileStorage,
     val receiptAnalyzer: ReceiptAnalyzer? = null,
     val previousReturnAnalyzer: PreviousReturnAnalyzer? = null,
+    val chatAssistant: ChatAssistant? = null,
 ) {
     val accounts = AccountRepository(db)
     val users = UserRepository(db)
@@ -111,7 +114,7 @@ fun main() {
         password = env["APP_PASSWORD"],
         secureCookie = env["COOKIE_SECURE"] == "true",
     )
-    // ANTHROPIC_API_KEY があるときだけ、レシートのAI読み取りを有効にする
+    // ANTHROPIC_API_KEY があるときだけ、レシートのAI読み取りと「AIに質問」を有効にする
     val claude = env["ANTHROPIC_API_KEY"]?.takeIf { it.isNotBlank() }?.let {
         ClaudeStructured(
             apiKey = it,
@@ -120,7 +123,10 @@ fun main() {
         )
     }
     embeddedServer(Netty, port = env["PORT"]?.toInt() ?: 8080, host = "0.0.0.0") {
-        module(Services(db, storage, claude?.let(::ClaudeReceiptAnalyzer), claude?.let(::ClaudePreviousReturnAnalyzer)), config)
+        module(
+            Services(db, storage, claude?.let(::ClaudeReceiptAnalyzer), claude?.let(::ClaudePreviousReturnAnalyzer), claude?.let { ClaudeChatAssistant(it) }),
+            config,
+        )
     }.start(wait = true)
 }
 
