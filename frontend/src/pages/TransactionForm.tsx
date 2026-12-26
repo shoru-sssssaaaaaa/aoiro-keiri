@@ -13,6 +13,8 @@ import { PAYMENTS, LAST_PAYMENT_KEY } from '../payments'
 import { withholdingTaxOn } from '../withholding'
 import { useToast } from '../components/Toast'
 import { Term, Tip, PageGuide } from '../components/Term'
+import EquipmentIssueField from '../components/EquipmentIssueField'
+import { issuedNote, issueProblem, toIssue, type IssueDraft } from '../equipment'
 
 type Kind = 'expense' | 'income'
 
@@ -64,6 +66,7 @@ export default function TransactionForm() {
   const [withheld, setWithheld] = useState(false)
   const [withholding, setWithholding] = useState('')
   const [withholdingEdited, setWithholdingEdited] = useState(false)
+  const [issue, setIssue] = useState<IssueDraft>()
   const [file, setFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string>()
   const [cameraOpen, setCameraOpen] = useState(false)
@@ -149,6 +152,7 @@ export default function TransactionForm() {
     setWithheld(false)
     setWithholding('')
     setWithholdingEdited(false)
+    setIssue(undefined)
     if (kind === 'income') setPaymentCode('102')
     else setPaymentCode(localStorage.getItem(LAST_PAYMENT_KEY) ?? '290')
     // frequent は履歴の読み込みで変わるが、そのたびに選択を上書きしない
@@ -290,6 +294,7 @@ export default function TransactionForm() {
     setWithheld(false)
     setWithholding('')
     setWithholdingEdited(false)
+    setIssue(undefined)
     setFile(null)
     setPicked(undefined)
     setUnlinkedVersion((v) => v + 1)
@@ -347,6 +352,11 @@ export default function TransactionForm() {
       setError('源泉徴収されたときは取引先（支払った会社）を入れてください。確定申告書に支払者ごとに書きます')
       return
     }
+    const problem = issueProblem(issue)
+    if (problem) {
+      setError(problem)
+      return
+    }
     const withholdingAccount = byCode('192')
     if (withholdingValue > 0 && !withholdingAccount) {
       setError('源泉所得税の科目が見つかりません')
@@ -366,7 +376,7 @@ export default function TransactionForm() {
               ...(withholdingValue > 0 && withholdingAccount ? [{ side: 'D' as const, accountId: withholdingAccount.id, amount: withholdingValue }] : []),
               { side: 'C' as const, accountId, amount: amountValue, taxCode },
             ]
-      const input = { entryDate: date, description, partner, partnerInvoiceNo: invoiceNo.trim() || undefined, lines }
+      const input = { entryDate: date, description, partner, partnerInvoiceNo: invoiceNo.trim() || undefined, equipment: toIssue(issue), lines }
       let entry: JournalEntry
       let undo: () => Promise<unknown>
       const inboxItem = picked?.inbox
@@ -379,7 +389,7 @@ export default function TransactionForm() {
       } else {
         const created = await api.createEntry(input)
         entry = created
-        undo = () => api.deleteEntry(created.id, created.version)
+        undo = () => api.undoEntry(created.id, created.version)
         if (picked) {
           try {
             await api.attachReceipt(picked.receipt.id, created.id)
@@ -391,18 +401,19 @@ export default function TransactionForm() {
       }
       if (kind === 'expense') localStorage.setItem(LAST_PAYMENT_KEY, paymentCode)
       setHistory((h) => [...h, entry])
+      const issued = issue ? await issuedNote(entry.id) : ''
       if (file) {
         try {
           await api.uploadReceipt(file, { entryId: entry.id, transactionDate: date, amount: amountValue, partner })
         } catch (err) {
           setPendingReceipt({ entryId: entry.id, date, amount: amountValue, partner })
-          setError(`取引は登録しましたが、レシートの送信に失敗しました。ファイルを選び直して「レシートだけ再送信」を押してください。\n${errorText(err)}`)
+          setError(`取引は登録しましたが、レシートの送信に失敗しました。ファイルを選び直して「レシートだけ再送信」を押してください${issued}。\n${errorText(err)}`)
           return
         }
       }
       const name = description.trim() || accounts.find((a) => a.id === accountId)?.name || ''
       const withPicked = linked
-      toast('success', `${name} ${yen(amountValue)} を登録しました${file || withPicked ? '（証憑あり）' : ''}`, {
+      toast('success', `${name} ${yen(amountValue)} を登録しました${file || withPicked ? '（証憑あり）' : ''}${issued}`, {
         label: '取り消す',
         run: () => undo()
           .then(() => {
@@ -588,6 +599,8 @@ export default function TransactionForm() {
             <input list="partners" value={partner} placeholder="例: カフェ・ミナト" onChange={(e) => onPartner(e.target.value)} />
             <datalist id="partners">{partnersForKind.map((p) => <option key={p} value={p} />)}</datalist>
           </label>
+
+          {kind === 'expense' && !pendingReceipt && <EquipmentIssueField value={issue} onChange={setIssue} />}
 
           <details className="more" open={detailsOpen} onToggle={(e) => setDetailsOpen(e.currentTarget.open)}>
             <summary>登録番号・税区分</summary>

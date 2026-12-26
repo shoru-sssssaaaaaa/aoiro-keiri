@@ -12,6 +12,8 @@ import { LAST_PAYMENT_KEY, lastPayment, PAYMENTS } from '../payments'
 import { canInstall, install, isIos, isStandalone, onInstallChange, takeSharedFiles } from '../pwa'
 import { sendToInbox } from '../receiptUpload'
 import EntryPicker from '../components/EntryPicker'
+import EquipmentIssueField from '../components/EquipmentIssueField'
+import { issuedNote, toIssue } from '../equipment'
 import { draftFrom, draftProblem, type Draft } from '../inboxDraft'
 
 const POLL_MS = 2500
@@ -140,6 +142,7 @@ export default function Inbox() {
       description: d.description.trim(),
       partner: d.partner.trim() || undefined,
       partnerInvoiceNo: d.invoiceNo.trim() || undefined,
+      equipment: toIssue(d.issue),
       lines: [
         { side: 'D', accountId: d.accountId, amount, taxCode: d.taxCode },
         { side: 'C', accountId: payment.id, amount },
@@ -157,8 +160,9 @@ export default function Inbox() {
       const res = await api.inboxPost(item.id, entry)
       localStorage.setItem(LAST_PAYMENT_KEY, d.paymentCode)
       remove(item.id)
+      const issued = d.issue ? await issuedNote(res.entry.id) : ''
       const name = d.description.trim() || accounts.find((a) => a.id === d.accountId)?.name || ''
-      toast('success', `${name} ${yen(Number(d.amount))} を登録しました`, {
+      toast('success', `${name} ${yen(Number(d.amount))} を登録しました${issued}`, {
         label: '取り消す',
         run: () => api.inboxUndo(item.id, res.entry.version)
           .then(() => { toast('info', '登録を取り消して受信箱に戻しました（削除の履歴は残ります）'); return load() })
@@ -226,6 +230,7 @@ export default function Inbox() {
     setBulkBusy(true)
     let ok = 0
     let total = 0
+    let issued = 0
     const failed: string[] = []
     for (const item of postable) {
       const d = draftOf(item)
@@ -238,6 +243,7 @@ export default function Inbox() {
         remove(item.id)
         ok++
         total += Number(d.amount)
+        issued += entry.equipment?.quantity ?? 0
       } catch (err) {
         failed.push(errorText(err))
       } finally {
@@ -245,7 +251,7 @@ export default function Inbox() {
       }
     }
     setBulkBusy(false)
-    if (ok > 0) toast('success', `${ok}件（合計 ${yen(total)}）を登録しました。取り消すときは仕訳帳から削除してください`)
+    if (ok > 0) toast('success', `${ok}件（合計 ${yen(total)}）を登録しました。取り消すときは仕訳帳から削除してください${issued > 0 ? `。資産管理番号を${issued}個付けました（「備品管理」で確かめて、テープに書いて貼ってください）` : ''}`)
     if (failed.length > 0) toast('error', `${failed.length}件は登録できませんでした: ${failed[0]}`)
   }
 
@@ -458,6 +464,7 @@ function InboxCard({ item, draft, accounts, taxes, busy, aiEnabled, onChange, on
               ))}
             </div>
           </div>
+          <div className="wide"><EquipmentIssueField value={draft.issue} onChange={(issue) => onChange({ issue })} showNumber={false} /></div>
           <details className="more wide" open={!!draft.invoiceNo || draft.taxCode === 'PURCH8' || undefined}>
             <summary>登録番号・税区分</summary>
             <div className="inbox-fields">

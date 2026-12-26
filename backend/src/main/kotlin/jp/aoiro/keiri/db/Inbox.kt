@@ -43,6 +43,7 @@ class InboxRepository(
     private val db: Database,
     private val receipts: ReceiptRepository,
     private val journals: JournalRepository,
+    private val equipment: EquipmentRepository,
     private val companyId: Int,
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -96,6 +97,7 @@ class InboxRepository(
         val entryId = query("select posted_entry_id from receipt_inbox where id = ?", id) { it.getLongOrNull("posted_entry_id") }.single()
             ?: throw ConflictException("取り消せる仕訳がありません")
         journals.deleteIn(this, entryId, entryVersion)
+        equipment.deleteByEntryIn(this, entryId)
         update(
             "update receipts set entry_id = null where id = (select receipt_id from receipt_inbox where id = ?) and company_id = ? and entry_id = ?",
             id, companyId, entryId,

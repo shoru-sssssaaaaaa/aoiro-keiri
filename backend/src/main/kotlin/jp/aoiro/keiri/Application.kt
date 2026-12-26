@@ -83,14 +83,15 @@ class Services(
 }
 
 class CompanyServices(db: Database, storage: FileStorage, val companyId: Int) {
-    val journals = JournalRepository(db, companyId)
+    val equipment = EquipmentRepository(db, companyId)
+    val journals = JournalRepository(db, equipment, companyId)
     val receipts = ReceiptRepository(db, storage, companyId)
     val reports = ReportRepository(db, companyId)
     val fixedAssets = FixedAssetRepository(db, companyId)
     val imports = ImportRepository(db, journals, companyId)
     val household = HouseholdRepository(db, journals, companyId)
     val statements = StatementRepository(db, reports, fixedAssets, journals, household, companyId)
-    val inbox = InboxRepository(db, receipts, journals, companyId)
+    val inbox = InboxRepository(db, receipts, journals, equipment, companyId)
     val taxReturns = TaxReturnRepository(db, statements, reports, fixedAssets, household, companyId)
     val invoices = InvoiceRepository(db, receipts, journals, companyId)
 }

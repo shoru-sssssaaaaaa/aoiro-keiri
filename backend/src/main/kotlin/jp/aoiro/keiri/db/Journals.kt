@@ -36,7 +36,7 @@ data class JournalEntry(
 data class HistoryItem(val version: Int, val operation: String, val changedAt: String, val snapshot: String)
 
 /** 仕訳。訂正・削除はすべて journal_entry_history にスナップショットを残す（優良な電子帳簿の訂正削除履歴要件） */
-class JournalRepository(private val db: Database, private val companyId: Int) {
+class JournalRepository(private val db: Database, private val equipment: EquipmentRepository, private val companyId: Int) {
     private val json = Json { encodeDefaults = true }
 
     fun list(year: Int, includeDeleted: Boolean = false): List<JournalEntry> = db.read {
@@ -68,6 +68,7 @@ class JournalRepository(private val db: Database, private val companyId: Int) {
         insertLines(id, input.lines)
         val entry = load(id)!!
         writeHistory(entry, "CREATE")
+        input.equipment?.let { equipment.issueIn(this, entry, it) }
         entry
     }
 
@@ -91,8 +92,11 @@ class JournalRepository(private val db: Database, private val companyId: Int) {
         }
     }
 
-    /** 論理削除。履歴は残る */
-    fun delete(id: Long, expectedVersion: Int) = db.tx { deleteIn(this, id, expectedVersion) }
+    /** 論理削除。履歴は残る。withEquipment は登録直後の取り消し用で、この仕訳に付けた資産管理番号も消す */
+    fun delete(id: Long, expectedVersion: Int, withEquipment: Boolean = false) = db.tx {
+        deleteIn(this, id, expectedVersion)
+        if (withEquipment) equipment.deleteByEntryIn(this, id)
+    }
 
     fun deleteIn(conn: Connection, id: Long, expectedVersion: Int) = with(conn) {
         val updated = update(

@@ -366,6 +366,20 @@ table.raw td { color: var(--text-2); }
 button.capture { width: 100%; box-shadow: none; }
 .capture.upload { border-color: var(--pop-sky); background: var(--surface-2); }
 
+/* ===== 資産管理番号 ===== */
+.equipment-issue { display: flex; flex-direction: column; gap: 0.5rem; margin: 0.25rem 0; }
+.equipment-issue .hint { margin: 0; }
+.equipment-issue-fields { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.equipment-issue-fields label { flex: 1 1 180px; }
+.equipment-issue-fields label:first-child { flex: 0 1 110px; }
+.asset-no { display: inline-block; padding: 0.1rem 0.6rem; border: 2px solid var(--border-strong); border-radius: 6px; background: var(--surface-2); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.equipment-row { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center; padding: 0.8rem 0; border-bottom: 2px dotted var(--border); }
+.equipment-row:last-child { border-bottom: none; }
+.equipment-main { flex: 1 1 240px; min-width: 0; }
+.equipment-main .title { font-weight: 700; overflow-wrap: anywhere; }
+.equipment-main .sub { display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; font-size: 0.8rem; color: var(--text-2); }
+.equipment-main .badge { margin-left: 0; }
+
 /* ===== モーダル（カメラ撮影） ===== */
 .modal-backdrop {
   position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center;

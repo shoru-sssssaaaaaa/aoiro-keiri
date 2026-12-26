@@ -25,6 +25,8 @@ data class JournalEntryInput(
     val partner: String? = null,
     val partnerInvoiceNo: String? = null,
     val kind: String = "NORMAL",
+    /** 買った物に資産管理番号を付ける。仕訳を作るときだけ使い、訂正では見ない */
+    val equipment: EquipmentIssue? = null,
     val lines: List<JournalLineInput>,
 )
 

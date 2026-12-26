@@ -1,4 +1,5 @@
 import type { Account, InboxItem, TaxCategory } from './api'
+import { issueProblem, type IssueDraft } from './equipment'
 
 const INVOICE_NO = /^T\d{13}$/
 
@@ -12,6 +13,8 @@ export interface Draft {
   paymentCode: string
   partner: string
   invoiceNo: string
+  /** 資産管理番号を付けるとき */
+  issue?: IssueDraft
 }
 
 /** AI の読み取り結果から入力内容の初期値を作る。読めなかった項目は空欄・既定値にする */
@@ -41,6 +44,6 @@ export function draftProblem(d: Draft): string | null {
   if (!d.date) return '日付を入れてください'
   if (!d.accountId) return '科目を選んでください'
   if (d.invoiceNo.trim() && !INVOICE_NO.test(d.invoiceNo.trim())) return '登録番号は T と13桁の数字です'
-  return null
+  return issueProblem(d.issue)
 }
 

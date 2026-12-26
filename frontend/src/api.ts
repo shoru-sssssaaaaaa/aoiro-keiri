@@ -31,8 +31,35 @@ export interface JournalEntryInput {
   partner?: string
   partnerInvoiceNo?: string
   kind?: string
+  /** 買った物に資産管理番号を付ける（新しく登録するときだけ） */
+  equipment?: EquipmentIssue
   lines: JournalLineInput[]
 }
+
+export interface EquipmentIssue {
+  quantity: number
+  /** 自分で決めた番号（1つのときだけ）。なければ自動 */
+  assetNo?: string
+}
+
+/** 資産管理番号を付けた備品1つ */
+export interface Equipment {
+  id: number
+  assetNo: string
+  name: string
+  acquiredOn: string | null
+  cost: number | null
+  location: string | null
+  memo: string | null
+  entryId: number | null
+  /** 買ったときの仕訳が削除されている */
+  entryDeleted: boolean
+  /** 最後に棚卸しで確かめた日 */
+  lastCheckedOn: string | null
+  disposedOn: string | null
+}
+
+export type EquipmentInput = Pick<Equipment, 'name' | 'acquiredOn' | 'cost' | 'location' | 'memo' | 'disposedOn'> & { assetNo: string | null }
 
 export interface JournalEntry {
   id: number
@@ -674,6 +701,19 @@ export const api = {
   entryHistory: (id: number) => cr<HistoryItem[]>(`/journal-entries/${id}/history`),
   deleteEntry: (id: number, version: number) =>
     cr<void>(`/journal-entries/${id}?version=${version}`, { method: 'DELETE' }),
+  /** 登録した直後の取り消し。一緒に付けた資産管理番号も消す */
+  undoEntry: (id: number, version: number) =>
+    cr<void>(`/journal-entries/${id}?version=${version}&withEquipment=true`, { method: 'DELETE' }),
+
+  equipment: (entryId?: number) => cr<Equipment[]>(`/equipment${entryId ? `?entryId=${entryId}` : ''}`),
+  nextAssetNo: () => cr<{ assetNo: string }>('/equipment/next-number'),
+  createEquipment: (input: EquipmentInput) => cr<Equipment>('/equipment', json('POST', input)),
+  updateEquipment: (id: number, input: EquipmentInput) => cr<Equipment>(`/equipment/${id}`, json('PUT', input)),
+  /** 棚卸しで確かめた日を記録する。null で取り消す */
+  checkEquipment: (id: number, date: string | null) => cr<Equipment>(`/equipment/${id}/check`, json('PUT', { date })),
+  deleteEquipment: (id: number) => cr<void>(`/equipment/${id}`, { method: 'DELETE' }),
+  /** 登録済みの仕訳に資産管理番号を付ける */
+  issueEquipment: (entryId: number, issue: EquipmentIssue) => cr<Equipment[]>(`/journal-entries/${entryId}/equipment`, json('POST', issue)),
 
   searchReceipts: (params: Record<string, string>) => {
     const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== ''))

@@ -96,10 +96,15 @@ fun Route.apiRoutes(s: Services) {
         }
         delete("/{id}") {
             val version = call.request.queryParameters["version"]?.toInt() ?: throw IllegalArgumentException("version が必要です")
-            call.company.services.journals.delete(call.longParam("id"), version)
+            call.company.services.journals.delete(call.longParam("id"), version, call.request.queryParameters["withEquipment"] == "true")
             call.respond(HttpStatusCode.NoContent)
         }
         get("/{id}/history") { call.respond(call.company.services.journals.history(call.longParam("id"))) }
+        // 登録済みの仕訳に資産管理番号を付ける
+        post("/{id}/equipment") {
+            val entry = call.company.services.journals.get(call.longParam("id")) ?: throw NotFoundException("仕訳がありません")
+            call.respond(HttpStatusCode.Created, call.company.services.equipment.issue(entry, call.receive()))
+        }
     }
 
     route("/ai") {
@@ -315,6 +320,19 @@ fun Route.apiRoutes(s: Services) {
         get { call.respond(call.company.services.fixedAssets.list()) }
         post { call.respond(HttpStatusCode.Created, call.company.services.fixedAssets.create(call.receive())) }
         get("/depreciation") { call.respond(call.company.services.fixedAssets.depreciation(call.year())) }
+    }
+
+    // 資産管理番号を付けた備品
+    route("/equipment") {
+        get { call.respond(call.company.services.equipment.list(call.request.queryParameters["entryId"]?.toLong())) }
+        post { call.respond(HttpStatusCode.Created, call.company.services.equipment.create(call.receive())) }
+        get("/next-number") { call.respond(call.company.services.equipment.nextNumber()) }
+        put("/{id}") { call.respond(call.company.services.equipment.update(call.longParam("id"), call.receive())) }
+        put("/{id}/check") { call.respond(call.company.services.equipment.check(call.longParam("id"), call.receive<EquipmentCheck>().date)) }
+        delete("/{id}") {
+            call.company.services.equipment.delete(call.longParam("id"))
+            call.respond(HttpStatusCode.NoContent)
+        }
     }
 
     route("/reports") {

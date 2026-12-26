@@ -576,6 +576,32 @@ await open(page, '/tax-return')
   await shot(page, 'tax-consumption-base', { marks: [amountBox(base, '基準期間').locator('.amount-input'), button(base, '保存して計算し直す')], clip: base })
 }
 
+// ---- 資産管理番号（ほかの画面の数字を変えないよう、最後に登録する） ----
+await open(page, '/new')
+{
+  const form = page.locator('.entry-layout .card').nth(1)
+  await field(form, '品名').fill('外付けモニター 27インチ')
+  await form.locator('.amount-input input').fill('32800')
+  await form.locator('select[aria-label="科目"]').selectOption({ label: '消耗品費' })
+  await button(form, 'カード').click()
+  const issue = form.locator('.equipment-issue')
+  await issue.locator('input[type="checkbox"]').check()
+  await issue.locator('input[placeholder="A-0001"]').waitFor()
+  await rest()
+  await shot(page, 'equipment-issue', { marks: [issue.locator('input[type="checkbox"]'), field(issue, '個数'), field(issue, '番号（')], clip: [issue, form.locator('button[type="submit"]')], pad: 44 })
+  await form.locator('button[type="submit"]').click()
+  await page.locator('.toast').waitFor()
+  await shot(page, 'equipment-toast', { clip: page.locator('.toast'), pad: 24 })
+  await c('POST', '/equipment', { name: '仕事用のいす', acquiredOn: '2024-04-08', cost: 24_800, location: '仕事部屋' })
+  const camera = await c('POST', '/equipment', { name: '撮影用カメラ', acquiredOn: '2025-05-20', cost: 88_000, location: '棚の2段目', memo: 'レンズつき' })
+  await c('PUT', `/equipment/${camera.id}/check`, { date: '2026-12-26' })
+  await open(page, '/equipment')
+  const row = page.locator('.equipment-row').first()
+  await row.waitFor()
+  await rest()
+  await shot(page, 'equipment-list', { marks: [page.locator('input[type="search"]'), button(page, '棚卸しがまだ'), row.locator('.asset-no'), button(row, '確認した'), onRight(button(row, '編集'))], clip: [page.locator('.card').filter({ has: page.locator('input[type="search"]') }), page.locator('.equipment-row').last()], pad: 28 })
+}
+
 await open(page, '/account')
 {
   const f = page.locator('form.card')
