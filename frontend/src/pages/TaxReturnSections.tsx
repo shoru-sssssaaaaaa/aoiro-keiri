@@ -274,22 +274,9 @@ export function CertificatesSection({ year, certificates, onChanged }: {
         ふるさとチョイス・さとふる・楽天などのサイトでダウンロードできる「寄附金控除に関する証明書」（XML ファイル）を読み込むと、
         寄附金控除に自動で入り、e-Tax 用ファイルに証明書が添付されます。自治体の「寄附金受領証明書」の XML も読み込めます。
       </p>
-      {certificates.length > 0 && (
-        <table>
-          <thead><tr><th>ファイル</th><th>発行元</th><th className="num">寄附</th><th>署名</th><th></th></tr></thead>
-          <tbody>
-            {certificates.map((c) => (
-              <tr key={c.id}>
-                <td><a href={api.donationCertificateUrl(year, c.id)}>{c.fileName}</a></td>
-                <td>{c.issuer}<div className="hint" style={{ margin: 0 }}>{c.donations.map((d) => d.name).filter((n, i, a) => a.indexOf(n) === i).join('・')}</div></td>
-                <td className="num">{c.donations.length}件 {yen(c.total)}</td>
-                <td>{c.signatureValid ? '改ざんなし' : '確認できません'}</td>
-                <td><button type="button" className="icon-button" aria-label={`${c.fileName} を外す`} onClick={() => void remove(c)}><Icon name="close" size={16} /></button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      {certificates.map((c) => (
+        <CertificateCard key={c.id} year={year} certificate={c} onRemove={() => void remove(c)} />
+      ))}
       <label className="button secondary" style={{ display: 'inline-flex', gap: '0.4rem', cursor: busy ? 'wait' : 'pointer' }}>
         <Icon name="upload" size={16} />{busy ? '読み込み中…' : '証明書の XML を読み込む'}
         <input ref={input} type="file" accept=".xml,application/xml,text/xml" multiple hidden disabled={busy} onChange={(e) => void upload(e.target.files)} />
@@ -300,6 +287,54 @@ export function CertificatesSection({ year, certificates, onChanged }: {
         </div>
       ))}
       <p className="hint">証明書で読み込んだ寄附は、下の「寄附金」の欄には入れないでください（二重になります）。</p>
+    </div>
+  )
+}
+
+const dateText = (d: string | null) => (d ? d.replaceAll('-', '/') : '—')
+
+/** 証明書1件: XML から読み取った寄附を1件ずつ表示する（XML が元なので編集はできず、ファイルごと削除する） */
+function CertificateCard({ year, certificate: c, onRemove }: { year: number; certificate: DonationCertificate; onRemove: () => void }) {
+  const [confirming, setConfirming] = useState(false)
+  const rows = [...c.donations].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''))
+  return (
+    <div className="subcard" style={{ marginBottom: '0.75rem' }}>
+      <div className="row" style={{ justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+        <div>
+          <strong>{c.issuer || c.formId}</strong>
+          <div className="hint" style={{ margin: 0 }}>
+            <a href={api.donationCertificateUrl(year, c.id)}>{c.fileName}</a>
+            {' ・ '}寄附者 {c.donorName}{' ・ '}署名 {c.signatureValid ? '改ざんなし' : '確認できません'}
+          </div>
+        </div>
+        {confirming ? (
+          <div className="row">
+            <span className="hint" style={{ margin: 0 }}>{rows.length}件の寄附も控除から外れます</span>
+            <button type="button" className="small" onClick={onRemove}>削除する</button>
+            <button type="button" className="small secondary" onClick={() => setConfirming(false)}>やめる</button>
+          </div>
+        ) : (
+          <button type="button" className="small secondary" onClick={() => setConfirming(true)}>
+            <Icon name="close" size={14} />このファイルを削除
+          </button>
+        )}
+      </div>
+      <table>
+        <thead><tr><th>寄附日</th><th>寄附先</th><th className="num">金額</th></tr></thead>
+        <tbody>
+          {rows.map((d, i) => (
+            <tr key={i}>
+              <td>{dateText(d.date)}</td>
+              <td>{d.name}{!d.hometown && <span className="hint" style={{ margin: '0 0 0 0.4rem' }}>（ふるさと納税以外）</span>}</td>
+              <td className="num">{yen(d.amount)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot><tr><th colSpan={2}>合計 {rows.length}件</th><th className="num">{yen(c.total)}</th></tr></tfoot>
+      </table>
+      <p className="hint" style={{ marginBottom: 0 }}>
+        証明書の XML から読み取った内容なので、ここでは書き換えられません。間違いがあるときは、発行元のサイトでダウンロードし直したファイルを読み込み、古いファイルを削除してください。
+      </p>
     </div>
   )
 }
