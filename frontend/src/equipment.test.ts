@@ -36,6 +36,7 @@ describe('資産管理番号', () => {
     expect(nos('disposed', '')).toEqual(['A-0003'])
     expect(nos('all', 'ｃａｍ')).toEqual(['CAM-1'])
     expect(nos('all', 'cam−1')).toEqual(['CAM-1'])
+    expect(nos('all', 'camー1')).toEqual(['CAM-1'])
     expect(nos('all', '事務所')).toEqual(['A-0001'])
   })
 })
