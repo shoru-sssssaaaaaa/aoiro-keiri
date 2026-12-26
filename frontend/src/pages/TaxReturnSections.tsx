@@ -260,7 +260,7 @@ export function CertificatesSection({ year, certificates, onChanged }: {
   const remove = async (c: DonationCertificate) => {
     try {
       await api.deleteDonationCertificate(year, c.id)
-      setMessages([{ ok: true, text: `${c.fileName} を外しました` }])
+      setMessages([{ ok: true, text: `${c.fileName} を削除しました` }])
       onChanged()
     } catch (e) {
       setMessages([{ ok: false, text: errorText(e) }])
@@ -275,7 +275,7 @@ export function CertificatesSection({ year, certificates, onChanged }: {
         寄附金控除に自動で入り、e-Tax 用ファイルに証明書が添付されます。自治体の「寄附金受領証明書」の XML も読み込めます。
       </p>
       {certificates.map((c) => (
-        <CertificateCard key={c.id} year={year} certificate={c} onRemove={() => void remove(c)} />
+        <CertificateCard key={c.id} year={year} certificate={c} onRemove={() => remove(c)} />
       ))}
       <label className="button secondary" style={{ display: 'inline-flex', gap: '0.4rem', cursor: busy ? 'wait' : 'pointer' }}>
         <Icon name="upload" size={16} />{busy ? '読み込み中…' : '証明書の XML を読み込む'}
@@ -294,8 +294,13 @@ export function CertificatesSection({ year, certificates, onChanged }: {
 const dateText = (d: string | null) => (d ? d.replaceAll('-', '/') : '—')
 
 /** 証明書1件: XML から読み取った寄附を1件ずつ表示する（XML が元なので編集はできず、ファイルごと削除する） */
-function CertificateCard({ year, certificate: c, onRemove }: { year: number; certificate: DonationCertificate; onRemove: () => void }) {
+function CertificateCard({ year, certificate: c, onRemove }: { year: number; certificate: DonationCertificate; onRemove: () => Promise<void> }) {
   const [confirming, setConfirming] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const confirmRemove = async () => {
+    setDeleting(true)
+    try { await onRemove() } finally { setDeleting(false) }
+  }
   const rows = [...c.donations].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''))
   return (
     <div className="subcard" style={{ marginBottom: '0.75rem' }}>
@@ -310,8 +315,8 @@ function CertificateCard({ year, certificate: c, onRemove }: { year: number; cer
         {confirming ? (
           <div className="row">
             <span className="hint" style={{ margin: 0 }}>{rows.length}件の寄附も控除から外れます</span>
-            <button type="button" className="small" onClick={onRemove}>削除する</button>
-            <button type="button" className="small secondary" onClick={() => setConfirming(false)}>やめる</button>
+            <button type="button" className="small" disabled={deleting} onClick={() => void confirmRemove()}>{deleting ? '削除中…' : '削除する'}</button>
+            <button type="button" className="small secondary" disabled={deleting} onClick={() => setConfirming(false)}>やめる</button>
           </div>
         ) : (
           <button type="button" className="small secondary" onClick={() => setConfirming(true)}>
