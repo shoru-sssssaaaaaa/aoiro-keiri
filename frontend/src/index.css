@@ -600,6 +600,7 @@ label.button { flex-direction: row; display: inline-flex; color: var(--text); fo
 
 /* ===== 撮るだけ受信箱 ===== */
 .nav-count { margin-left: auto; min-width: 22px; padding: 0 7px; border-radius: 999px; background: var(--pop-sky); color: #fff; font-size: 0.75rem; font-weight: 700; line-height: 22px; text-align: center; }
+.nav-external { margin-left: auto; opacity: 0.6; }
 .inbox-capture-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
 @media (max-width: 560px) { .inbox-capture-buttons { grid-template-columns: 1fr; } }
 .inbox-install { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-top: 0.9rem; padding: 0.7rem 0.9rem; border-radius: 16px; background: var(--tint-lilac); font-size: 0.88rem; }
@@ -630,7 +631,9 @@ label.button { flex-direction: row; display: inline-flex; color: var(--text); fo
   .inbox-body .ai-banner { flex-wrap: wrap; }
   .inbox-body .ai-banner .chip { margin-left: 0; }
   .inbox-fields { grid-template-columns: 1fr 1fr; }
-  .inbox-actions button { flex: 1; }
+  .inbox-actions button { flex: 1 1 auto; }
+  /* いちばん使う「OK」は全幅でいちばん上に */
+  .inbox-actions button:not(.secondary) { flex-basis: 100%; order: -1; }
 }
 .camera-view .camera-flash { position: absolute; inset: 0; background: #fff; opacity: 0.75; pointer-events: none; }
 .camera-view .camera-count { position: absolute; top: 0.6rem; right: 0.6rem; padding: 0.2rem 0.7rem; border-radius: 999px; background: rgb(0 0 0 / 0.6); color: #fff; font-weight: 700; font-size: 0.85rem; }

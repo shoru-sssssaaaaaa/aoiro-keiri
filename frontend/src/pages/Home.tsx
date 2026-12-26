@@ -87,9 +87,10 @@ export default function Home() {
       <div className="page-head">
         <div>
           <h2>{year}年分の状況</h2>
-          <p>令和{year - 2018}年分の確定申告に向けた記帳の進み具合です。言葉や使い方が分からないときは<Link to="/guide">用語とつかい方</Link>へ</p>
+          <p>令和{year - 2018}年分の確定申告に向けた記帳の進み具合です。言葉の意味が分からないときは<Link to="/guide">用語とつかい方</Link>へ</p>
         </div>
         <div className="row">
+          <a className="button secondary" href="/manual" target="_blank" rel="noopener"><Icon name="book" size={18} />使い方マニュアル</a>
           <Link className="button secondary" to="/import"><Icon name="upload" size={18} />明細取込</Link>
           <Link className="button secondary" to="/new"><Icon name="plus" size={18} />取引を登録</Link>
           <Link className="button" to="/inbox"><Icon name="camera" size={18} />レシートを撮る</Link>

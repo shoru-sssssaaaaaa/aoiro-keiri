@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import Icon from '../components/Icon'
 import { GLOSSARY, GLOSSARY_GROUPS, glossaryKeys } from '../help/glossary'
 
 /** はじめての人向けの使い方と用語集 */
@@ -25,6 +26,7 @@ export default function Guide() {
           <h2>用語とつかい方</h2>
           <p>経理がはじめての人向けに、1年の流れと言葉の意味をまとめました</p>
         </div>
+        <a className="button secondary" href="/manual" target="_blank" rel="noopener"><Icon name="book" size={18} />画面つきの使い方マニュアル</a>
       </div>
 
       <div className="card">

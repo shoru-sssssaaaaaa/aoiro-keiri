@@ -1,0 +1,182 @@
+{
+  "login.webp": {
+    "width": 452,
+    "height": 494
+  },
+  "company-issuer.webp": {
+    "width": 888,
+    "height": 785
+  },
+  "company-members.webp": {
+    "width": 888,
+    "height": 317
+  },
+  "opening.webp": {
+    "width": 888,
+    "height": 1015
+  },
+  "household-setup.webp": {
+    "width": 888,
+    "height": 977
+  },
+  "entry-map.webp": {
+    "width": 888,
+    "height": 1135
+  },
+  "entry-filled.webp": {
+    "width": 532,
+    "height": 1042
+  },
+  "entry-toast.webp": {
+    "width": 488,
+    "height": 105
+  },
+  "entry-ai.webp": {
+    "width": 888,
+    "height": 1058
+  },
+  "term-tip.webp": {
+    "width": 400,
+    "height": 222
+  },
+  "income.webp": {
+    "width": 888,
+    "height": 1443
+  },
+  "invoice-form.webp": {
+    "width": 888,
+    "height": 925
+  },
+  "invoice-save.webp": {
+    "width": 916,
+    "height": 104
+  },
+  "invoice-book.webp": {
+    "width": 888,
+    "height": 476
+  },
+  "invoice-paid.webp": {
+    "width": 888,
+    "height": 337
+  },
+  "invoice-list.webp": {
+    "width": 888,
+    "height": 280
+  },
+  "import-file.webp": {
+    "width": 888,
+    "height": 614
+  },
+  "import-rows.webp": {
+    "width": 888,
+    "height": 504
+  },
+  "journal.webp": {
+    "width": 912,
+    "height": 1140
+  },
+  "journal-row.webp": {
+    "width": 895,
+    "height": 591
+  },
+  "journal-edit.webp": {
+    "width": 888,
+    "height": 449
+  },
+  "journal-attach.webp": {
+    "width": 888,
+    "height": 159
+  },
+  "asset-journal.webp": {
+    "width": 888,
+    "height": 504
+  },
+  "asset-form.webp": {
+    "width": 863,
+    "height": 265
+  },
+  "depreciation.webp": {
+    "width": 888,
+    "height": 260
+  },
+  "household-entry.webp": {
+    "width": 888,
+    "height": 402
+  },
+  "m-home.webp": {
+    "width": 390,
+    "height": 780
+  },
+  "m-menu.webp": {
+    "width": 390,
+    "height": 780
+  },
+  "m-inbox-empty.webp": {
+    "width": 390,
+    "height": 780
+  },
+  "m-inbox-card.webp": {
+    "width": 390,
+    "height": 863
+  },
+  "receipts.webp": {
+    "width": 888,
+    "height": 640
+  },
+  "receipt-link.webp": {
+    "width": 215,
+    "height": 373
+  },
+  "home.webp": {
+    "width": 1180,
+    "height": 820
+  },
+  "reports-pl.webp": {
+    "width": 888,
+    "height": 683
+  },
+  "reports-tax.webp": {
+    "width": 888,
+    "height": 464
+  },
+  "statement.webp": {
+    "width": 888,
+    "height": 1110
+  },
+  "tax-filer.webp": {
+    "width": 888,
+    "height": 1120
+  },
+  "tax-family.webp": {
+    "width": 888,
+    "height": 420
+  },
+  "tax-deductions.webp": {
+    "width": 871,
+    "height": 930
+  },
+  "tax-checks.webp": {
+    "width": 888,
+    "height": 560
+  },
+  "tax-result.webp": {
+    "width": 863,
+    "height": 144
+  },
+  "tax-export.webp": {
+    "width": 888,
+    "height": 300
+  },
+  "tax-consumption.webp": {
+    "width": 900,
+    "height": 636
+  },
+  "tax-consumption-base.webp": {
+    "width": 888,
+    "height": 306
+  },
+  "account.webp": {
+    "width": 888,
+    "height": 748
+  }
+}

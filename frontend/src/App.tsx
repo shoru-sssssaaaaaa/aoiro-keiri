@@ -104,6 +104,13 @@ function SideNav({ onNavigate, inboxCount }: { onNavigate?: () => void; inboxCou
               {n.to === '/inbox' && inboxCount > 0 && <span className="nav-count" aria-label={`確認待ち ${inboxCount}件`}>{inboxCount}</span>}
             </NavLink>
           ))}
+          {g === 'ヘルプ' && (
+            <a href="/manual" target="_blank" rel="noopener" onClick={onNavigate}>
+              <Icon name="book" />
+              <span>使い方マニュアル</span>
+              <Icon name="external" size={14} className="nav-external" />
+            </a>
+          )}
         </div>
       ))}
     </nav>

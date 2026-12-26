@@ -1,0 +1,70 @@
+/* 使い方マニュアル（/manual）。色・角丸・ボタンは index.css のものを使う */
+.manual-head {
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 0.6rem;
+  height: 56px; padding: 0 1rem; background: var(--surface); border-bottom: 2px dashed var(--border);
+}
+.manual-brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 700; color: var(--text); text-decoration: none; }
+.manual-brand-sub { color: var(--accent); }
+.manual-body { max-width: 1180px; margin: 0 auto; padding: 1rem; }
+.manual-side { display: grid; grid-template-columns: 1fr auto; gap: 0.5rem; margin-bottom: 1rem; }
+.manual-side nav { display: none; grid-column: 1 / -1; }
+.manual-side.open nav { display: block; }
+.manual-toc, .manual-toc ul { list-style: none; margin: 0; padding: 0; }
+.manual-toc a { display: flex; gap: 0.6rem; align-items: baseline; padding: 0.45rem 0.7rem; border-radius: 12px; color: var(--text-2); text-decoration: none; font-size: 0.92rem; }
+.manual-toc a:hover { background: var(--tint-pink); }
+.manual-toc a.active { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.manual-toc .no { flex: none; min-width: 1.3em; text-align: right; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.manual-toc ul a { padding: 0.3rem 0.7rem 0.3rem 2.6rem; font-size: 0.84rem; }
+.manual-toc ul a.current { color: var(--accent); font-weight: 700; }
+.manual-main { min-width: 0; }
+@media (min-width: 900px) {
+  .manual-body { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 2rem; padding: 1.5rem; }
+  .manual-side { display: block; position: sticky; top: 72px; max-height: calc(100vh - 88px); overflow-y: auto; margin: 0; padding: 4px; }
+  .manual-side input { margin-bottom: 0.75rem; }
+  .manual-side nav { display: block; }
+  .manual-toc-toggle { display: none; }
+}
+.manual article > h1 { display: flex; align-items: center; gap: 0.7rem; font-size: 1.6rem; line-height: 1.35; margin: 0.25rem 0 1rem; }
+.chapter-no { flex: none; display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: 14px; background: var(--accent); color: var(--on-accent); font-size: 1.1rem; }
+.manual section > h2 { font-size: 1.25rem; margin-bottom: 0.9rem; }
+.manual h1, .manual h2, .manual .glossary > div { scroll-margin-top: 72px; }
+.manual .glossary > div:target dt { color: var(--accent); }
+
+.prose { line-height: 1.85; overflow-wrap: anywhere; }
+.prose > p:first-child { margin-top: 0; }
+.prose p { margin: 0.7rem 0; }
+.prose h3 { font-size: 1.05rem; margin: 1.6rem 0 0.5rem; }
+.prose ul { padding-left: 1.4rem; }
+.prose li { margin: 0.25rem 0; }
+.prose ol { list-style: none; counter-reset: step; padding: 0; margin: 1rem 0; }
+.prose ol > li { counter-increment: step; position: relative; padding: 0 0 1.1rem 2.7rem; margin: 0; }
+.prose ol > li::before {
+  content: counter(step); position: absolute; left: 0; top: 0; width: 1.9rem; height: 1.9rem; border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent); color: var(--on-accent); font-size: 0.9rem; font-weight: 700;
+}
+.prose ol > li > p:first-child { margin-top: 0; }
+@media (max-width: 599px) {
+  .prose ol > li { padding-left: 0; }
+  .prose ol > li > p:first-child, .prose ol > li:not(:has(> p)) { padding-left: 2.5rem; min-height: 1.9rem; }
+}
+.prose td { white-space: normal !important; vertical-align: top; line-height: 1.6; }
+.prose td:first-child { font-weight: 700; min-width: 7rem; }
+.prose .term-link { color: inherit; text-decoration: underline dotted var(--accent) 2px; text-underline-offset: 4px; }
+.prose .shot { display: block; margin: 0.9rem 0; cursor: zoom-in; }
+.prose .shot img { display: block; max-width: 100%; height: auto; border: 2px solid var(--border-strong); border-radius: 14px; background: #fff7f0; }
+.prose .shot img.phone { max-width: min(320px, 100%); }
+.callout { margin: 1rem 0; padding: 0.8rem 1rem; border-radius: var(--radius-sm); background: var(--tint-sky); }
+.callout.warn { background: var(--warn-soft); }
+.callout.example { background: var(--tint-mint); }
+.callout-label { font-size: 0.82rem; }
+.callout.warn .callout-label { color: var(--warn); }
+.callout p { margin: 0.2rem 0 0; }
+
+.manual-pager { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.75rem; margin: 1.5rem 0 2rem; }
+.manual-pager a:only-child { margin-left: auto; }
+.manual-hits a { display: block; padding: 0.7rem 0.5rem; border-bottom: 2px dotted var(--border); color: inherit; text-decoration: none; }
+.manual-hits a:hover { background: var(--tint-lemon); }
+.manual-hits strong { color: var(--accent); }
+.manual-hits small { margin-left: 0.6rem; color: var(--text-3); }
+.manual-hits span { display: block; font-size: 0.86rem; color: var(--text-2); }
+@media print { .manual-head, .manual-side, .manual-pager { display: none; } .manual-body { display: block; } .prose .shot { break-inside: avoid; } }
