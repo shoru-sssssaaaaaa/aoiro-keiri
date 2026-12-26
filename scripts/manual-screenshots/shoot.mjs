@@ -22,7 +22,8 @@ const { chromium } = createRequire(import.meta.url)('playwright')
 const BASE = process.env.BASE_URL ?? 'http://localhost:5173'
 const ROOT = new URL('../../frontend/', import.meta.url).pathname
 const OUT = join(ROOT, 'public/manual-images')
-const YEAR = 2026
+// 見本の帳簿は2026年分。翌年以降に撮り直しても同じ画面になるよう、ブラウザの日付を止める
+const TODAY = '2026-12-26T10:00:00+09:00'
 const tmp = mkdtempSync(join(tmpdir(), 'manual-'))
 
 // ---- AI の見本サーバー: 送られてきた順に、下のレシートの中身を返す ----
@@ -71,6 +72,11 @@ for (const [i, r] of RECEIPTS.entries()) receiptFiles.push(await receiptImage(r,
 
 // ---- 会社・人・帳簿を用意 ----
 const contextOptions = { baseURL: BASE, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', colorScheme: 'light', reducedMotion: 'reduce', deviceScaleFactor: 2 }
+const newContext = async (options) => {
+  const context = await browser.newContext(options)
+  await context.clock.setFixedTime(new Date(TODAY))
+  return context
+}
 const headers = { 'X-Requested-With': 'aoiro-keiri' }
 async function call(ctx, method, path, data) {
   const res = await ctx.request.fetch(`/api${path}`, { method, headers, data })
@@ -78,13 +84,13 @@ async function call(ctx, method, path, data) {
   return res.status() === 204 ? undefined : res.json()
 }
 
-const admin = await browser.newContext(contextOptions)
+const admin = await newContext(contextOptions)
 await call(admin, 'POST', '/auth/login', { loginId: 'sysadmin', password: 'sysadmin-pass' })
 const user = await call(admin, 'POST', '/admin/users', { loginId: 'aoi', displayName: '青井 はな', password: 'manual-sample', superAdmin: false })
 const company = await call(admin, 'POST', '/admin/companies', { name: 'あおいデザイン', adminUserId: user.id })
 await admin.close()
 
-const pc = await browser.newContext({ ...contextOptions, viewport: { width: 1180, height: 820 }, acceptDownloads: true })
+const pc = await newContext({ ...contextOptions, viewport: { width: 1180, height: 820 }, acceptDownloads: true })
 await call(pc, 'POST', '/auth/login', { loginId: 'aoi', password: 'manual-sample' })
 const c = (method, path, data) => call(pc, method, `/companies/${company.id}${path}`, data)
 const accounts = await c('GET', '/accounts')
@@ -192,7 +198,7 @@ execFileSync('mkdir', ['-p', OUT])
 
 // ---- ログイン ----
 {
-  const ctx = await browser.newContext({ ...contextOptions, viewport: { width: 720, height: 560 } })
+  const ctx = await newContext({ ...contextOptions, viewport: { width: 720, height: 560 } })
   const page = await ctx.newPage()
   await open(page, '/')
   await field(page, 'ログインID').fill('aoi')
@@ -415,7 +421,7 @@ await open(page, '/household?year=2026')
 }
 
 // ---- スマホ ----
-const phone = await browser.newContext({ ...contextOptions, viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true, storageState: await pc.storageState() })
+const phone = await newContext({ ...contextOptions, viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true, storageState: await pc.storageState() })
 const m = await phone.newPage()
 await open(m, '/')
 {

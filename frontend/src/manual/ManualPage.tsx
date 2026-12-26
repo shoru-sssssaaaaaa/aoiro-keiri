@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState, type MouseEvent } from 'react'
 import Icon from '../components/Icon'
 import ThemeToggle from '../components/ThemeToggle'
 import { GLOSSARY, GLOSSARY_GROUPS, glossaryKeys } from '../help/glossary'
@@ -16,38 +16,77 @@ const readHash = () => {
     return ''
   }
 }
+/** 今の行き先。y は「戻る」「進む」や再読み込みで帰ってきたときの、前に見ていた位置（新しく開いたときはない） */
+const readPlace = () => {
+  const y: unknown = window.history.state?.y
+  return { hash: readHash(), y: typeof y === 'number' ? y : null }
+}
+const savePosition = () => window.history.replaceState({ y: window.scrollY }, '')
 const pageOf = (id: string) => (id === GLOSSARY_ID || id.startsWith('term-') ? GLOSSARY_ID : chapterOf(id)?.id ?? CHAPTERS[0].id)
 
 /** 使い方マニュアル（/manual）。ログインしていなくても、別のタブで開ける */
 export default function ManualPage() {
-  const [hash, setHash] = useState(readHash)
+  const [place, setPlace] = useState(readPlace)
+  const { hash } = place
   const [query, setQuery] = useState('')
   const [tocOpen, setTocOpen] = useState(false)
   const pageId = pageOf(hash)
   const index = PAGES.findIndex((p) => p.id === pageId)
   const chapter = CHAPTERS.find((c) => c.id === pageId)
 
+  const q = query.trim().toLowerCase()
+  const searching = q !== ''
+
+  const go = () => { setPlace(readPlace()); setQuery(''); setTocOpen(false) }
+
   useEffect(() => {
-    const onHash = () => { setHash(readHash()); setQuery(''); setTocOpen(false) }
-    window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
+    window.history.scrollRestoration = 'manual'
+    window.addEventListener('hashchange', go)
+    return () => window.removeEventListener('hashchange', go)
   }, [])
+
+  // 「戻る」で読んでいた位置に戻れるよう、スクロールが止まるたびに履歴に位置を残す（検索結果の位置は残さない）
+  useEffect(() => {
+    if (searching) return
+    let timer: number | undefined
+    const cancel = () => window.clearTimeout(timer)
+    const onScroll = () => { cancel(); timer = window.setTimeout(savePosition, 150) }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('popstate', cancel)
+    return () => {
+      cancel()
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('popstate', cancel)
+    }
+  }, [searching])
+
+  const onLinkClick = (e: MouseEvent) => {
+    const href = (e.target as Element).closest('a')?.getAttribute('href')
+    if (!href?.startsWith('#') || e.ctrlKey || e.metaKey || e.shiftKey) return
+    if (!searching) savePosition()
+    // 今と同じ場所へのリンクでは hashchange が起きないので、ここで検索ともくじを閉じて移動する
+    if (decodeURIComponent(href.slice(1)) === readHash()) {
+      e.preventDefault()
+      setPlace({ hash: readHash(), y: null })
+      setQuery('')
+      setTocOpen(false)
+    }
+  }
 
   useEffect(() => {
     document.title = `${PAGES[index].title} | 使い方マニュアル | 青色経理`
   }, [index])
 
-  // 章を描いたあとで、開きたい節・用語まで移動する
+  // 章を描いたあとで、開きたい節・用語（「戻る」のときは前に見ていた位置）まで移動する
   useLayoutEffect(() => {
-    const target = hash && hash !== pageId ? document.getElementById(hash) : null
-    if (target) target.scrollIntoView({ block: 'start' })
+    const target = hash !== pageId ? document.getElementById(hash) : null
+    if (place.y !== null) window.scrollTo(0, place.y)
+    else if (target) target.scrollIntoView({ block: 'start' })
     else window.scrollTo(0, 0)
-  }, [hash, pageId])
-
-  const q = query.trim().toLowerCase()
+  }, [place, hash, pageId])
 
   return (
-    <div className="manual">
+    <div className="manual" onClick={onLinkClick}>
       <header className="manual-head">
         <a className="manual-brand" href="#start">
           <span className="brand-mark small">青</span>
@@ -79,7 +118,7 @@ export default function ManualPage() {
         </aside>
 
         <main className="manual-main">
-          {q ? <SearchResults query={q} onOpen={() => setQuery('')} /> : (
+          {q ? <SearchResults query={q} /> : (
             <>
               {chapter ? <Chapter chapter={chapter} no={index + 1} /> : <Glossary no={index + 1} />}
               <nav className="manual-pager" aria-label="前後の章">
@@ -146,7 +185,7 @@ const INDEX: Hit[] = [
   ...glossaryKeys().map((k) => ({ id: `term-${k}`, title: k, where: '用語集', text: `${GLOSSARY[k].reading} ${GLOSSARY[k].short} ${GLOSSARY[k].more ?? ''}` })),
 ]
 
-function SearchResults({ query, onOpen }: { query: string; onOpen: () => void }) {
+function SearchResults({ query }: { query: string }) {
   const words = query.split(/\s+/)
   const hits = INDEX.filter((h) => words.every((w) => `${h.title} ${h.text}`.toLowerCase().includes(w)))
     .sort((a, b) => Number(b.title.toLowerCase().includes(words[0])) - Number(a.title.toLowerCase().includes(words[0])))
@@ -160,8 +199,7 @@ function SearchResults({ query, onOpen }: { query: string; onOpen: () => void })
       {hits.length === 0 && <p className="hint">見つかりませんでした。短い言葉や、別の言い方でさがしてみてください。</p>}
       <div className="manual-hits">
         {hits.map((h) => (
-          // 今と同じ場所を選んだときは hashchange が起きないので、検索もここで閉じる
-          <a key={h.id} href={`#${encodeURIComponent(h.id)}`} onClick={onOpen}>
+          <a key={h.id} href={`#${encodeURIComponent(h.id)}`}>
             <strong>{h.title}</strong>{h.where && <small>{h.where}</small>}
             <span>{excerpt(h.text)}</span>
           </a>
