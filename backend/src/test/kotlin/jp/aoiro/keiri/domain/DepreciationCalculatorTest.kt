@@ -29,6 +29,12 @@ class DepreciationCalculatorTest {
     }
 
     @Test
+    fun `少額特例の上限は取得日で変わる`() {
+        assertEquals(300_000, SmallAmountAsset.costLimit(LocalDate.of(2026, 3, 31)))
+        assertEquals(400_000, SmallAmountAsset.costLimit(LocalDate.of(2026, 4, 1)))
+    }
+
+    @Test
     fun `少額減価償却資産と一括償却資産`() {
         val small = AssetForDepreciation(250_000, 4, LocalDate.of(2026, 3, 1), DepreciationMethod.SMALL_AMOUNT)
         assertEquals(250_000, DepreciationCalculator.forYear(small, 2026).depreciation)

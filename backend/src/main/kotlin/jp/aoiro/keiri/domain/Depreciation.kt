@@ -27,11 +27,19 @@ data class DepreciationForYear(
     val closingBookValue: Long,
 )
 
+/** 少額減価償却資産の特例（措法28の2） */
+object SmallAmountAsset {
+    private val RAISED_FROM: LocalDate = LocalDate.of(2026, 4, 1)
+
+    /** 対象になる取得価額の上限（この額未満）。使用開始日ではなく取得日で決まる（国税庁 No.2100 注3） */
+    fun costLimit(acquiredOn: LocalDate): Long = if (acquiredOn.isBefore(RAISED_FROM)) 300_000 else 400_000
+}
+
 /**
  * 個人事業の減価償却（平成19年4月1日以後取得資産）。
  * - STRAIGHT_LINE: 定額法。償却率 = 1/耐用年数を小数第3位に切上げ、月割、備忘価額1円
  * - LUMP_SUM_3Y: 一括償却資産（20万円未満）を3年均等
- * - SMALL_AMOUNT: 少額減価償却資産の特例（30万円未満）で使用開始年に全額
+ * - SMALL_AMOUNT: 少額減価償却資産の特例（上限は [SmallAmountAsset]）で使用開始年に全額
  */
 object DepreciationCalculator {
     fun forYear(asset: AssetForDepreciation, year: Int): DepreciationForYear {

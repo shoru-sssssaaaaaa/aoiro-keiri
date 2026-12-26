@@ -128,7 +128,7 @@ export default function Closing() {
           <label>使用開始日<input type="date" value={asset.serviceStart} onChange={(e) => setAsset({ ...asset, serviceStart: e.target.value })} /></label>
           <label>取得価額<input type="number" value={asset.cost} onChange={(e) => setAsset({ ...asset, cost: e.target.value })} required /></label>
           <label><span><Term name="耐用年数" /></span><input type="number" value={asset.usefulLife} onChange={(e) => setAsset({ ...asset, usefulLife: e.target.value })} /></label>
-          <label><span>償却方法<Tip label="償却方法について"><Term name="定額法" />: 毎年同じ額を経費に。<Term name="一括償却" />: 20万円未満を3年で。<Term name="少額特例" />: 一定額未満を買った年に全額経費に。</Tip></span>
+          <label><span>償却方法<Tip label="償却方法について"><Term name="定額法" />: 毎年同じ額を経費に。<Term name="一括償却" />: 20万円未満を3年で。<Term name="少額特例" />: 40万円未満（2026年3月までに買った物は30万円未満）を、使い始めた年に全額経費に。青色申告の人だけ、年合計300万円まで。</Tip></span>
             <select value={asset.method} onChange={(e) => setAsset({ ...asset, method: e.target.value as FixedAsset['method'] })}>
               {Object.entries(METHOD_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
