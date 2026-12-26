@@ -12,6 +12,7 @@ import Receipts from './pages/Receipts'
 import Invoices from './pages/Invoices'
 import InvoiceEditor from './pages/InvoiceEditor'
 import Inbox from './pages/Inbox'
+import EquipmentList from './pages/EquipmentList'
 import Reports from './pages/Reports'
 import Closing from './pages/Closing'
 import BlueReturn from './pages/BlueReturn'
@@ -47,6 +48,7 @@ const NAV: { to: string; label: string; icon: IconName; group: string; show?: Vi
   { to: '/journal', label: '仕訳帳', icon: 'list', group: '日々の記帳' },
   { to: '/import', label: '明細取込', icon: 'upload', group: '日々の記帳' },
   { to: '/receipts', label: '証憑', icon: 'receipt', group: '日々の記帳' },
+  { to: '/equipment', label: '備品管理', icon: 'tag', group: '日々の記帳' },
   { to: '/reports', label: '集計', icon: 'chart', group: '決算・申告' },
   { to: '/household', label: '家事按分', icon: 'pie', group: '決算・申告' },
   { to: '/closing', label: '決算', icon: 'calc', group: '決算・申告' },
@@ -196,6 +198,7 @@ export default function App() {
             <Route path="/invoices" element={<Invoices />} />
             <Route path="/invoices/new" element={<InvoiceEditor />} />
             <Route path="/invoices/:id" element={<InvoiceEditor />} />
+            <Route path="/equipment" element={<EquipmentList />} />
             <Route path="/reports" element={<Reports />} />
             <Route path="/closing" element={<Closing />} />
             <Route path="/statement" element={<BlueReturn />} />

@@ -5,6 +5,9 @@ import { Term } from '../components/Term'
 import Icon from '../components/Icon'
 import ReceiptPicker, { ReceiptThumb } from '../components/ReceiptPicker'
 import { useToast } from '../components/Toast'
+import EquipmentIssueField from '../components/EquipmentIssueField'
+import EntryEquipment from '../components/EntryEquipment'
+import { issuedNote, issueProblem, toIssue, type IssueDraft } from '../equipment'
 import { checkReceiptFile, RECEIPT_ACCEPT } from '../receiptUpload'
 import type { PickedReceipt } from '../receiptPick'
 
@@ -42,6 +45,7 @@ export default function JournalEditor() {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [receipts, setReceipts] = useState<{ id: number; info?: Receipt }[]>([])
   const [attaching, setAttaching] = useState(false)
+  const [issue, setIssue] = useState<IssueDraft>()
 
   // PDF か写真かで表示を変えるため、証憑の情報も読む
   const receiptKey = entry?.receiptIds.join(',') ?? ''
@@ -128,12 +132,23 @@ export default function JournalEditor() {
     void changeReceipts(target, 'ひも付けを外しました（証憑の「ひも付け待ち」に戻りました）', () => api.detachReceipt(r.id, target.id))
   }
 
+  // 番号を付けるのは物を買った仕訳だけ（売上や口座間の振替には出さない）
+  const isPurchase = (target: JournalEntry) => target.lines.some((l) => {
+    const a = accounts.find((x) => x.id === l.accountId)
+    return l.side === 'D' && (a?.category === 'EXPENSE' || a?.code === '110' || a?.code === '111')
+  })
+
   const readOnly = entry?.deleted || (entry && entry.kind !== 'NORMAL')
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (lines.some((l) => l.accountId === '' || !Number.isInteger(Number(l.amount)) || Number(l.amount) <= 0)) {
       setMessage('すべての行に科目と1円以上の金額を入力してください')
+      return
+    }
+    const problem = entry ? null : issueProblem(issue)
+    if (problem) {
+      setMessage(problem)
       return
     }
     const input = {
@@ -146,7 +161,10 @@ export default function JournalEditor() {
     setSaving(true)
     try {
       if (entry) await api.updateEntry(entry.id, entry.version, input)
-      else await api.createEntry(input)
+      else {
+        const created = await api.createEntry({ ...input, equipment: toIssue(issue) })
+        if (issue) toast('success', `登録しました${await issuedNote(created.id)}`)
+      }
       // 新しい仕訳は収入・支出のどちらとも限らないので「すべて」で見せる
       navigate(`/journal${entry ? from : '?tab=all'}`)
     } catch (err) {
@@ -204,6 +222,7 @@ export default function JournalEditor() {
             </tr>
           </tbody>
         </table>
+        {!entry && <EquipmentIssueField value={issue} onChange={setIssue} />}
         <div className="row">
           <button type="button" className="secondary" onClick={() => setLines([...lines, emptyLine('D')])}>借方行を追加</button>
           <button type="button" className="secondary" onClick={() => setLines([...lines, emptyLine('C')])}>貸方行を追加</button>
@@ -240,6 +259,7 @@ export default function JournalEditor() {
           </div>
         </div>
       )}
+      {entry && entry.kind === 'NORMAL' && <EntryEquipment key={entry.id} entry={entry} canIssue={!entry.deleted && isPurchase(entry)} />}
       {pickerOpen && entry && <ReceiptPicker onClose={() => setPickerOpen(false)} onPick={(p: PickedReceipt) => {
         setPickerOpen(false)
         void changeReceipts(entry, '証憑をひも付けました', () => api.attachReceipt(p.receipt.id, entry.id))

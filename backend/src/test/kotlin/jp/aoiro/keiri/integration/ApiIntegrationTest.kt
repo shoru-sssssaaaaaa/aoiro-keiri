@@ -769,6 +769,93 @@ class ApiIntegrationTest {
     }
 
     /** 請求書: 保存 → PDF（証憑）→ 売上として記帳 → 入金。PDF は作り直しても古いものが残る */
+    /** 資産管理番号: 仕訳と一緒に自動で付き、重ならず、取り消すと消え、会社ごとに分かれる */
+    @Test
+    fun equipmentNumbers() = app {
+        val base = "/api/companies/1"
+        val accounts = get("$base/accounts").jsonArray
+        fun id(code: String) = accounts.first { it.obj.getValue("code").jsonPrimitive.content == code }.long("id")
+        fun entry(name: String, amount: Long, equipment: String?) = """{"entryDate":"2026-12-20","description":"$name",${equipment?.let { "\"equipment\":$it," } ?: ""}
+            "lines":[{"side":"D","accountId":${id("510")},"amount":$amount},{"side":"C","accountId":${id("290")},"amount":$amount}]}"""
+        fun JsonElement.str(key: String) = obj.getValue(key).jsonPrimitive.contentOrNull
+        suspend fun numbers(query: String = "") = get("$base/equipment$query").jsonArray.map { it.str("assetNo") }
+        suspend fun post(name: String, amount: Long, equipment: String?, expected: HttpStatusCode = HttpStatusCode.Created) =
+            send(HttpMethod.Post, "$base/journal-entries", entry(name, amount, equipment), expected)!!
+
+        // 付けると決めたものにだけ番号が付く
+        post("コピー用紙", 500, null)
+        assertEquals(emptyList(), numbers())
+        val hub = post("USBハブ", 2_480, "{}")
+        val first = get("$base/equipment?entryId=${hub.long("id")}").jsonArray.single()
+        assertEquals(listOf("A-0001", "USBハブ", "2026-12-20", "2480"), listOf("assetNo", "name", "acquiredOn", "cost").map { first.str(it) })
+
+        // 3脚買ったら3つ。金額は1つあたりに分ける
+        val chairs = post("いす", 10_000, """{"quantity":3}""")
+        val rows = get("$base/equipment?entryId=${chairs.long("id")}").jsonArray
+        assertEquals(listOf("A-0002", "A-0003", "A-0004"), rows.map { it.str("assetNo") })
+        assertEquals(listOf(3334L, 3333L, 3333L), rows.map { it.long("cost") })
+
+        // 自分で決めた番号。重なるときは仕訳ごと登録しない
+        post("カメラ", 50_000, """{"assetNo":" ｃａｍ-1 "}""")
+        val before = get("$base/journal-entries?year=2026").jsonArray.size
+        post("カメラ", 50_000, """{"assetNo":"CAM-1"}""", HttpStatusCode.Conflict)
+        post("カメラ", 50_000, """{"assetNo":"CAM-2","quantity":2}""", HttpStatusCode.BadRequest)
+        post("カメラ", 50_000, """{"quantity":0}""", HttpStatusCode.BadRequest)
+        assertEquals(before, get("$base/journal-entries?year=2026").jsonArray.size)
+        assertEquals("A-0005", get("$base/equipment/next-number").str("assetNo"))
+
+        // 登録済みの仕訳にあとから付ける。2回目は金額を二重に数えない
+        val paper = get("$base/journal-entries?year=2026").jsonArray.first { it.str("description") == "コピー用紙" }.long("id")
+        assertEquals(500, send(HttpMethod.Post, "$base/journal-entries/$paper/equipment", "{}", HttpStatusCode.Created)!!.jsonArray.single().long("cost"))
+        assertEquals(null, send(HttpMethod.Post, "$base/journal-entries/$paper/equipment", "{}", HttpStatusCode.Created)!!.jsonArray.single().str("cost"))
+
+        // 取り消しでは番号も消え、ふつうの削除では現物があるので残る
+        send(HttpMethod.Delete, "$base/journal-entries/${chairs.long("id")}?version=1&withEquipment=true", "", HttpStatusCode.NoContent)
+        assertEquals(emptyList(), numbers("?entryId=${chairs.long("id")}"))
+        send(HttpMethod.Delete, "$base/journal-entries/${hub.long("id")}?version=1", "", HttpStatusCode.NoContent)
+        assertEquals("true", get("$base/equipment?entryId=${hub.long("id")}").jsonArray.single().str("entryDeleted"))
+        send(HttpMethod.Post, "$base/journal-entries/${hub.long("id")}/equipment", "{}", HttpStatusCode.BadRequest)
+
+        // 取引のない備品の登録、変更、棚卸し、廃棄。廃棄した番号は使い回さない
+        val desk = send(HttpMethod.Post, "$base/equipment", """{"name":"机","location":"事務所"}""", HttpStatusCode.Created)!!
+        assertEquals("A-0007", desk.str("assetNo"))
+        val path = "$base/equipment/${desk.long("id")}"
+        send(HttpMethod.Put, path, """{"assetNo":"cam-1","name":"机","version":1}""", HttpStatusCode.Conflict)
+        send(HttpMethod.Put, path, """{"assetNo":"A-0007","name":" ","version":1}""", HttpStatusCode.BadRequest)
+        assertEquals("2026-12-26", send(HttpMethod.Put, "$path/check", """{"date":"2026-12-26"}""", HttpStatusCode.OK)!!.str("lastCheckedOn"))
+        val disposed = send(HttpMethod.Put, path, """{"assetNo":"A-0007","name":"机","disposedOn":"2026-12-26","version":1}""", HttpStatusCode.OK)!!
+        assertEquals(listOf("2026-12-26", "2026-12-26"), listOf(disposed.str("disposedOn"), disposed.str("lastCheckedOn")))
+        assertEquals("A-0008", get("$base/equipment/next-number").str("assetNo"))
+
+        // 古い画面からの保存で、先の変更を消さない
+        send(HttpMethod.Put, path, """{"assetNo":"A-0007","name":"机","memo":"古い画面","version":1}""", HttpStatusCode.Conflict)
+
+        // 仕訳の訂正に合わせて変わる。備品管理で直した品名は残す
+        val lamp = post("ライト", 1_001, """{"quantity":2}""").long("id")
+        val renamed = get("$base/equipment?entryId=$lamp").jsonArray[1]
+        send(HttpMethod.Put, "$base/equipment/${renamed.long("id")}", """{"assetNo":"${renamed.str("assetNo")}","name":"予備のライト","acquiredOn":"2026-12-20","cost":500,"version":1}""", HttpStatusCode.OK)
+        send(HttpMethod.Put, "$base/journal-entries/$lamp", """{"version":1,"entry":${entry("LEDライト", 3_000, null).replace("2026-12-20", "2026-12-21")}}""", HttpStatusCode.OK)
+        assertEquals(listOf("LEDライト 2026-12-21 1500", "予備のライト 2026-12-21 1500"),
+            get("$base/equipment?entryId=$lamp").jsonArray.map { "${it.str("name")} ${it.str("acquiredOn")} ${it.long("cost")}" })
+
+        // 事業主貸の分は物の代金に入れず、経費の行が2つあれば金額を決めない
+        suspend fun costOf(first: String, second: String): String? {
+            val e = send(HttpMethod.Post, "$base/journal-entries", """{"entryDate":"2026-12-20","description":"棚","equipment":{},"lines":[{"side":"D","accountId":${id(first)},"amount":1000},
+                {"side":"D","accountId":${id(second)},"amount":500},{"side":"C","accountId":${id("102")},"amount":1500}]}""", HttpStatusCode.Created)!!
+            return get("$base/equipment?entryId=${e.long("id")}").jsonArray.single().str("cost")
+        }
+        assertEquals("1000", costOf("110", "190"))
+        assertEquals(null, costOf("510", "502"))
+
+        // 別の会社からは見えず、番号も別に数える
+        val other = "/api/companies/${send(HttpMethod.Post, "/api/admin/companies", """{"name":"別の会社"}""", HttpStatusCode.Created)!!.long("id")}"
+        assertEquals("A-0001", get("$other/equipment/next-number").str("assetNo"))
+        send(HttpMethod.Put, "$other/equipment/${desk.long("id")}", """{"assetNo":"A-0001","name":"机"}""", HttpStatusCode.NotFound)
+        send(HttpMethod.Put, "$other/equipment/${desk.long("id")}/check", """{"date":null}""", HttpStatusCode.NotFound)
+        assertEquals(HttpStatusCode.NotFound, http.delete("$other/equipment/${desk.long("id")}").status)
+        send(HttpMethod.Delete, path, "", HttpStatusCode.NoContent)
+    }
+
     @Test
     fun invoiceToPdfAndIncome() = app {
         val base = "/api/companies/1/invoices"

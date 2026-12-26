@@ -5,6 +5,7 @@ import BreakdownChart from '../components/BreakdownChart'
 import EmptyState from '../components/EmptyState'
 import Icon from '../components/Icon'
 import { useToast } from '../components/Toast'
+import { numbersLabel } from '../equipment'
 import YearSelect from './YearSelect'
 import { Term } from '../components/Term'
 import { breakdownItems, tabAmount, toBreakdown, type JournalTab } from '../journalBreakdown'
@@ -88,7 +89,9 @@ export default function JournalList() {
   const remove = async (e: JournalEntry) => {
     if (!window.confirm(`${e.entryDate} の仕訳（${yen(amountOf(e))}）を削除しますか？\n削除の履歴は残ります。`)) return
     try {
-      await api.deleteEntry(e.id, e.version)
+      const numbers = (await api.equipment(e.id)).map((x) => x.assetNo)
+      const withNumbers = numbers.length > 0 && window.confirm(`この仕訳には資産管理番号 ${numbersLabel(numbers)} が付いています。番号も「備品管理」から消しますか？\nまちがえて登録したときは「OK」、物が手元にあって番号を残すときは「キャンセル」を押してください（どちらでも仕訳は削除します）。`)
+      await (withNumbers ? api.undoEntry(e.id, e.version) : api.deleteEntry(e.id, e.version))
       toast('success', '仕訳を削除しました')
       load()
     } catch (err) {
