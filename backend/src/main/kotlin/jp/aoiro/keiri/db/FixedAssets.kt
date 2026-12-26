@@ -66,10 +66,14 @@ class FixedAssetRepository(private val db: Database, private val companyId: Int)
         require(input.cost > 0) { "取得価額は1円以上で入力してください" }
         require(input.usefulLife > 0) { "耐用年数は1年以上で入力してください" }
         require(input.businessRatio in 0..100) { "事業割合は 0〜100% で指定してください" }
-        if (input.method == DepreciationMethod.SMALL_AMOUNT) require(input.cost < 300_000) { "少額減価償却資産の特例は30万円未満が対象です" }
         if (input.method == DepreciationMethod.LUMP_SUM_3Y) require(input.cost < 200_000) { "一括償却資産は20万円未満が対象です" }
         val acquiredOn = parseDate(input.acquiredOn, "取得日")
         val serviceStart = parseDate(input.serviceStart, "使用開始日")
+        if (input.method == DepreciationMethod.SMALL_AMOUNT) {
+            require(input.cost < SmallAmountAsset.costLimit(acquiredOn)) {
+                "少額減価償却資産の特例の対象は、取得日が2026年3月31日までなら30万円未満、2026年4月1日以後なら40万円未満です"
+            }
+        }
         require(!serviceStart.isBefore(acquiredOn)) { "使用開始日は取得日以降にしてください" }
         val id = db.tx {
             insertReturningId(

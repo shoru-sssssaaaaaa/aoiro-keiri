@@ -297,6 +297,22 @@ class ApiIntegrationTest {
         assertEquals(6_450_000, capitalLine.long("amount"))
     }
 
+    /** 少額特例の上限は取得日で決まる（2026年3月までは30万円未満、4月からは40万円未満） */
+    @Test
+    fun smallAmountAssetLimitFollowsAcquisitionDate() = app {
+        val equipment = get("/api/companies/1/accounts").jsonArray.first { it.obj.getValue("code").jsonPrimitive.content == "110" }.long("id")
+        suspend fun register(acquiredOn: String, serviceStart: String, cost: Long, expected: HttpStatusCode) =
+            send(HttpMethod.Post, "/api/companies/1/fixed-assets",
+                """{"name":"PC","accountId":$equipment,"acquiredOn":"$acquiredOn","serviceStart":"$serviceStart","cost":$cost,"usefulLife":4,"method":"SMALL_AMOUNT"}""",
+                expected)
+
+        register("2026-04-01", "2026-04-01", 399_999, HttpStatusCode.Created)
+        register("2026-04-01", "2026-04-01", 400_000, HttpStatusCode.BadRequest)
+        register("2026-03-31", "2026-03-31", 299_999, HttpStatusCode.Created)
+        // 使い始めが4月でも、3月に取得した物は30万円未満まで
+        register("2026-03-31", "2026-04-01", 300_000, HttpStatusCode.BadRequest)
+    }
+
     /** 源泉徴収のある売上から確定申告（所得税）を計算し、e-Tax 用ファイルを書き出す */
     @Test
     fun incomeTaxReturnAndXtx() = app {
