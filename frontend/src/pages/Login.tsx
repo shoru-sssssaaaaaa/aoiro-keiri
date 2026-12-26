@@ -43,6 +43,7 @@ export default function Login({ onLogin }: { onLogin: (me: Me) => void }) {
         {error && <p className="field-error" role="alert">{error}</p>}
         <button type="submit" disabled={busy}>{busy ? 'ログイン中…' : 'ログイン'}</button>
         <p className="hint" style={{ margin: 0 }}>IDやパスワードを忘れたときは、会社の管理者かシステム管理者に聞いてください。</p>
+        <p className="hint" style={{ margin: 0 }}><a href="/manual" target="_blank" rel="noopener">使い方マニュアルを見る</a></p>
       </form>
     </div>
   )
