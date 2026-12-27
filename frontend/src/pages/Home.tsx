@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, yen, type Account, type ConsumptionTaxResult, type JournalEntry } from '../api'
+import { api, today, yen, type Account, type ConsumptionTaxResult, type JournalEntry, type MonthlyPayment } from '../api'
 import Icon from '../components/Icon'
 import MonthlyChart from '../components/MonthlyChart'
 import EmptyState from '../components/EmptyState'
 import { currentTaxYear, filingDeadlines } from '../deadlines'
 import { Term } from '../components/Term'
+import { missingPayments, missingSummary } from '../monthlyPayments'
 
 interface Todo {
   done: boolean
@@ -26,6 +27,7 @@ export default function Home() {
   const [assetCount, setAssetCount] = useState(0)
   const [ruleCount, setRuleCount] = useState(0)
   const [inboxCount, setInboxCount] = useState(0)
+  const [monthly, setMonthly] = useState<MonthlyPayment[]>([])
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -40,8 +42,12 @@ export default function Home() {
         setRuleCount(h.length)
       })
       .catch((err) => !cancelled && setError(err.message))
-    // 受信箱は読めなくてもホームは出す
+    // 受信箱と毎月の支払いは読めなくてもホームは出す
     api.inbox().then((l) => !cancelled && setInboxCount(l.length), () => undefined)
+    // 1〜3月は前の年の申告と今年の記帳が重なるので、両方の年を調べる
+    const thisYear = Number(today().slice(0, 4))
+    Promise.all([...new Set([year, thisYear])].map(api.monthlyPayments))
+      .then((reports) => !cancelled && setMonthly(reports.flatMap((r) => r.payments)), () => undefined)
     return () => { cancelled = true }
   }, [year])
 
@@ -69,11 +75,16 @@ export default function Home() {
     return { monthly, sales, expenses, missingReceipts, kinds, recent }
   }, [entries, category])
 
+  const missingMonthly = missingPayments(monthly, today())
   const usesHousehold = ruleCount > 0
   const todos: Todo[] = [
     ...(inboxCount > 0 ? [{ done: false, title: '受信箱のレシートを確認', detail: `${inboxCount} 件が「OK」待ちです`, to: '/inbox' }] : []),
     { done: stats.kinds.has('OPENING'), title: `${year}年の期首残高`, detail: stats.kinds.has('OPENING') ? '設定済み' : '1月1日時点の預金などを入力（前年から繰越もできます）', to: `/closing?year=${year}` },
     { done: stats.missingReceipts === 0, title: 'レシート・請求書の添付', detail: stats.missingReceipts ? `証憑のない経費が ${stats.missingReceipts} 件あります` : 'すべての経費に証憑があります', to: `/journal?filter=no-receipt&year=${year}` },
+    ...(monthly.length > 0 ? [{
+      done: missingMonthly.length === 0, title: '毎月の支払いの登録', to: `/monthly?year=${missingMonthly[0]?.month.slice(0, 4) ?? year}`,
+      detail: missingMonthly.length > 0 ? missingSummary(missingMonthly, year) : '抜けはありません',
+    }] : []),
     ...(assetCount > 0 ? [{ done: stats.kinds.has('DEPRECIATION'), title: '減価償却の仕訳', detail: stats.kinds.has('DEPRECIATION') ? '作成済み' : '年末に固定資産の償却費を計上', to: `/closing?year=${year}` }] : []),
     ...(usesHousehold ? [{ done: stats.kinds.has('HOUSEHOLD'), title: '家事按分の仕訳', detail: stats.kinds.has('HOUSEHOLD') ? '作成済み' : '年末に私用分を事業主貸へ振替', to: `/household?year=${year}` }] : []),
   ]

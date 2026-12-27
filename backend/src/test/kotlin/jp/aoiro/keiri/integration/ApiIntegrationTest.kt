@@ -297,6 +297,66 @@ class ApiIntegrationTest {
         assertEquals(6_450_000, capitalLine.long("amount"))
     }
 
+    /** 毎月の支払いの登録もれ: 記帳した月・なしにした月・抜けた月が分かる */
+    @Test
+    fun monthlyPayments() = app {
+        val base = "/api/companies/1/monthly-payments"
+        val accounts = get("/api/companies/1/accounts").jsonArray.associate { it.obj.getValue("code").jsonPrimitive.content to it.obj.getValue("id").jsonPrimitive.int }
+        val (net, owner, sales) = listOf("505", "290", "401").map(accounts::getValue)
+        suspend fun pay(date: String, partner: String, amount: Long = 6600) = send(HttpMethod.Post, "/api/companies/1/journal-entries",
+            """{"entryDate":"$date","partner":"$partner","partnerInvoiceNo":"T1234567890123","lines":[{"side":"D","accountId":$net,"amount":$amount,"taxCode":"PURCH10"},{"side":"C","accountId":$owner,"amount":$amount}]}""",
+            HttpStatusCode.Created)!!.long("id")
+        for (m in listOf("08", "09", "10")) pay("2026-$m-15", "そらモバイル")
+        val december = pay("2026-12-15", "そらモバイル")
+
+        val suggestion = get("$base?year=2026").obj.getValue("suggestions").jsonArray.single().obj
+        assertEquals("そらモバイル", suggestion.getValue("keyword").jsonPrimitive.content)
+        assertEquals("2026-08", suggestion.getValue("startMonth").jsonPrimitive.content)
+
+        fun input(name: String, keyword: String?, start: String = "2026-08", account: Int = net) =
+            """{"name":"$name","accountId":$account,"keyword":${keyword?.let { "\"$it\"" }},"dueDay":15,"startMonth":"$start"}"""
+        val id = send(HttpMethod.Post, base, input("スマホ代", "そらモバイル"), HttpStatusCode.Created)!!.long("id")
+        send(HttpMethod.Post, base, input("重複", "そらモバイル"), HttpStatusCode.Conflict)
+        // 全角・半角がちがうだけのキーワードも同じとみなす
+        send(HttpMethod.Post, base, input("重複", "そらﾓﾊﾞｲﾙ"), HttpStatusCode.Conflict)
+        send(HttpMethod.Post, base, input("売上", null, account = sales), HttpStatusCode.BadRequest)
+        send(HttpMethod.Post, base, input("月がおかしい", "x", start = "2026-13"), HttpStatusCode.BadRequest)
+
+        suspend fun payment(year: Int = 2026) = get("$base?year=$year").obj.getValue("payments").jsonArray.single().obj
+        suspend fun paidMonths() = payment().getValue("months").jsonArray.filter { it.obj.getValue("entries").jsonArray.isNotEmpty() }.map { it.obj.getValue("month").jsonPrimitive.content }
+        assertEquals(listOf("2026-08", "2026-09", "2026-10", "2026-12"), paidMonths())
+        assertEquals(true, get("$base?year=2026").obj.getValue("suggestions").jsonArray.isEmpty())
+        val last = payment().getValue("last").obj
+        assertEquals(6600, last.long("fixedAmount"))
+        assertEquals("290", last.getValue("paymentCode").jsonPrimitive.content)
+        assertEquals("PURCH10", last.getValue("taxCode").jsonPrimitive.content)
+        // 前の年の記帳は、翌年の表には出ない
+        assertEquals(true, payment(2027).getValue("months").jsonArray.all { it.obj.getValue("entries").jsonArray.isEmpty() })
+
+        suspend fun skipped() = payment().getValue("months").jsonArray.filter { it.obj.getValue("skipped").jsonPrimitive.boolean }.map { it.obj.getValue("month").jsonPrimitive.content }
+        repeat(2) { send(HttpMethod.Put, "$base/$id/skips/2026-11", "", HttpStatusCode.NoContent) }
+        assertEquals(listOf("2026-11"), skipped())
+        send(HttpMethod.Delete, "$base/$id/skips/2026-11", "", HttpStatusCode.NoContent)
+        assertEquals(emptyList(), skipped())
+
+        // 取引を消すと、また抜けになる
+        send(HttpMethod.Delete, "/api/companies/1/journal-entries/$december?version=1", "", HttpStatusCode.NoContent)
+        assertEquals(listOf("2026-08", "2026-09", "2026-10"), paidMonths())
+
+        // 会社ごとに分かれる
+        val other = send(HttpMethod.Post, "/api/admin/companies", """{"name":"副業"}""", HttpStatusCode.Created)!!.long("id")
+        assertEquals(true, get("/api/companies/$other/monthly-payments?year=2026").obj.getValue("payments").jsonArray.isEmpty())
+        send(HttpMethod.Put, "/api/companies/$other/monthly-payments/$id", input("乗っ取り", null), HttpStatusCode.NotFound)
+        send(HttpMethod.Put, "/api/companies/$other/monthly-payments/$id/skips/2026-11", "", HttpStatusCode.NotFound)
+        send(HttpMethod.Delete, "/api/companies/$other/monthly-payments/$id", "", HttpStatusCode.NotFound)
+
+        send(HttpMethod.Put, "$base/$id", input("スマホ", "そらモバイル", start = "2026-09"), HttpStatusCode.NoContent)
+        assertEquals(listOf("2026-09", "2026-10"), paidMonths())
+        send(HttpMethod.Put, "$base/$id/skips/2026-11", "", HttpStatusCode.NoContent)
+        send(HttpMethod.Delete, "$base/$id", "", HttpStatusCode.NoContent)
+        assertEquals(true, get("$base?year=2026").obj.getValue("payments").jsonArray.isEmpty())
+    }
+
     /** 少額特例の上限は取得日で決まる（2026年3月までは30万円未満、4月からは40万円未満） */
     @Test
     fun smallAmountAssetLimitFollowsAcquisitionDate() = app {
