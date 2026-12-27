@@ -239,6 +239,8 @@ label.button:focus-within { outline: 3px solid var(--pop-sky); outline-offset: 2
 .segmented button { background: none; color: var(--text-2); min-height: 38px; padding: 0.4rem 0.5rem; font-size: 0.88rem; font-weight: 700; white-space: nowrap; box-shadow: none; }
 .segmented button:hover { background: var(--tint-pink); transform: none; }
 .segmented button.active { background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 0 var(--accent-deep); }
+/* 選択肢の文字が長いときは、スマホで縦に並べる */
+@media (max-width: 599px) { .segmented button { padding-inline: 0.3rem; } .segmented.stack-narrow { grid-auto-flow: row; border-radius: 24px; } }
 
 .amount-input { display: flex; align-items: center; border: 2px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); padding-left: 0.8rem; }
 .amount-input.focused { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }

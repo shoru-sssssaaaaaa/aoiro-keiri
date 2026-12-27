@@ -967,10 +967,31 @@ class ApiIntegrationTest {
         assertEquals(JsonNull, unlinked.obj["entry"])
         assertEquals(JsonNull, get("/api/companies/1/receipts/$secondReceipt").obj["entryId"])
 
+        // 個人の口座への入金は事業主貸（売掛金の消し込みと、入金済みでの記帳の両方）
+        suspend fun linesOf(entry: Long) =
+            get("/api/companies/1/journal-entries/$entry").obj["lines"]!!.jsonArray.map { it.obj["accountName"]!!.jsonPrimitive.content to it.long("amount") }
+        send(HttpMethod.Post, "$base/$second/book", """{"entryDate":"2026-12-10"}""", HttpStatusCode.OK)
+        send(HttpMethod.Post, "$base/$second/payment", """{"entryDate":"2026-12-25","account":"UNKNOWN"}""", HttpStatusCode.BadRequest)
+        val personal = send(HttpMethod.Post, "$base/$second/payment", """{"entryDate":"2026-12-25","account":"PERSONAL"}""", HttpStatusCode.OK)!!
+        assertEquals(listOf("事業主貸" to 110_000L, "売掛金" to 110_000L), linesOf(personal.obj["paidEntry"]!!.long("id")))
+        val third = send(HttpMethod.Post, base, body("ST-000005-A", 100_000, withholding = true), HttpStatusCode.Created)!!.long("id")
+        val paidNow = send(HttpMethod.Post, "$base/$third/book", """{"entryDate":"2026-12-25","payment":"PERSONAL"}""", HttpStatusCode.OK)!!
+        assertEquals(0, paidNow.obj["entry"]!!.long("receivable"))
+        assertEquals(listOf("事業主貸" to 99_790L, "源泉所得税" to 10_210L, "売上高" to 110_000L), linesOf(paidNow.obj["entry"]!!.long("id")))
+        // 入金日を送ると、売上は請求した日、入金は入金日の2つの仕訳になる（年をまたいでも売上の年は変わらない）
+        val fourth = send(HttpMethod.Post, base, body("ST-000006-A", 100_000, withholding = true), HttpStatusCode.Created)!!.long("id")
+        send(HttpMethod.Post, "$base/$fourth/book", """{"entryDate":"2026-12-31","payment":"PERSONAL","paidOn":"x"}""", HttpStatusCode.BadRequest)
+        assertEquals(JsonNull, get("$base/$fourth").obj["entry"])
+        val split = send(HttpMethod.Post, "$base/$fourth/book", """{"entryDate":"2026-12-31","payment":"PERSONAL","paidOn":"2027-01-20"}""", HttpStatusCode.OK)!!
+        assertEquals("2026-12-31", split.obj["entry"]!!.obj["entryDate"]!!.jsonPrimitive.content)
+        assertEquals(listOf("売掛金" to 99_790L, "源泉所得税" to 10_210L, "売上高" to 110_000L), linesOf(split.obj["entry"]!!.long("id")))
+        assertEquals("2027-01-20", split.obj["paidEntry"]!!.obj["entryDate"]!!.jsonPrimitive.content)
+        assertEquals(listOf("事業主貸" to 99_790L, "売掛金" to 99_790L), linesOf(split.obj["paidEntry"]!!.long("id")))
+
         // PDF を作っていない請求書は削除できる
         val draft = send(HttpMethod.Post, base, body("ST-000004-A", 1_000), HttpStatusCode.Created)!!.long("id")
         assertEquals(HttpStatusCode.NoContent, http.delete("$base/$draft").status)
-        assertEquals(2, get(base).jsonArray.size)
+        assertEquals(4, get(base).jsonArray.size)
         // ほかの会社からは見えない
         send(HttpMethod.Post, "/api/admin/companies", """{"name":"別の事業"}""", HttpStatusCode.Created)
         assertTrue(get("/api/companies/2/invoices").jsonArray.isEmpty())

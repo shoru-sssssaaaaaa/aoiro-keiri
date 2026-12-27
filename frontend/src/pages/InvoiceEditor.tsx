@@ -297,7 +297,7 @@ export default function InvoiceEditor() {
 function AfterIssue({ invoice, dirty, onChange }: { invoice: Invoice; dirty: boolean; onChange: (inv: Invoice) => void }) {
   const toast = useToast()
   const [bookDate, setBookDate] = useState(invoice.input.issueDate)
-  const [payment, setPayment] = useState<'RECEIVABLE' | 'BANK'>('RECEIVABLE')
+  const [payment, setPayment] = useState<'RECEIVABLE' | 'PERSONAL' | 'BANK'>('RECEIVABLE')
   const [payDate, setPayDate] = useState(() => (invoice.input.dueDate && invoice.input.dueDate < today() ? invoice.input.dueDate : today()))
   const [candidates, setCandidates] = useState<JournalEntry[]>()
   const [accounts, setAccounts] = useState<Account[]>([])
@@ -365,10 +365,11 @@ function AfterIssue({ invoice, dirty, onChange }: { invoice: Invoice; dirty: boo
             <div className="row"><Icon name="check" size={18} /><span>{date(paid.entryDate)} に入金 {yen(paid.amount)} を記録済み</span><Link className="button secondary small" to={`/journal/${paid.id}`}>仕訳を開く</Link></div>
           ) : booked.receivable > 0 && (
             <div className="form-stack">
-              <div className="hint" style={{ margin: 0 }}>入金されたら記録します（<Term name="普通預金" /> / <Term name="売掛金" /> {yen(booked.receivable)}）。<b>明細取込でこの入金を登録済みなら押さないでください</b>（二重になります）。</div>
+              <div className="hint" style={{ margin: 0 }}>入金された日を入れて、{yen(booked.receivable)} が入った口座のボタンを押します。生活用の口座なら「個人の口座」です（<Term name="事業主貸" /> / <Term name="売掛金" />）。<b>この入金を明細取込などで登録済みなら押さないでください</b>（二重になります）。</div>
               <div className="row">
                 <input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} aria-label="入金日" style={{ width: 'auto' }} />
-                <button type="button" disabled={busy || !payDate} onClick={() => run(() => api.invoicePayment(invoice.id, payDate, 'BANK'), '入金を記録しました')}>口座への入金を記録</button>
+                <button type="button" disabled={busy || !payDate} onClick={() => run(() => api.invoicePayment(invoice.id, payDate, 'PERSONAL'), '個人の口座への入金を記録しました')}>個人の口座に入金された</button>
+                <button type="button" className="secondary" disabled={busy || !payDate} onClick={() => run(() => api.invoicePayment(invoice.id, payDate, 'BANK'), '事業用の口座への入金を記録しました')}>事業用の口座に入金された</button>
               </div>
             </div>
           )}
@@ -377,19 +378,21 @@ function AfterIssue({ invoice, dirty, onChange }: { invoice: Invoice; dirty: boo
         <>
           <div className="form-stack">
             <div className="field-label"><span>売上として記帳する</span></div>
-            <div className="segmented" style={{ maxWidth: 460 }}>
+            <div className="segmented stack-narrow" style={{ maxWidth: 660 }}>
               <button type="button" className={payment === 'RECEIVABLE' ? 'active' : ''} onClick={() => setPayment('RECEIVABLE')}>まだ入金されていない</button>
-              <button type="button" className={payment === 'BANK' ? 'active' : ''} onClick={() => setPayment('BANK')}>もう口座に入金された</button>
+              <button type="button" className={payment === 'PERSONAL' ? 'active' : ''} onClick={() => setPayment('PERSONAL')}>個人の口座に入金された</button>
+              <button type="button" className={payment === 'BANK' ? 'active' : ''} onClick={() => setPayment('BANK')}>事業用の口座に入金された</button>
             </div>
             <div className="hint" style={{ margin: 0 }}>
               {payment === 'RECEIVABLE'
                 ? <>請求した日に <Term name="売掛金" /> {yen(invoice.totals.billed)} / 売上高 {yen(invoice.totals.total)} で記帳し、入金されたらこの画面で入金を記録します。</>
-                : <>入金日に <Term name="普通預金" /> {yen(invoice.totals.billed)} / 売上高 {yen(invoice.totals.total)} で記帳します。</>}
+                : <>請求した日に売上高 {yen(invoice.totals.total)}（<Term name="売掛金" />）、入金日に入金 {yen(invoice.totals.billed)}（<Term name={payment === 'PERSONAL' ? '事業主貸' : '普通預金'} />）を記帳します。</>}
               {invoice.totals.withholdingTax > 0 && <> 源泉徴収税額 {yen(invoice.totals.withholdingTax)} は「源泉所得税」で記帳します（確定申告で差し引けます）。</>}
             </div>
             <div className="row">
-              <label className="inline">{payment === 'RECEIVABLE' ? '記帳日' : '入金日'}<input type="date" value={bookDate} onChange={(e) => setBookDate(e.target.value)} /></label>
-              <button type="button" disabled={busy || !bookDate} onClick={() => run(() => api.bookInvoice(invoice.id, bookDate, payment), `売上 ${yen(invoice.totals.total)} を記帳し、PDF をひも付けました`)}>
+              <label className="inline">記帳日<input type="date" value={bookDate} onChange={(e) => setBookDate(e.target.value)} /></label>
+              {payment !== 'RECEIVABLE' && <label className="inline">入金日<input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} /></label>}
+              <button type="button" disabled={busy || !bookDate || (payment !== 'RECEIVABLE' && !payDate)} onClick={() => run(() => api.bookInvoice(invoice.id, bookDate, payment, payment === 'RECEIVABLE' ? undefined : payDate), `売上 ${yen(invoice.totals.total)} ${payment === 'RECEIVABLE' ? '' : 'と入金'}を記帳し、PDF をひも付けました`)}>
                 売上 {yen(invoice.totals.total)} を記帳
               </button>
             </div>
