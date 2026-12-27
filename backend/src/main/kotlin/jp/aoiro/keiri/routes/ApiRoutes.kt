@@ -41,6 +41,9 @@ data class OpeningRequest(val balances: List<OpeningBalance>)
 data class ImportRequest(val rows: List<ImportRow>)
 
 @Serializable
+data class IdResponse(val id: Int)
+
+@Serializable
 data class KeysRequest(val keys: List<String>)
 
 private const val MAX_RECEIPT_BYTES = 20L * 1024 * 1024
@@ -224,6 +227,30 @@ fun Route.apiRoutes(s: Services) {
             call.respond(HttpStatusCode.NoContent)
         }
     }
+
+    // 毎月の支払いの登録もれチェック
+    route("/monthly-payments") {
+        get { call.respond(call.company.services.monthlyPayments.report(call.year())) }
+        post { call.respond(HttpStatusCode.Created, IdResponse(call.company.services.monthlyPayments.create(call.receive()))) }
+        put("/{id}") {
+            call.company.services.monthlyPayments.update(call.intParam("id"), call.receive())
+            call.respond(HttpStatusCode.NoContent)
+        }
+        delete("/{id}") {
+            call.company.services.monthlyPayments.delete(call.intParam("id"))
+            call.respond(HttpStatusCode.NoContent)
+        }
+        // {month} は yyyy-MM
+        put("/{id}/skips/{month}") {
+            call.company.services.monthlyPayments.skip(call.intParam("id"), call.parameters["month"].orEmpty(), true)
+            call.respond(HttpStatusCode.NoContent)
+        }
+        delete("/{id}/skips/{month}") {
+            call.company.services.monthlyPayments.skip(call.intParam("id"), call.parameters["month"].orEmpty(), false)
+            call.respond(HttpStatusCode.NoContent)
+        }
+    }
+
     route("/receipts") {
         get {
             val q = call.request.queryParameters

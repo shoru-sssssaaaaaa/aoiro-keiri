@@ -10,6 +10,7 @@ import ReceiptPicker from '../components/ReceiptPicker'
 import { loadUnlinked, type PickedReceipt } from '../receiptPick'
 import { cameraSupported } from '../camera'
 import { INCOME_PAYMENTS, LAST_INCOME_PAYMENT_KEY, lastIncomePayment, lastPayment, LAST_PAYMENT_KEY, PAYMENTS } from '../payments'
+import { draftFor, monthLabel } from '../monthlyPayments'
 import { withholdingTaxOn } from '../withholding'
 import { useToast } from '../components/Toast'
 import { Term, Tip, PageGuide } from '../components/Term'
@@ -79,6 +80,8 @@ export default function TransactionForm() {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [unlinkedCount, setUnlinkedCount] = useState(0)
   const [params, setParams] = useSearchParams()
+  // 「毎月の支払い」の抜けから開いたとき（?monthly=ID&month=yyyy-MM）
+  const [monthlyFor, setMonthlyFor] = useState<{ name: string; month: string }>()
   const [unlinkedVersion, setUnlinkedVersion] = useState(0)
 
   useEffect(() => {
@@ -277,7 +280,40 @@ export default function TransactionForm() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unlinkedVersion, receiptParam, accountsReady])
 
+  // 毎月の支払いの抜けた月: 前回の内容を入れておく
+  const monthlyParam = Number(params.get('monthly')) || undefined
+  const monthParam = params.get('month') ?? ''
+  useEffect(() => {
+    if (!monthlyParam || !/^\d{4}-\d{2}$/.test(monthParam) || !accountsReady) return
+    let cancelled = false
+    api.monthlyPayments(Number(monthParam.slice(0, 4))).then(({ payments: list }) => {
+      if (cancelled) return
+      setParams({}, { replace: true })
+      const p = list.find((x) => x.id === monthlyParam)
+      if (!p) return
+      const d = draftFor(p, monthParam, today())
+      setMonthlyFor({ name: p.name, month: monthParam })
+      // 長い一覧の下のほうから開いても、何を登録するかの案内が見えるようにする
+      window.scrollTo(0, 0)
+      setDescription(d.description)
+      setDate(d.date)
+      setPartner(d.partner)
+      setInvoiceNo(d.invoiceNo)
+      hintedInvoice.current = d.invoiceNo
+      setAccountId(p.accountId)
+      setTaxCode(d.taxCode ?? accounts.find((a) => a.id === p.accountId)?.defaultTaxCode ?? 'OUT')
+      if (d.amount) setAmount(String(d.amount))
+      if (d.paymentCode && PAYMENTS.some((x) => x.code === d.paymentCode)) setPaymentCode(d.paymentCode)
+      // レシートの読み取りで、月や科目が変わらないようにする
+      touched.current = { date: true, account: true, tax: true }
+    }, (err) => { if (!cancelled) setError(errorText(err)) })
+    return () => { cancelled = true }
+    // 開いたときに1回だけ入れる。accounts は accountsReady のときにそろっている
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [monthlyParam, monthParam, accountsReady])
+
   const resetForm = () => {
+    setMonthlyFor(undefined)
     setAmount('')
     setDate(today())
     touched.current = { date: false, account: false, tax: false }
@@ -440,6 +476,13 @@ export default function TransactionForm() {
           <button type="button" className={kind === 'income' ? 'active' : ''} onClick={() => setKind('income')}>売上・収入</button>
         </div>
       </div>
+
+      {monthlyFor && kind === 'expense' && (
+        <div className="notice info">
+          <Icon name="calendar" size={18} />
+          <span>「{monthlyFor.name}」の{monthLabel(monthlyFor.month)}分を登録します。金額と日付を確かめてください。 <Link to={`/monthly?year=${monthlyFor.month.slice(0, 4)}`}>毎月の支払いに戻る</Link></span>
+        </div>
+      )}
 
       <PageGuide id="entry" title="はじめての方へ">
         <p>レシートを撮る → 品名と金額を入れる → <Term name="勘定科目">科目</Term>と支払方法を選ぶ、で登録できます。品名は仕訳帳の見出しになるので「何を買ったか」が後からすぐ分かります。<Term name="仕訳" />はアプリが自動で作ります。</p>

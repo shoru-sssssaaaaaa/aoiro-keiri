@@ -162,6 +162,42 @@ export interface HouseholdRule extends HouseholdRuleInput {
   id: number
 }
 
+export interface MonthlyPaymentInput {
+  name: string
+  accountId: number
+  keyword: string | null
+  /** 支払日のめやす。31 は月末、null は決まっていない */
+  dueDay: number | null
+  /** yyyy-MM */
+  startMonth: string
+  endMonth: string | null
+}
+
+export interface MonthlyPaymentMonth {
+  month: string
+  entries: { id: number; date: string; amount: number }[]
+  skipped: boolean
+}
+
+/** 毎月の支払いと、月ごとの記帳の状態 */
+export interface MonthlyPayment extends MonthlyPaymentInput {
+  id: number
+  accountName: string
+  months: MonthlyPaymentMonth[]
+  /** 前回の内容（登録の初期値に使う） */
+  last: { date: string; fixedAmount: number | null; partner: string | null; partnerInvoiceNo: string | null; taxCode: string; paymentCode: string | null } | null
+}
+
+export interface MonthlySuggestion {
+  name: string
+  keyword: string
+  accountId: number
+  accountName: string
+  dueDay: number
+  startMonth: string
+  amount: number
+}
+
 export interface HouseholdRuleProposal {
   name: string
   accountCode: string
@@ -715,6 +751,14 @@ export const api = {
   deleteEquipment: (id: number) => cr<void>(`/equipment/${id}`, { method: 'DELETE' }),
   /** 登録済みの仕訳に資産管理番号を付ける */
   issueEquipment: (entryId: number, issue: EquipmentIssue) => cr<Equipment[]>(`/journal-entries/${entryId}/equipment`, json('POST', issue)),
+
+  monthlyPayments: (year: number) => cr<{ payments: MonthlyPayment[]; suggestions: MonthlySuggestion[] }>(`/monthly-payments?year=${year}`),
+  createMonthlyPayment: (input: MonthlyPaymentInput) => cr<{ id: number }>('/monthly-payments', json('POST', input)),
+  updateMonthlyPayment: (id: number, input: MonthlyPaymentInput) => cr<void>(`/monthly-payments/${id}`, json('PUT', input)),
+  deleteMonthlyPayment: (id: number) => cr<void>(`/monthly-payments/${id}`, { method: 'DELETE' }),
+  /** 「この月は支払いなし」を付ける・外す */
+  skipMonthlyPayment: (id: number, month: string, skipped: boolean) =>
+    cr<void>(`/monthly-payments/${id}/skips/${month}`, { method: skipped ? 'PUT' : 'DELETE' }),
 
   searchReceipts: (params: Record<string, string>) => {
     const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== ''))

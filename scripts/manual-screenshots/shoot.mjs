@@ -578,6 +578,30 @@ await open(page, '/tax-return')
   await shot(page, 'tax-consumption-base', { marks: [amountBox(base, '基準期間').locator('.amount-input'), button(base, '保存して計算し直す')], clip: base })
 }
 
+// ---- 毎月の支払い（ホームの「やること」を変えないよう、ホームのあとに登録する） ----
+await open(page, '/monthly?year=2026')
+{
+  await page.getByRole('button', { name: '最初の支払いを追加' }).click()
+  const d = page.locator('.modal')
+  await button(d, '電気代').click()
+  await field(d, '支払日のめやす').selectOption('10')
+  await field(d, 'キーワード').fill('みどり電力')
+  await rest()
+  await shot(page, 'monthly-add', { marks: [d.locator('.chips'), field(d, '名前'), field(d, '科目'), field(d, '支払日のめやす'), field(d, 'キーワード'), field(d, '最初の月'), button(d, '追加', true)], clip: d })
+  await button(d, '追加', true).click()
+  await page.locator('.monthly-table').waitFor()
+  await c('POST', '/monthly-payments', { name: '家賃', accountId: id('516'), keyword: 'さくら不動産', dueDay: 5, startMonth: '2026-01' })
+  await c('POST', '/monthly-payments', { name: 'スマホ・ネット代', accountId: id('505'), keyword: 'そらモバイル', dueDay: 15, startMonth: '2026-01' })
+  // 明細取込で入れた12月分だけがあり、11月分が抜けている
+  await c('POST', '/monthly-payments', { name: 'サーバー代', accountId: id('505'), keyword: 'サーバー代', dueDay: 8, startMonth: '2026-11' })
+  await open(page, '/monthly?year=2026')
+  const missing = page.locator('#monthly-missing')
+  const table = page.locator('#monthly-table')
+  await missing.getByRole('link', { name: '登録する' }).waitFor()
+  await rest()
+  await shot(page, 'monthly-payments', { marks: [missing.getByRole('link', { name: '登録する' }), onRight(button(missing, '支払いなし')), table.locator('.month-mark.missing'), onRight(button(table, 'サーバー代 を編集'))], clip: [missing, table] })
+}
+
 // ---- 資産管理番号（ほかの画面の数字を変えないよう、最後に登録する） ----
 await open(page, '/new')
 {

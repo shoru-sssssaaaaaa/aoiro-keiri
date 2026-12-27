@@ -382,6 +382,17 @@ button.capture { width: 100%; box-shadow: none; }
 .equipment-main .sub { display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; font-size: 0.8rem; color: var(--text-2); }
 .equipment-main .badge { margin-left: 0; }
 
+/* 毎月の支払い: 横に長いので、名前の列を残して横に動かす */
+.monthly-table th, .monthly-table td { text-align: center; padding: 0.5rem 0.3rem; }
+.monthly-table th:first-child { position: sticky; left: 0; z-index: 1; text-align: left; padding-left: 0.6rem; }
+.monthly-table tbody th { background: var(--surface); border-bottom: 2px dotted var(--border); border-radius: 0; font-size: 0.9rem; color: var(--text); white-space: normal; min-width: 8.5rem; }
+.monthly-table tbody th small { display: block; font-size: 0.72rem; font-weight: 500; color: var(--text-2); }
+.monthly-table td:last-child { white-space: nowrap; }
+.month-mark { display: inline-grid; place-items: center; min-width: 32px; height: 32px; min-height: 0; padding: 0; border: none; border-radius: 10px; background: none; box-shadow: none; color: var(--text-3); font-size: 0.8rem; font-weight: 700; text-decoration: none; }
+.month-mark.paid { background: var(--good-soft); color: var(--good); }
+.month-mark.missing { background: var(--warn-soft); color: var(--warn); border: 2px solid currentColor; }
+button.month-mark.skipped, button.month-mark.skipped:hover { background: var(--surface-2); color: var(--text-2); transform: none; }
+
 /* ===== モーダル（カメラ撮影） ===== */
 .modal-backdrop {
   position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center;
