@@ -44,9 +44,13 @@ data class InvoiceIssuerSettings(val issuer: InvoiceIssuer, val saved: Boolean)
 @Serializable
 data class SaveInvoiceRequest(val invoice: InvoiceInput, val version: Int? = null)
 
-/** 売上として記帳する。payment: RECEIVABLE（後日入金＝売掛金）/ PERSONAL（個人の口座に入金済み＝事業主貸）/ BANK（事業用の口座に入金済み＝普通預金）/ CASH */
+/** 売上として記帳する。payment: RECEIVABLE（後日入金＝売掛金）/ PERSONAL（個人の口座に入金済み＝事業主貸）/ BANK（事業用の口座に入金済み＝普通預金）/ CASH
+ *
+ * 入金済みで paidOn（入金日）を送ると、売上は entryDate に売掛金で、入金は paidOn に売掛金の消し込みで、2つの仕訳にする
+ * （12月の売上が1月に入金されても、売上が12月に残るように）。paidOn がなければ entryDate の1つの仕訳にする
+ */
 @Serializable
-data class BookInvoiceRequest(val entryDate: String, val payment: String = "RECEIVABLE")
+data class BookInvoiceRequest(val entryDate: String, val payment: String = "RECEIVABLE", val paidOn: String? = null)
 
 @Serializable
 data class LinkInvoiceRequest(val entryId: Long)
@@ -180,10 +184,8 @@ class InvoiceRepository(
     fun book(id: Long, req: BookInvoiceRequest): Invoice = db.tx {
         val inv = lock(id)
         if (inv.entry != null && !inv.entry.deleted) throw ConflictException("この請求書は記帳済みです")
-        val debitCode = when (req.payment) {
-            "RECEIVABLE" -> "103"
-            else -> depositCode(req.payment) ?: throw IllegalArgumentException("入金方法が正しくありません")
-        }
+        val deposit = if (req.payment == "RECEIVABLE") null else depositCode(req.payment) ?: throw IllegalArgumentException("入金方法が正しくありません")
+        val debitCode = if (deposit == null || req.paidOn != null) "103" else deposit
         val t = inv.totals
         val taxCode = when (inv.input.taxRate) {
             10 -> "SALES10"
@@ -205,7 +207,8 @@ class InvoiceRepository(
             ),
         )
         linkIn(id, entry.id)
-        load(id)!!
+        val booked = load(id)!!
+        if (deposit != null && req.paidOn != null) recordPaymentIn(booked, req.paidOn, deposit) else booked
     }
 
     /** 登録済みの売上の仕訳にひも付ける */
@@ -237,6 +240,10 @@ class InvoiceRepository(
     /** 売掛金で記帳した請求書の入金を記録する（個人の口座なら 事業主貸 / 売掛金、事業用の口座なら 普通預金 / 売掛金） */
     fun recordPayment(id: Long, req: InvoicePaymentRequest): Invoice = db.tx {
         val inv = lock(id)
+        recordPaymentIn(inv, req.entryDate, depositCode(req.account) ?: throw IllegalArgumentException("入金先が正しくありません"))
+    }
+
+    private fun Connection.recordPaymentIn(inv: Invoice, paidOn: String, depositCode: String): Invoice {
         val entry = inv.entry?.takeIf { !it.deleted } ?: throw ConflictException("先に売上として記帳してください")
         if (inv.paidEntry != null && !inv.paidEntry.deleted) throw ConflictException("入金は記録済みです")
         val receivable = accountId("103")
@@ -245,18 +252,18 @@ class InvoiceRepository(
             entry.id, receivable,
         ) { it.getLong(1) }.single()
         if (amount == 0L) throw ConflictException("この売上は売掛金で記帳されていないので、入金の記録は不要です")
-        val debit = accountId(depositCode(req.account) ?: throw IllegalArgumentException("入金先が正しくありません"))
+        val debit = accountId(depositCode)
         val paid = journals.createIn(
             this,
             JournalEntryInput(
-                entryDate = req.entryDate,
+                entryDate = paidOn,
                 description = "${description(inv.input)} 入金",
                 partner = inv.input.clientName,
                 lines = listOf(JournalLineInput(Side.D, debit, amount), JournalLineInput(Side.C, receivable, amount)),
             ),
         )
-        update("update invoices set paid_entry_id = ?, updated_at = now() where id = ? and company_id = ?", paid.id, id, companyId)
-        load(id)!!
+        update("update invoices set paid_entry_id = ?, updated_at = now() where id = ? and company_id = ?", paid.id, inv.id, companyId)
+        return load(inv.id)!!
     }
 
     fun nextNumber(): NextInvoiceNumber = db.read {

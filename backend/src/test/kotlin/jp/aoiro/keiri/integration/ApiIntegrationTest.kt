@@ -978,11 +978,20 @@ class ApiIntegrationTest {
         val paidNow = send(HttpMethod.Post, "$base/$third/book", """{"entryDate":"2026-12-25","payment":"PERSONAL"}""", HttpStatusCode.OK)!!
         assertEquals(0, paidNow.obj["entry"]!!.long("receivable"))
         assertEquals(listOf("事業主貸" to 99_790L, "源泉所得税" to 10_210L, "売上高" to 110_000L), linesOf(paidNow.obj["entry"]!!.long("id")))
+        // 入金日を送ると、売上は請求した日、入金は入金日の2つの仕訳になる（年をまたいでも売上の年は変わらない）
+        val fourth = send(HttpMethod.Post, base, body("ST-000006-A", 100_000, withholding = true), HttpStatusCode.Created)!!.long("id")
+        send(HttpMethod.Post, "$base/$fourth/book", """{"entryDate":"2026-12-31","payment":"PERSONAL","paidOn":"x"}""", HttpStatusCode.BadRequest)
+        assertEquals(JsonNull, get("$base/$fourth").obj["entry"])
+        val split = send(HttpMethod.Post, "$base/$fourth/book", """{"entryDate":"2026-12-31","payment":"PERSONAL","paidOn":"2027-01-20"}""", HttpStatusCode.OK)!!
+        assertEquals("2026-12-31", split.obj["entry"]!!.obj["entryDate"]!!.jsonPrimitive.content)
+        assertEquals(listOf("売掛金" to 99_790L, "源泉所得税" to 10_210L, "売上高" to 110_000L), linesOf(split.obj["entry"]!!.long("id")))
+        assertEquals("2027-01-20", split.obj["paidEntry"]!!.obj["entryDate"]!!.jsonPrimitive.content)
+        assertEquals(listOf("事業主貸" to 99_790L, "売掛金" to 99_790L), linesOf(split.obj["paidEntry"]!!.long("id")))
 
         // PDF を作っていない請求書は削除できる
         val draft = send(HttpMethod.Post, base, body("ST-000004-A", 1_000), HttpStatusCode.Created)!!.long("id")
         assertEquals(HttpStatusCode.NoContent, http.delete("$base/$draft").status)
-        assertEquals(3, get(base).jsonArray.size)
+        assertEquals(4, get(base).jsonArray.size)
         // ほかの会社からは見えない
         send(HttpMethod.Post, "/api/admin/companies", """{"name":"別の事業"}""", HttpStatusCode.Created)
         assertTrue(get("/api/companies/2/invoices").jsonArray.isEmpty())

@@ -386,12 +386,13 @@ function AfterIssue({ invoice, dirty, onChange }: { invoice: Invoice; dirty: boo
             <div className="hint" style={{ margin: 0 }}>
               {payment === 'RECEIVABLE'
                 ? <>請求した日に <Term name="売掛金" /> {yen(invoice.totals.billed)} / 売上高 {yen(invoice.totals.total)} で記帳し、入金されたらこの画面で入金を記録します。</>
-                : <>入金日に <Term name={payment === 'PERSONAL' ? '事業主貸' : '普通預金'} /> {yen(invoice.totals.billed)} / 売上高 {yen(invoice.totals.total)} で記帳します。</>}
+                : <>請求した日に売上高 {yen(invoice.totals.total)}（<Term name="売掛金" />）、入金日に入金 {yen(invoice.totals.billed)}（<Term name={payment === 'PERSONAL' ? '事業主貸' : '普通預金'} />）を記帳します。</>}
               {invoice.totals.withholdingTax > 0 && <> 源泉徴収税額 {yen(invoice.totals.withholdingTax)} は「源泉所得税」で記帳します（確定申告で差し引けます）。</>}
             </div>
             <div className="row">
-              <label className="inline">{payment === 'RECEIVABLE' ? '記帳日' : '入金日'}<input type="date" value={bookDate} onChange={(e) => setBookDate(e.target.value)} /></label>
-              <button type="button" disabled={busy || !bookDate} onClick={() => run(() => api.bookInvoice(invoice.id, bookDate, payment), `売上 ${yen(invoice.totals.total)} を記帳し、PDF をひも付けました`)}>
+              <label className="inline">記帳日<input type="date" value={bookDate} onChange={(e) => setBookDate(e.target.value)} /></label>
+              {payment !== 'RECEIVABLE' && <label className="inline">入金日<input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} /></label>}
+              <button type="button" disabled={busy || !bookDate || (payment !== 'RECEIVABLE' && !payDate)} onClick={() => run(() => api.bookInvoice(invoice.id, bookDate, payment, payment === 'RECEIVABLE' ? undefined : payDate), `売上 ${yen(invoice.totals.total)} ${payment === 'RECEIVABLE' ? '' : 'と入金'}を記帳し、PDF をひも付けました`)}>
                 売上 {yen(invoice.totals.total)} を記帳
               </button>
             </div>

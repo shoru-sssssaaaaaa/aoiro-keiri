@@ -393,7 +393,9 @@ export default function TransactionForm() {
           }
         }
       }
-      localStorage.setItem(kind === 'expense' ? LAST_PAYMENT_KEY : LAST_INCOME_PAYMENT_KEY, paymentCode)
+      if (kind === 'expense') localStorage.setItem(LAST_PAYMENT_KEY, paymentCode)
+      // 「後日入金」は売上ごとに違うので覚えない
+      else if (paymentCode !== '103') localStorage.setItem(LAST_INCOME_PAYMENT_KEY, paymentCode)
       setHistory((h) => [...h, entry])
       const issued = issue ? await issuedNote(entry.id) : ''
       if (file) {
@@ -562,7 +564,7 @@ export default function TransactionForm() {
           <div>
             <div className="field-label"><span>{kind === 'expense' ? '支払方法' : '入金'}{kind === 'expense'
               ? <Tip label="支払方法について">お金がどこから出たかを選びます。個人のカードや財布で払ったときは「個人払い」を選ぶと<Term name="事業主借" />で記帳します。</Tip>
-              : <Tip label="入金について">お金がどこに入ったかを選びます。自分の生活用の口座に振り込まれたときは「個人の口座」を選ぶと<Term name="事業主貸" />で記帳します。</Tip>}</span><span>{(() => { const h = payments.find((p) => p.code === paymentCode)?.hint; return h ? <Term name={h} /> : null })()}</span></div>
+              : <Tip label="入金について">お金がどこに入ったかを選びます。自分の生活用の口座に振り込まれたときは「個人口座」を選ぶと<Term name="事業主貸" />で記帳します。</Tip>}</span><span>{(() => { const h = payments.find((p) => p.code === paymentCode)?.hint; return h ? <Term name={h} /> : null })()}</span></div>
             <div className="segmented">
               {payments.map((p) => (
                 <button key={p.code} type="button" className={paymentCode === p.code ? 'active' : ''} onClick={() => setPaymentCode(p.code)}>{p.label}</button>
