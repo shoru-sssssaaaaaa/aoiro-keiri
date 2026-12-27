@@ -9,7 +9,7 @@ import CameraCapture from '../components/CameraCapture'
 import ReceiptPicker from '../components/ReceiptPicker'
 import { loadUnlinked, type PickedReceipt } from '../receiptPick'
 import { cameraSupported } from '../camera'
-import { PAYMENTS, LAST_PAYMENT_KEY } from '../payments'
+import { INCOME_PAYMENTS, LAST_INCOME_PAYMENT_KEY, lastIncomePayment, lastPayment, LAST_PAYMENT_KEY, PAYMENTS } from '../payments'
 import { withholdingTaxOn } from '../withholding'
 import { useToast } from '../components/Toast'
 import { Term, Tip, PageGuide } from '../components/Term'
@@ -19,11 +19,6 @@ import { issuedNote, issueProblem, toIssue, type IssueDraft } from '../equipment
 type Kind = 'expense' | 'income'
 
 const INVOICE_NO = /^T\d{13}$/
-const INCOME_PAYMENTS: { code: string; label: string; hint: string }[] = [
-  { code: '102', label: '口座に入金', hint: '普通預金' },
-  { code: '103', label: '後日入金', hint: '売掛金' },
-  { code: '101', label: '現金', hint: '現金' },
-]
 
 const yesterday = () => {
   const d = new Date()
@@ -54,7 +49,7 @@ export default function TransactionForm() {
   const [date, setDate] = useState(today())
   const [amount, setAmount] = useState('')
   const [accountId, setAccountId] = useState<number>()
-  const [paymentCode, setPaymentCode] = useState(() => localStorage.getItem(LAST_PAYMENT_KEY) ?? '290')
+  const [paymentCode, setPaymentCode] = useState(lastPayment)
   const [taxCode, setTaxCode] = useState('')
   const [partner, setPartner] = useState('')
   const [invoiceNo, setInvoiceNo] = useState('')
@@ -153,8 +148,7 @@ export default function TransactionForm() {
     setWithholding('')
     setWithholdingEdited(false)
     setIssue(undefined)
-    if (kind === 'income') setPaymentCode('102')
-    else setPaymentCode(localStorage.getItem(LAST_PAYMENT_KEY) ?? '290')
+    setPaymentCode(kind === 'income' ? lastIncomePayment() : lastPayment())
     // frequent は履歴の読み込みで変わるが、そのたびに選択を上書きしない
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind, targetAccounts])
@@ -399,7 +393,7 @@ export default function TransactionForm() {
           }
         }
       }
-      if (kind === 'expense') localStorage.setItem(LAST_PAYMENT_KEY, paymentCode)
+      localStorage.setItem(kind === 'expense' ? LAST_PAYMENT_KEY : LAST_INCOME_PAYMENT_KEY, paymentCode)
       setHistory((h) => [...h, entry])
       const issued = issue ? await issuedNote(entry.id) : ''
       if (file) {
@@ -566,7 +560,9 @@ export default function TransactionForm() {
           </div>
 
           <div>
-            <div className="field-label"><span>{kind === 'expense' ? '支払方法' : '入金'}<Tip label="支払方法について">お金がどこから出たか（入ったか）を選びます。個人のカードや財布で払ったときは「個人払い」を選ぶと<Term name="事業主借" />で記帳します。</Tip></span><span>{(() => { const h = payments.find((p) => p.code === paymentCode)?.hint; return h ? <Term name={h} /> : null })()}</span></div>
+            <div className="field-label"><span>{kind === 'expense' ? '支払方法' : '入金'}{kind === 'expense'
+              ? <Tip label="支払方法について">お金がどこから出たかを選びます。個人のカードや財布で払ったときは「個人払い」を選ぶと<Term name="事業主借" />で記帳します。</Tip>
+              : <Tip label="入金について">お金がどこに入ったかを選びます。自分の生活用の口座に振り込まれたときは「個人の口座」を選ぶと<Term name="事業主貸" />で記帳します。</Tip>}</span><span>{(() => { const h = payments.find((p) => p.code === paymentCode)?.hint; return h ? <Term name={h} /> : null })()}</span></div>
             <div className="segmented">
               {payments.map((p) => (
                 <button key={p.code} type="button" className={paymentCode === p.code ? 'active' : ''} onClick={() => setPaymentCode(p.code)}>{p.label}</button>

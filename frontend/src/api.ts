@@ -815,11 +815,11 @@ export const api = {
     download(companyPath(`/invoices/preview${id ? `?id=${id}` : ''}`), json('POST', invoice)),
   /** PDF を作って証憑として保存する */
   issueInvoice: (id: number) => cr<Invoice>(`/invoices/${id}/issue`, { method: 'POST' }),
-  bookInvoice: (id: number, entryDate: string, payment: 'RECEIVABLE' | 'BANK' | 'CASH') =>
+  bookInvoice: (id: number, entryDate: string, payment: 'RECEIVABLE' | 'PERSONAL' | 'BANK' | 'CASH') =>
     cr<Invoice>(`/invoices/${id}/book`, json('POST', { entryDate, payment })),
   linkInvoice: (id: number, entryId: number) => cr<Invoice>(`/invoices/${id}/entry`, json('PUT', { entryId })),
   unlinkInvoice: (id: number) => cr<Invoice>(`/invoices/${id}/entry`, { method: 'DELETE' }),
-  invoicePayment: (id: number, entryDate: string, account: 'BANK' | 'CASH') =>
+  invoicePayment: (id: number, entryDate: string, account: 'PERSONAL' | 'BANK' | 'CASH') =>
     cr<Invoice>(`/invoices/${id}/payment`, json('POST', { entryDate, account })),
 
   fixedAssets: () => cr<FixedAsset[]>('/fixed-assets'),

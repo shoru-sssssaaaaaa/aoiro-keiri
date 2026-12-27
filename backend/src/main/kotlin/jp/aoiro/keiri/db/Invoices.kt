@@ -44,14 +44,14 @@ data class InvoiceIssuerSettings(val issuer: InvoiceIssuer, val saved: Boolean)
 @Serializable
 data class SaveInvoiceRequest(val invoice: InvoiceInput, val version: Int? = null)
 
-/** 売上として記帳する。payment: RECEIVABLE（後日入金＝売掛金）/ BANK（入金済み＝普通預金）/ CASH */
+/** 売上として記帳する。payment: RECEIVABLE（後日入金＝売掛金）/ PERSONAL（個人の口座に入金済み＝事業主貸）/ BANK（事業用の口座に入金済み＝普通預金）/ CASH */
 @Serializable
 data class BookInvoiceRequest(val entryDate: String, val payment: String = "RECEIVABLE")
 
 @Serializable
 data class LinkInvoiceRequest(val entryId: Long)
 
-/** 入金の記録。account: BANK（普通預金）/ CASH（現金） */
+/** 入金の記録。account: PERSONAL（個人の口座＝事業主貸）/ BANK（事業用の口座＝普通預金）/ CASH（現金） */
 @Serializable
 data class InvoicePaymentRequest(val entryDate: String, val account: String = "BANK")
 
@@ -182,9 +182,7 @@ class InvoiceRepository(
         if (inv.entry != null && !inv.entry.deleted) throw ConflictException("この請求書は記帳済みです")
         val debitCode = when (req.payment) {
             "RECEIVABLE" -> "103"
-            "BANK" -> "102"
-            "CASH" -> "101"
-            else -> throw IllegalArgumentException("入金方法が正しくありません")
+            else -> depositCode(req.payment) ?: throw IllegalArgumentException("入金方法が正しくありません")
         }
         val t = inv.totals
         val taxCode = when (inv.input.taxRate) {
@@ -236,7 +234,7 @@ class InvoiceRepository(
         load(id)!!
     }
 
-    /** 売掛金で記帳した請求書の入金を記録する（普通預金 / 売掛金） */
+    /** 売掛金で記帳した請求書の入金を記録する（個人の口座なら 事業主貸 / 売掛金、事業用の口座なら 普通預金 / 売掛金） */
     fun recordPayment(id: Long, req: InvoicePaymentRequest): Invoice = db.tx {
         val inv = lock(id)
         val entry = inv.entry?.takeIf { !it.deleted } ?: throw ConflictException("先に売上として記帳してください")
@@ -247,11 +245,7 @@ class InvoiceRepository(
             entry.id, receivable,
         ) { it.getLong(1) }.single()
         if (amount == 0L) throw ConflictException("この売上は売掛金で記帳されていないので、入金の記録は不要です")
-        val debit = when (req.account) {
-            "BANK" -> accountId("102")
-            "CASH" -> accountId("101")
-            else -> throw IllegalArgumentException("入金先が正しくありません")
-        }
+        val debit = accountId(depositCode(req.account) ?: throw IllegalArgumentException("入金先が正しくありません"))
         val paid = journals.createIn(
             this,
             JournalEntryInput(
@@ -401,6 +395,14 @@ class InvoiceRepository(
     )
 
     companion object {
+        /** お金が入った先の科目。個人の口座に入った代金は、事業のお金を自分に渡したのと同じなので事業主貸にする */
+        private fun depositCode(account: String): String? = when (account) {
+            "PERSONAL" -> "190"
+            "BANK" -> "102"
+            "CASH" -> "101"
+            else -> null
+        }
+
         /** 仕訳の摘要: 「2026年11月分 ソフトウェア開発業務 ほか」 */
         fun description(input: InvoiceInput): String {
             val first = input.items.firstOrNull()?.name ?: ""
