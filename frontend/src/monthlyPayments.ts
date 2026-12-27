@@ -43,17 +43,28 @@ export function missingSummary(missing: MissingPayment[], year: number, max = 2)
 /** 全角・半角、大文字・小文字、空白のちがいを無視する（サーバーの HouseholdAllocator.normalize と同じ） */
 const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
 
-/** 抜けた月を登録するときの、取引登録の初期値。登録したら必ずこの支払いに当てはまるようにする */
-export function draftFor(payment: MonthlyPayment, month: string, today: string) {
+/** その内容の取引が、どの支払いに当てはまるか（サーバーと同じ決め方: 最も長いキーワード、なければ科目全体） */
+function winner(payments: MonthlyPayment[], accountId: number, month: string, text: string): MonthlyPayment | undefined {
+  const own = payments.filter((p) => p.accountId === accountId && p.startMonth <= month && (!p.endMonth || month <= p.endMonth))
+  const length = (p: MonthlyPayment) => normalize(p.keyword ?? '').length
+  const hits = own.filter((p) => p.keyword && normalize(text).includes(normalize(p.keyword))).sort((a, b) => length(b) - length(a))
+  return hits[0] ?? own.find((p) => !p.keyword)
+}
+
+/** 抜けた月を登録するときの、取引登録の初期値。登録したらこの支払いに当てはまる品名にする */
+export function draftFor(payment: MonthlyPayment, payments: MonthlyPayment[], month: string, today: string) {
   const { last } = payment
   const day = payment.dueDay == null && last ? { dueDay: Number(last.date.slice(8)) } : payment
   const due = dueDate(day, month)
   const partner = last?.partner ?? ''
   const label = `${monthLabel(month)}分 ${payment.name}`
-  const matches = !payment.keyword || normalize(`${partner} ${label}`).includes(normalize(payment.keyword))
+  const keyword = payment.keyword ? `（${payment.keyword}）` : ''
+  // 名前にほかの支払いのキーワードが入っていると、そちらの分になってしまうので、名前を外す
+  const description = [label, label + keyword, `${monthLabel(month)}分 ${payment.accountName}${keyword}`]
+    .find((d) => winner(payments, payment.accountId, month, `${partner} ${d}`)?.id === payment.id) ?? label
   return {
     date: due > today ? today : due,
-    description: matches ? label : `${label}（${payment.keyword}）`,
+    description,
     partner,
     amount: last?.fixedAmount ?? null,
     invoiceNo: last?.partnerInvoiceNo ?? '',

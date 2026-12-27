@@ -63,10 +63,48 @@ class MonthlyPaymentsTest {
                 MonthlyCandidate("みどり電力", "みどり電力", 1, 12, YearMonth.of(2026, 8), 9000),
                 MonthlyCandidate("家賃", "家賃", 1, 5, YearMonth.of(2026, 10), 1000),
             ),
-            MonthlyPayments.candidates(emptyList(), expenses),
+            MonthlyPayments.candidates(emptyList(), expenses, YearMonth.of(2026, 12)),
         )
         // 登録済みのものは、期間が終わっていてもすすめない
         val ended = rule(1, keyword = "みどり", start = YearMonth.of(2026, 1), end = YearMonth.of(2026, 1))
-        assertEquals(listOf("家賃"), MonthlyPayments.candidates(listOf(ended), expenses).map { it.name })
+        assertEquals(listOf("家賃"), MonthlyPayments.candidates(listOf(ended), expenses, YearMonth.of(2026, 12)).map { it.name })
+    }
+
+    @Test
+    fun `条件が同じ支払いに切り替わっても、それぞれの期間に数える`() {
+        val rules = listOf(rule(1, keyword = "さくら", dueDay = 31, end = jan), rule(2, keyword = "さくら", dueDay = 1, start = jan.plusMonths(1)))
+        val expenses = listOf(paid("2027-01-29", "さくら不動産"), paid("2027-02-01", "さくら不動産"))
+        assertEquals(mapOf(jan to listOf("2027-01-29")), months(rules, expenses, 1))
+        assertEquals(mapOf(jan.plusMonths(1) to listOf("2027-02-01")), months(rules, expenses, 2))
+    }
+
+    @Test
+    fun `始まりの前の月の分がずれて入っても、最初の月の分と数えない`() {
+        assertEquals(emptyMap(), months(listOf(rule(1, dueDay = 31)), listOf(paid("2027-01-06")), 1))
+        // 前の月の分が記帳されていれば、最初の月の分
+        assertEquals(setOf(jan), months(listOf(rule(1, dueDay = 31)), listOf(paid("2026-12-30"), paid("2027-01-04")), 1).keys)
+    }
+
+    @Test
+    fun `1つの仕訳の別々の行を、それぞれの支払いに数える`() {
+        val power = paid("2027-01-27", "みどり電力", account = 1)
+        val gas = paid("2027-01-27", "ガス").copy(entryId = power.entryId)
+        val rules = listOf(rule(1, keyword = "みどり電力"), rule(2, keyword = "ガス"))
+        assertEquals(setOf(jan), months(rules, listOf(power, gas), 1).keys)
+        assertEquals(setOf(jan), months(rules, listOf(power, gas), 2).keys)
+        // 同じ支払いの2行は、月末払いのずれでも同じ月に入る
+        val a = paid("2027-02-01")
+        assertEquals(setOf(jan), months(listOf(rule(1, dueDay = 31)), listOf(a, a.copy(amount = 5)), 1).keys)
+        assertEquals(1005, MonthlyPayments.byEntry(listOf(a, a.copy(amount = 5))).single().amount)
+    }
+
+    @Test
+    fun `月末払いがずれた支払いもすすめ、いまは払っていないものはすすめない`() {
+        val expenses = listOf(paid("2026-02-02", "大家"), paid("2026-03-02", "大家"), paid("2026-03-31", "大家"), paid("2026-04-30", "大家"))
+        assertEquals(
+            listOf(MonthlyCandidate("大家", "大家", 1, 31, YearMonth.of(2026, 1), 1000)),
+            MonthlyPayments.candidates(emptyList(), expenses, YearMonth.of(2026, 5)),
+        )
+        assertEquals(emptyList(), MonthlyPayments.candidates(emptyList(), expenses, YearMonth.of(2027, 5)))
     }
 }

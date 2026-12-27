@@ -1,5 +1,6 @@
 package jp.aoiro.keiri.db
 
+import jp.aoiro.keiri.domain.HouseholdAllocator
 import jp.aoiro.keiri.domain.MonthlyPayments
 import jp.aoiro.keiri.domain.MonthlyRule
 import jp.aoiro.keiri.domain.PaidExpense
@@ -93,8 +94,8 @@ class MonthlyPaymentRepository(private val db: Database, private val companyId: 
             "select s.payment_id, s.month from monthly_payment_skips s join monthly_payments p on p.id = s.payment_id where p.company_id = ?",
             companyId,
         ) { it.getInt(1) to YearMonth.from(it.getDate(2).toLocalDate()) }.toSet()
-        // 月末払いのずれは前の月から順に決まるので、支払いの始まりからすべて読む
-        val from = minOf(rules.minOfOrNull { it.start.atDay(1) } ?: LocalDate.MAX, LocalDate.of(year - 1, 1, 1))
+        // 月末払いのずれは前の月から順に決まるので、支払いの始まりの少し前からすべて読む
+        val from = minOf(rules.minOfOrNull { it.start.minusMonths(3).atDay(1) } ?: LocalDate.MAX, LocalDate.of(year - 1, 1, 1))
         val expenses = expenses(from)
         val assigned = MonthlyPayments.assign(rules, expenses)
         val payments = rows.map { (name, rule) ->
@@ -105,15 +106,16 @@ class MonthlyPaymentRepository(private val db: Database, private val companyId: 
                 months = (1..12).map { YearMonth.of(year, it) }.map { month ->
                     MonthlyPaymentMonth(
                         month.toString(),
-                        paid[month].orEmpty().map { MonthlyPaidEntry(it.entryId, it.date.toString(), it.amount) },
+                        MonthlyPayments.byEntry(paid[month].orEmpty()).map { MonthlyPaidEntry(it.entryId, it.date.toString(), it.amount) },
                         (rule.id to month) in skips,
                     )
                 },
-                last = lastPaid(rule, paid.values.flatten().sortedBy { it.date }),
+                last = lastPaid(rule, MonthlyPayments.byEntry(paid.values.flatten())),
             )
         }
         val range = LocalDate.of(year - 1, 1, 1)..LocalDate.of(year, 12, 31)
-        val suggestions = MonthlyPayments.candidates(rules, expenses.filter { it.date in range }).map {
+        val latest = expenses.maxOfOrNull { YearMonth.from(it.date) } ?: YearMonth.of(year, 12)
+        val suggestions = MonthlyPayments.candidates(rules, expenses.filter { it.date in range }, latest).map {
             MonthlySuggestion(it.name, it.keyword, it.accountId, names.getValue(it.accountId), it.dueDay, it.start.toString(), it.amount)
         }
         MonthlyPaymentReport(payments, suggestions)
@@ -150,15 +152,13 @@ class MonthlyPaymentRepository(private val db: Database, private val companyId: 
     }
 
     private fun Connection.expenses(from: LocalDate): List<PaidExpense> = query(
-        """select e.id, e.entry_date, l.account_id, e.partner, e.description,
-                  sum(case when l.side = 'D' then l.amount else -l.amount end) as amount,
-                  concat_ws(' ', e.partner, e.description, string_agg(l.memo, ' ')) as text
+        """select e.id, e.entry_date, l.account_id, e.partner, e.description, l.amount,
+                  concat_ws(' ', e.partner, e.description, l.memo) as text
            from journal_entries e
            join journal_lines l on l.entry_id = e.id
            join accounts a on a.id = l.account_id
-           where e.company_id = ? and e.deleted_at is null and e.kind = 'NORMAL' and a.category = 'EXPENSE' and e.entry_date >= ?
-           group by e.id, l.account_id
-           having sum(case when l.side = 'D' then l.amount else -l.amount end) > 0""",
+           where e.company_id = ? and e.deleted_at is null and e.kind = 'NORMAL' and a.category = 'EXPENSE' and l.side = 'D' and e.entry_date >= ?
+           order by e.entry_date, e.id, l.line_no""",
         companyId, Date.valueOf(from),
     ) { rs ->
         PaidExpense(
@@ -205,11 +205,12 @@ class MonthlyPaymentRepository(private val db: Database, private val companyId: 
         val keyword = input.keyword?.trim()?.ifEmpty { null }?.take(100)
         // 同じ条件の支払いが2つあると、どちらの分か見分けられない
         val duplicate = query(
-            """select name from monthly_payments
-               where company_id = ? and account_id = ? and id <> ? and keyword is not distinct from cast(? as text)
+            """select name, keyword from monthly_payments
+               where company_id = ? and account_id = ? and id <> ?
                  and start_month <= coalesce(cast(? as date), 'infinity') and coalesce(end_month, 'infinity') >= ?""",
-            companyId, input.accountId, selfId ?: -1, keyword, end?.sql(), start.sql(),
-        ) { it.getString(1) }.firstOrNull()
+            companyId, input.accountId, selfId ?: -1, end?.sql(), start.sql(),
+        ) { it.getString(1) to it.getString(2) }
+            .firstOrNull { it.second?.let(HouseholdAllocator::normalize) == keyword?.let(HouseholdAllocator::normalize) }?.first
         if (duplicate != null) {
             throw ConflictException("「$duplicate」と科目・キーワードが同じです。取引先など、見分けられる言葉をキーワードに入れてください")
         }

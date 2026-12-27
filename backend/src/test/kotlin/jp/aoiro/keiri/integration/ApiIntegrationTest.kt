@@ -317,6 +317,8 @@ class ApiIntegrationTest {
             """{"name":"$name","accountId":$account,"keyword":${keyword?.let { "\"$it\"" }},"dueDay":15,"startMonth":"$start"}"""
         val id = send(HttpMethod.Post, base, input("スマホ代", "そらモバイル"), HttpStatusCode.Created)!!.long("id")
         send(HttpMethod.Post, base, input("重複", "そらモバイル"), HttpStatusCode.Conflict)
+        // 全角・半角がちがうだけのキーワードも同じとみなす
+        send(HttpMethod.Post, base, input("重複", "そらﾓﾊﾞｲﾙ"), HttpStatusCode.Conflict)
         send(HttpMethod.Post, base, input("売上", null, account = sales), HttpStatusCode.BadRequest)
         send(HttpMethod.Post, base, input("月がおかしい", "x", start = "2026-13"), HttpStatusCode.BadRequest)
 

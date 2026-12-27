@@ -151,6 +151,7 @@ export default function TransactionForm() {
     setWithholding('')
     setWithholdingEdited(false)
     setIssue(undefined)
+    setMonthlyFor(undefined)
     setPaymentCode(kind === 'income' ? lastIncomePayment() : lastPayment())
     // frequent は履歴の読み込みで変わるが、そのたびに選択を上書きしない
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -291,7 +292,7 @@ export default function TransactionForm() {
       setParams({}, { replace: true })
       const p = list.find((x) => x.id === monthlyParam)
       if (!p) return
-      const d = draftFor(p, monthParam, today())
+      const d = draftFor(p, list, monthParam, today())
       setMonthlyFor({ name: p.name, month: monthParam })
       // 長い一覧の下のほうから開いても、何を登録するかの案内が見えるようにする
       window.scrollTo(0, 0)
@@ -477,7 +478,7 @@ export default function TransactionForm() {
         </div>
       </div>
 
-      {monthlyFor && kind === 'expense' && (
+      {monthlyFor && (
         <div className="notice info">
           <Icon name="calendar" size={18} />
           <span>「{monthlyFor.name}」の{monthLabel(monthlyFor.month)}分を登録します。金額と日付を確かめてください。 <Link to={`/monthly?year=${monthlyFor.month.slice(0, 4)}`}>毎月の支払いに戻る</Link></span>

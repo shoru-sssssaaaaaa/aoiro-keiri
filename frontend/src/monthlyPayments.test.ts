@@ -40,12 +40,21 @@ describe('毎月の支払い', () => {
     expect(missingSummary(missing, 2027)).toBe('電気代 2026年10月、電気代 2026年11月 ほか1件 が未登録です')
   })
 
+  const draft = (p: MonthlyPayment, month: string, today: string, others: MonthlyPayment[] = []) => draftFor(p, [p, ...others], month, today)
+
   it('登録の初期値は前回の内容から作り、キーワードに必ず当てはまるようにする', () => {
     const last = { date: '2026-10-12', fixedAmount: null, partner: 'みどり電力', partnerInvoiceNo: null, taxCode: 'PURCH10', paymentCode: '290' }
-    expect(draftFor(payment({ keyword: 'ﾐﾄﾞﾘ', last: { ...last, partner: 'ミドリ 電力' } }), '2026-11', '2026-12-27')).toMatchObject({ date: '2026-11-10', description: '11月分 電気代', partner: 'ミドリ 電力', amount: null })
-    expect(draftFor(payment({ keyword: '東電', last }), '2026-11', '2026-12-27').description).toBe('11月分 電気代（東電）')
-    expect(draftFor(payment({ dueDay: null, last }), '2026-11', '2026-12-27').date).toBe('2026-11-12')
+    expect(draft(payment({ keyword: 'ﾐﾄﾞﾘ', last: { ...last, partner: 'ミドリ 電力' } }), '2026-11', '2026-12-27')).toMatchObject({ date: '2026-11-10', description: '11月分 電気代', partner: 'ミドリ 電力', amount: null })
+    expect(draft(payment({ keyword: '東電', last }), '2026-11', '2026-12-27').description).toBe('11月分 電気代（東電）')
+    expect(draft(payment({ dueDay: null, last }), '2026-11', '2026-12-27').date).toBe('2026-11-12')
     // まだ来ていない日付にはしない
-    expect(draftFor(payment({ dueDay: 31 }), '2026-12', '2026-12-27').date).toBe('2026-12-27')
+    expect(draft(payment({ dueDay: 31 }), '2026-12', '2026-12-27').date).toBe('2026-12-27')
+  })
+
+  it('名前にほかの支払いのキーワードが入っていても、選んだ支払いに当てはまる品名にする', () => {
+    const net = payment({ id: 2, name: 'ネット代', keyword: 'ネット', accountName: '通信費' })
+    const phone = payment({ name: 'スマホ・ネット代', accountName: '通信費' })
+    expect(draft(phone, '2026-11', '2026-12-27', [net]).description).toBe('11月分 通信費')
+    expect(draft(net, '2026-11', '2026-12-27', [phone]).description).toBe('11月分 ネット代')
   })
 })

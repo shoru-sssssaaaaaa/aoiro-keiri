@@ -16,7 +16,7 @@ data class MonthlyRule(
     fun covers(month: YearMonth) = month >= start && (end == null || month <= end)
 }
 
-/** 記帳済みの経費。1つの仕訳に同じ科目の行がいくつかあっても、科目ごとに1件にまとめておく */
+/** 記帳済みの経費の明細1行 */
 data class PaidExpense(
     val entryId: Long,
     val date: LocalDate,
@@ -35,8 +35,8 @@ data class MonthlyCandidate(val name: String, val keyword: String, val accountId
 object MonthlyPayments {
     /** 支払日がこの日以後のものは、土日・祝日で翌月の初めに引き落とされることがある */
     private const val MONTH_END_FROM = 26
-    /** 翌月のこの日までに払ったものは、前の月の分かもしれない */
-    private const val LATE_UNTIL = 5
+    /** 翌月のこの日までに払ったものは、前の月の分かもしれない（年末年始の休みに土日が続くと6日になる） */
+    private const val LATE_UNTIL = 6
     private const val MIN_MONTHS = 3
     private const val MAX_CANDIDATES = 8
 
@@ -44,55 +44,60 @@ object MonthlyPayments {
     fun assign(rules: List<MonthlyRule>, expenses: List<PaidExpense>): Map<Int, Map<YearMonth, List<PaidExpense>>> {
         val result = rules.associate { it.id to mutableMapOf<YearMonth, MutableList<PaidExpense>>() }
         for (e in expenses.sortedWith(compareBy({ it.date }, { it.entryId }))) {
-            val rule = match(e, rules) ?: continue
-            val months = result.getValue(rule.id)
             val own = YearMonth.from(e.date)
             val previous = own.minusMonths(1)
             // 月末払いが翌月の初めにずれたもの。前の月の分がまだ無いときだけ、前の月の分とみなす
-            val late = isLate(rule, e) && rule.covers(previous) && previous !in months
-            val month = if (late) previous else own
-            if (rule.covers(month)) months.getOrPut(month) { mutableListOf() } += e
+            fun slipped(r: MonthlyRule) = isLate(r, e) && result.getValue(r.id)[previous].orEmpty().all { it.entryId == e.entryId }
+            val taking = rules.filter { slipped(it) && it.covers(previous) }
+            // 始まりより前の支払いも覚えておき、それがずれて最初の月に入っても、最初の月の分と数えないようにする
+            val rule = match(e, taking + (rules - taking.toSet()).filter { it.covers(own) })
+                ?: match(e, rules.filter { own < it.start })
+                ?: continue
+            result.getValue(rule.id).getOrPut(if (slipped(rule)) previous else own) { mutableListOf() } += e
         }
-        return result
+        return rules.associate { rule -> rule.id to result.getValue(rule.id).filterKeys(rule::covers) }
     }
 
     private fun isLate(rule: MonthlyRule, e: PaidExpense) =
         rule.dueDay != null && rule.dueDay >= MONTH_END_FROM && e.date.dayOfMonth <= LATE_UNTIL
 
-    /** 家事按分と同じ決め方: 当てはまるキーワードのうち最も長いもの、なければ科目全体 */
+    /** 家事按分と同じ決め方: 当てはまるキーワードのうち最も長いもの、なければ科目全体。同じなら先のもの */
     private fun match(e: PaidExpense, rules: List<MonthlyRule>): MonthlyRule? {
-        val month = YearMonth.from(e.date)
-        val active = rules.filter { it.covers(month) || (isLate(it, e) && it.covers(month.minusMonths(1))) }
         val hit = HouseholdAllocator.matchRule(
             ExpenseLine(e.accountId, e.amount, e.text),
-            active.map { AllocationRule(it.id, "", it.accountId, it.keyword, 100.0) },
+            rules.map { AllocationRule(it.id, "", it.accountId, it.keyword, 100.0) },
         )
-        return active.firstOrNull { it.id == hit?.id }
+        return rules.firstOrNull { it.id == hit?.id }
     }
 
     /**
      * まだ「毎月の支払い」に入っていない経費のうち、同じ相手に月1回ずつ、3か月以上続けて払っているもの。
      * 途中で抜けた月があっても見つける（その月こそ登録もれかもしれない）。
+     * latest は帳簿でいちばん新しい経費の月。そのころ払っていないものは、もう終わった支払いとみなす。
      */
-    fun candidates(rules: List<MonthlyRule>, expenses: List<PaidExpense>): List<MonthlyCandidate> {
-        // 終わった支払いも含めて、一度登録したものはすすめない
-        val always = rules.map { it.copy(start = YearMonth.of(1, 1), end = null) }
-        val latest = expenses.maxOfOrNull { YearMonth.from(it.date) } ?: return emptyList()
-        return expenses.filter { match(it, always) == null }
+    fun candidates(rules: List<MonthlyRule>, expenses: List<PaidExpense>, latest: YearMonth): List<MonthlyCandidate> =
+        // 期間が終わったものも含めて、一度登録した支払いはすすめない
+        expenses.filter { match(it, rules) == null }
             .mapNotNull { e -> keywordOf(e)?.let { it to e } }
             .groupBy { (keyword, e) -> e.accountId to HouseholdAllocator.normalize(keyword) }
-            .values.mapNotNull { group ->
-                val paid = group.map { it.second }.sortedBy { it.date }
-                val months = paid.map { YearMonth.from(it.date) }
-                if (months.distinct().size != months.size || !hasRun(months)) return@mapNotNull null
-                // もう払っていないものはすすめない
-                if (months.last() < latest.minusMonths(2)) return@mapNotNull null
-                val keyword = group.last().first
-                MonthlyCandidate(keyword, keyword, paid.last().accountId, paid.takeLast(MIN_MONTHS).maxOf { it.date.dayOfMonth }, months.first(), paid.last().amount)
-            }
+            .values.mapNotNull { group -> candidate(group.last().first, byEntry(group.map { it.second }), latest) }
             .sortedByDescending { it.amount }
             .take(MAX_CANDIDATES)
+
+    private fun candidate(keyword: String, paid: List<PaidExpense>, latest: YearMonth): MonthlyCandidate? {
+        // 月末払いは、休日で翌月の初めにずれた分を前の月に戻して数える
+        val monthEnd = paid.any { it.date.dayOfMonth >= MONTH_END_FROM }
+        fun late(e: PaidExpense) = monthEnd && e.date.dayOfMonth <= LATE_UNTIL
+        val months = paid.map { YearMonth.from(it.date).minusMonths(if (late(it)) 1 else 0) }
+        if (months.distinct().size != months.size || !hasRun(months) || months.last() < latest.minusMonths(2)) return null
+        val dueDay = if (paid.any(::late)) 31 else paid.takeLast(MIN_MONTHS).maxOf { it.date.dayOfMonth }
+        return MonthlyCandidate(keyword, keyword, paid.last().accountId, dueDay, months.first(), paid.last().amount)
     }
+
+    /** 明細を仕訳ごとに1件にまとめる（日付順） */
+    fun byEntry(lines: List<PaidExpense>): List<PaidExpense> =
+        lines.groupBy { it.entryId }.values.map { l -> l.first().copy(amount = l.sumOf { it.amount }) }
+            .sortedWith(compareBy({ it.date }, { it.entryId }))
 
     private fun hasRun(months: List<YearMonth>) =
         months.windowed(MIN_MONTHS).any { it.last() == it.first().plusMonths(MIN_MONTHS - 1L) }
