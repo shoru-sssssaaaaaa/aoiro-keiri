@@ -18,6 +18,7 @@ import Reports from './pages/Reports'
 import Closing from './pages/Closing'
 import BlueReturn from './pages/BlueReturn'
 import TaxReturn from './pages/TaxReturn'
+import TaxOutlook from './pages/TaxOutlook'
 import Household from './pages/Household'
 import Guide from './pages/Guide'
 import CompanySettings from './pages/CompanySettings'
@@ -52,6 +53,7 @@ const NAV: { to: string; label: string; icon: IconName; group: string; show?: Vi
   { to: '/receipts', label: '証憑', icon: 'receipt', group: '日々の記帳' },
   { to: '/equipment', label: '備品管理', icon: 'tag', group: '日々の記帳' },
   { to: '/reports', label: '集計', icon: 'chart', group: '決算・申告' },
+  { to: '/tax-outlook', label: '税金の見込み', icon: 'sparkle', group: '決算・申告' },
   { to: '/household', label: '家事按分', icon: 'pie', group: '決算・申告' },
   { to: '/closing', label: '決算', icon: 'calc', group: '決算・申告' },
   { to: '/statement', label: '決算書', icon: 'doc', group: '決算・申告' },
@@ -205,6 +207,7 @@ export default function App() {
             <Route path="/reports" element={<Reports />} />
             <Route path="/closing" element={<Closing />} />
             <Route path="/statement" element={<BlueReturn />} />
+            <Route path="/tax-outlook" element={<TaxOutlook />} />
             <Route path="/tax-return" element={<TaxReturn />} />
             <Route path="/household" element={<Household />} />
             <Route path="/guide" element={<Guide />} />

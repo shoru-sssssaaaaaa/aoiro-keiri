@@ -705,6 +705,67 @@ export interface ConsumptionTaxReturn {
   checks: ReturnCheck[]
 }
 
+// ---- 税金の見込みと節税シミュレーター ----
+
+/** 「もし〜したら」。今の帳簿・申告の入力に足す金額 */
+export interface OutlookScenario {
+  sales: number
+  expenses: number
+  donations: number
+  /** iDeCo・小規模企業共済 */
+  mutualAid: number
+  /** 青色申告特別控除の上限を変える。null なら今のまま */
+  blueDeductionMaximum: number | null
+}
+
+export interface OutlookRequest {
+  expectedSales: number
+  expectedExpenses: number
+  scenario: OutlookScenario
+  includeBusinessTax: boolean
+}
+
+export interface TaxOutlook {
+  sales: number
+  expenses: number
+  incomeBeforeBlueDeduction: number
+  incomeTax: IncomeTaxResult
+  residentTax: {
+    totalDeductions: number
+    taxableIncome: number
+    adjustmentCredit: number
+    donationCredit: number
+    incomeLevy: number
+    flatLevy: number
+    total: number
+    hometownLimit: number
+  }
+  businessTax: number
+  consumptionTax: number | null
+  total: number
+}
+
+export type LeverKind = 'SALES' | 'EXPENSES' | 'DONATIONS' | 'MUTUAL_AID' | 'BLUE_DEDUCTION'
+
+export interface TaxOutlookReport {
+  year: number
+  base: TaxOutlook
+  simulated: TaxOutlook
+  /** 条件を1つだけ変えたときの効果。マイナスは減る */
+  effects: { kind: LeverKind; amount: number; taxChange: number; cashChange: number }[]
+  cashChange: number
+  /** 給与だけのときと比べて、事業で増えた税金。給与がなければ null */
+  taxFromBusiness: number | null
+  hometownDonated: number
+  blueDeductionMaximum: number
+  pendingDepreciation: number
+  pendingHousehold: number
+  forecast: { sales: number; expenses: number } | null
+  provisionalFrom: number | null
+  inputsMissing: boolean
+  uncountedRelatives: string[]
+}
+
 /** ファイルを受け取るリクエスト（エラーは JSON） */
 async function download(path: string, init: RequestInit): Promise<{ blob: Blob; filename: string }> {
   const res = await rawFetch(path, init)
@@ -727,6 +788,8 @@ export const api = {
     form.append('file', file, name)
     return cr<ReceiptSuggestion>('/ai/receipt-suggestion', { method: 'POST', body: form })
   },
+  /** 計算するだけで、何も保存しない */
+  taxOutlook: (year: number, request: Partial<OutlookRequest> = {}) => cr<TaxOutlookReport>(`/tax-outlook/${year}`, json('POST', request)),
   accounts: () => cr<Account[]>('/accounts'),
   taxCategories: () => cr<TaxCategory[]>('/tax-categories'),
 

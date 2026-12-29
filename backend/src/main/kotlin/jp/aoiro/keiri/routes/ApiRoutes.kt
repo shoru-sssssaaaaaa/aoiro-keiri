@@ -416,6 +416,11 @@ fun Route.apiRoutes(s: Services) {
         }
     }
 
+    // 税金の見込みと節税シミュレーター。計算するだけで何も保存しない
+    post("/tax-outlook/{year}") {
+        call.respond(call.company.services.taxReturns.outlook(call.intParam("year"), call.receive(), LocalDate.now(ZoneId.of("Asia/Tokyo"))))
+    }
+
     route("/consumption-tax-return/{year}") {
         get { call.respond(call.company.services.taxReturns.consumptionTaxReturn(call.intParam("year"))) }
         put("/inputs") { call.respond(call.company.services.taxReturns.saveConsumptionInputs(call.intParam("year"), call.receive())) }

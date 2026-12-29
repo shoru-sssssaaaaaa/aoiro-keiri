@@ -141,7 +141,7 @@
   },
   "home.webp": {
     "width": 1180,
-    "height": 820
+    "height": 1300
   },
   "reports-pl.webp": {
     "width": 888,
@@ -154,6 +154,14 @@
   "statement.webp": {
     "width": 888,
     "height": 1110
+  },
+  "outlook.webp": {
+    "width": 892,
+    "height": 148
+  },
+  "outlook-simulator.webp": {
+    "width": 888,
+    "height": 715
   },
   "tax-filer.webp": {
     "width": 888,

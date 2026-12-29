@@ -734,3 +734,16 @@ button.entry-pick:hover { background: var(--tint-pink); border-color: var(--pop-
 .entry-pick .amount-col { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .entry-pick-head { margin: 0.9rem 0 0; font-size: 0.85rem; font-weight: 700; color: var(--text-2); }
 .receipt-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
+
+/* ===== 税金の見込み ===== */
+.outlook-total { font-size: 1.9rem; font-weight: 900; font-variant-numeric: tabular-nums; }
+.outlook-answer { margin-top: 1rem; padding: 0.9rem 1rem; border-radius: var(--radius-sm); background: var(--surface-2); border: 2px solid var(--border); transition: opacity 0.15s; }
+.outlook-answer.busy { opacity: 0.55; }
+.outlook-answer > .hint { margin: 0.5rem 0 0; }
+.outlook-answer > .hint:first-child { margin: 0; }
+.outlook-result { display: flex; flex-wrap: wrap; gap: 0.4rem 2rem; margin-bottom: 0.75rem; font-weight: 700; }
+.outlook-result strong { font-size: 1.4rem; font-weight: 900; margin-left: 0.5rem; font-variant-numeric: tabular-nums; }
+.notice button.link { display: inline; padding: 0; font-size: inherit; color: inherit; text-decoration: underline; }
+.outlook-table td:first-child { white-space: normal; }
+.outlook-table td small { display: block; font-size: 0.75rem; color: var(--text-3); }
+@media (max-width: 599px) { .outlook-table { font-size: 0.82rem; } .outlook-table th, .outlook-table td { padding-inline: 0.3rem; } }
