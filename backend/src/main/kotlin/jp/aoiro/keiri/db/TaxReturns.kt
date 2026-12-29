@@ -426,15 +426,17 @@ class TaxReturnRepository(
         request.validate()
         require(year in IncomeTaxCalculator.supportedYears) { "${year}年分の税金の見込みには対応していません" }
         val saved = savedInputs(year)
-        val previous = if (saved == null) savedInputs(year - 1) else null
-        val inputs = saved ?: previous?.let { OutlookCalculator.provisionalInputs(it, year) } ?: IncomeTaxInputs()
+        val lacking = saved == null || OutlookCalculator.lacksProfile(saved)
+        val previous = if (lacking) savedInputs(year - 1)?.takeUnless(OutlookCalculator::lacksProfile) else null
+        val inputs = previous?.let { OutlookCalculator.provisionalInputs(it, saved, year) } ?: saved ?: IncomeTaxInputs()
         val blue = statements.blueReturn(year, inputs.blueDeductionMaximum)
         val rows = yearRows(year)
-        val kinds = rows.map { it.kind }.toSet()
-        // 年末にまとめて作る仕訳がまだなら、先に見込んでおく（家賃を全額経費にしたままだと税金が少なく出る）
+        fun booked(kind: String) = rows.filter { it.kind == kind }.sumOf { it.expenses }
+        // 年末にまとめて作る仕訳がまだの分を、先に見込んでおく（家賃を全額経費にしたままだと税金が少なく出る）。
+        // 仕訳を作ったあとに増えた分も入るよう、仕訳にした額との差で見る
         val privatePortion = household.preview(year).sumOf { it.privatePortion }
-        val pendingDepreciation = if ("DEPRECIATION" in kinds) 0 else fixedAssets.depreciation(year).sumOf { it.result.deductible }
-        val pendingHousehold = if ("HOUSEHOLD" in kinds) 0 else privatePortion
+        val pendingDepreciation = (fixedAssets.depreciation(year).sumOf { it.result.deductible } - booked("DEPRECIATION")).coerceAtLeast(0)
+        val pendingHousehold = (privatePortion + booked("HOUSEHOLD")).coerceAtLeast(0)
         val method = ConsumptionTaxMethod.valueOf(reports.consumptionTaxMethod())
         val taxable = reports.taxableSales(year)
         val books = OutlookBooks(
@@ -455,7 +457,7 @@ class TaxReturnRepository(
             pendingHousehold = pendingHousehold,
             forecast = OutlookCalculator.forecast(year, today, months, privatePortion),
             provisionalFrom = if (previous != null) year - 1 else null,
-            inputsMissing = saved == null && previous == null,
+            inputsMissing = lacking && previous == null,
             uncountedRelatives = family.possibleSpecificRelatives.map { it.name },
         )
     }

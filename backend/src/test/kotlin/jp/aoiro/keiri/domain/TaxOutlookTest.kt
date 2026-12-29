@@ -59,6 +59,17 @@ class TaxOutlookTest {
     }
 
     @Test
+    fun `所得税と住民税で税率の段が違うと、目安まで寄附したときの自己負担は2000円より多いと分かる`() {
+        assertTrue(abs(run(sideBooks, salaried).hometownBurden - 2_000) <= 700)
+        // 住民税の課税所得 360万円（所得税20%の段の割合）、所得税の課税所得 299万円（10%の段）
+        val i = IncomeTaxInputs(socialInsurance = listOf(PremiumItem("国民健康保険", 800_000)))
+        val r = run(books.copy(sales = 5_480_000, expenses = 0), i)
+        assertEquals(3_600_000, r.base.residentTax.taxableIncome)
+        assertEquals(2_990_000, r.base.incomeTax.taxableIncome)
+        assertTrue(r.hometownBurden in 10_000..14_000, "${r.hometownBurden}")
+    }
+
+    @Test
     fun `副業で増えた税金は、給与だけのときとの差`() {
         val r = run(sideBooks, salaried)
         val salaryOnly = run(sideBooks.copy(sales = 0, expenses = 0, taxableSales10 = 0), salaried)
@@ -149,6 +160,9 @@ class TaxOutlookTest {
         val f = OutlookCalculator.forecast(2026, LocalDate.of(2026, 6, 10), months, 0)!!
         // 売上: 平均20万 × 6か月 + 今月の足りない15万。経費: 平均5万 × 6か月（今月はもう超えている）
         assertEquals(OutlookForecast(1_350_000, 300_000), f)
+        // 先の月の分をもう登録していれば、その月には足さない
+        val booked = months + (7..12).associateWith { MonthTotals(0, 50_000) }
+        assertEquals(0, OutlookCalculator.forecast(2026, LocalDate.of(2026, 6, 10), booked, 0)!!.expenses)
         // 経費18万円のうち9万円が私用なら、見込みも半分
         assertEquals(150_000, OutlookCalculator.forecast(2026, LocalDate.of(2026, 6, 10), months, 90_000)!!.expenses)
         assertNull(OutlookCalculator.forecast(2026, LocalDate.of(2027, 1, 5), months, 0))
@@ -157,10 +171,15 @@ class TaxOutlookTest {
 
     @Test
     fun `前の年の入力を仮に使うとき、寄附と予定納税は引き継がない`() {
-        val p = OutlookCalculator.provisionalInputs(inputs.copy(prepaidTax = 10_000, blueDeductionMaximum = 550_000), 2027)
+        val p = OutlookCalculator.provisionalInputs(inputs.copy(prepaidTax = 10_000, blueDeductionMaximum = 550_000), null, 2027)
         assertTrue(p.donations.isEmpty())
         assertEquals(0, p.prepaidTax)
-        assertEquals(650_000, p.blueDeductionMaximum)
+        assertEquals(100_000, p.blueDeductionMaximum)
+        // 寄附だけ先に入れた年は、給与などがまだとみなし、寄附は今年の分を使う
+        val saved = IncomeTaxInputs(donations = listOf(DonationItem("△△市", amount = 30_000)))
+        assertTrue(OutlookCalculator.lacksProfile(saved))
+        assertFalse(OutlookCalculator.lacksProfile(inputs))
+        assertEquals(saved.donations, OutlookCalculator.provisionalInputs(inputs, saved, 2026).donations)
         assertEquals(inputs.socialInsurance, p.socialInsurance)
     }
 

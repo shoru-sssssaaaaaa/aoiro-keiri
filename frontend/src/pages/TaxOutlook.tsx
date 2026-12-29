@@ -56,15 +56,18 @@ function Simulator({ year, onYear }: { year: number; onYear: (y: number) => void
   const busy = answered !== form && !error
   const prepaid = base.incomeTax.withholdingTax + base.incomeTax.prepaidTax
   const donationLeft = Math.max(0, base.residentTax.hometownLimit - data.hometownDonated)
+  // 2,000円とほぼ同じなら細かい端数は出さない
+  const burden = Math.round(data.hometownBurden / 1000) * 1000
+  const burdenText = burden <= 2000 ? '自己負担がほぼ2,000円で済む額' : `ここまでの自己負担は約 ${yen(burden)}`
   const taxChange = simulated.total - base.total
 
   return (
     <>
       {data.inputsMissing && (
-        <div className="notice warn"><Icon name="alert" size={18} /><span>給与・家族・保険料がまだ入っていないので、事業の分だけで計算しています。<Link to="/tax-return">確定申告</Link>の画面で入れると、合わせた税額になります。</span></div>
+        <div className="notice warn"><Icon name="alert" size={18} /><span>給与・家族・保険料がまだ入っていないので、事業の分だけで計算しています。<Link to={`/tax-return?year=${year}`}>確定申告</Link>の画面で入れると、合わせた税額になります。</span></div>
       )}
       {data.provisionalFrom !== null && (
-        <div className="notice info"><Icon name="help" size={18} /><span>{year}年分の給与・家族・保険料がまだないので、{data.provisionalFrom}年分の入力を仮に使っています（寄附は除く）。変わったところがあれば、<Link to="/tax-return">確定申告</Link>の画面で{year}年分を入れてください。</span></div>
+        <div className="notice info"><Icon name="help" size={18} /><span>{year}年分の給与・家族・保険料がまだないので、{data.provisionalFrom}年分の入力を仮に使っています（寄附は除く）。変わったところがあれば、<Link to={`/tax-return?year=${year}`}>確定申告</Link>の画面で{year}年分を入れてください。</span></div>
       )}
       {year < thisYear && (
         <div className="notice info"><Icon name="calendar" size={18} /><span>{year}年はもう終わっているので、これから払う経費や寄附は{year}年分には入りません。これからの節税は <button type="button" className="link" onClick={() => onYear(thisYear)}>{thisYear}年分</button> で試してください。</span></div>
@@ -81,7 +84,7 @@ function Simulator({ year, onYear }: { year: number; onYear: (y: number) => void
         {prepaid > 0 && (
           <div className="kpi"><div className="kpi-label">天引き・前払いした所得税</div><div className="kpi-value">{yen(prepaid)}</div><div className="kpi-sub">確定申告で精算します</div></div>
         )}
-        <div className="kpi"><div className="kpi-label"><Term name="ふるさと納税" />の上限の目安</div><div className="kpi-value">{yen(base.residentTax.hometownLimit)}</div><div className="kpi-sub">{data.hometownDonated > 0 ? `寄附ずみ ${yen(data.hometownDonated)}・残り ${yen(donationLeft)}` : '自己負担がほぼ2,000円で済む額'}</div></div>
+        <div className="kpi"><div className="kpi-label"><Term name="ふるさと納税" />の上限の目安</div><div className="kpi-value">{yen(base.residentTax.hometownLimit)}</div><div className="kpi-sub">{data.hometownDonated > 0 ? `寄附ずみ ${yen(data.hometownDonated)}・残り ${yen(donationLeft)}` : burdenText}</div></div>
       </div>
 
       <div className="card" id="simulator">
@@ -126,11 +129,11 @@ function Simulator({ year, onYear }: { year: number; onYear: (y: number) => void
                   </tbody>
                 </table>
               </div>
-              {data.effects.some((e) => e.kind === 'EXPENSES') && <p className="hint">経費は、使った額より税金が減ることはありません。税金を減らすためだけの買い物は、手元のお金が減ります。</p>}
+              {data.effects.some((e) => e.kind === 'EXPENSES' && e.cashChange < 0) && <p className="hint">減る税金より、使うお金のほうが多くなります。税金を減らすためだけの買い物は、手元のお金が減ります。</p>}
               {data.effects.some((e) => e.kind === 'DONATIONS') && (
                 data.hometownDonated + Number(answered?.donations ?? 0) > simulated.residentTax.hometownLimit
                   ? <p className="hint error">この条件でのふるさと納税の上限の目安（{yen(simulated.residentTax.hometownLimit)}）を超えています。超えた分は、ほとんど自分の負担になります。</p>
-                  : <p className="hint">ふるさと納税は税金の前払いに近く、得になるのは返礼品の分です。</p>
+                  : <p className="hint">{burden > 2000 && '所得税と住民税で税率の段が違うため、自己負担は2,000円より多くなります。'}ふるさと納税は税金の前払いに近く、得になるのは返礼品の分です。</p>
               )}
               {data.effects.some((e) => e.kind === 'MUTUAL_AID') && <p className="hint">掛金は自分の積み立てです。手元からは減りますが、あとで受け取れます（受け取るときに税金がかかることがあります）。</p>}
             </>
@@ -154,7 +157,7 @@ function Simulator({ year, onYear }: { year: number; onYear: (y: number) => void
             </tbody>
           </table>
         </div>
-        {(base.businessTax > 0 || !form.includeBusinessTax) && (
+        {(base.businessTax > 0 || simulated.businessTax > 0 || !form.includeBusinessTax) && (
           <label className="inline" style={{ marginTop: '0.75rem' }}>
             <input type="checkbox" checked={!form.includeBusinessTax} onChange={(e) => set('includeBusinessTax', !e.target.checked)} />
             <span>個人事業税がかからない業種なので、計算に入れない</span>
@@ -201,7 +204,7 @@ function Simulator({ year, onYear }: { year: number; onYear: (y: number) => void
           <li>医療費控除、住宅ローン控除、株や不動産などほかの所得は入っていません。</li>
           <li>個人事業税は税率5%で計算しています。業種によって、かからないことや税率が違うことがあります。</li>
         </ul>
-        <p className="hint">申告する金額は、<Link to="/tax-return">確定申告</Link>の画面で確かめてください。</p>
+        <p className="hint">申告する金額は、<Link to={`/tax-return?year=${year}`}>確定申告</Link>の画面で確かめてください。</p>
       </PageGuide>
     </>
   )

@@ -757,6 +757,8 @@ export interface TaxOutlookReport {
   /** 給与だけのときと比べて、事業で増えた税金。給与がなければ null */
   taxFromBusiness: number | null
   hometownDonated: number
+  /** 上限の目安まで寄附したときの自己負担 */
+  hometownBurden: number
   blueDeductionMaximum: number
   pendingDepreciation: number
   pendingHousehold: number

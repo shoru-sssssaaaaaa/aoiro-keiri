@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   api, ApiError, yen,
   type DonationItem, type IncomeTaxInputs, type IncomeTaxReturn, type PremiumItem, type TaxFiler,
@@ -26,7 +26,8 @@ const str = (n: number) => (n ? String(n) : '')
 /** 確定申告（所得税）: 申告者の情報と控除を入れると、申告書の数字と e-Tax 用ファイルができる */
 export default function TaxReturn() {
   const toast = useToast()
-  const [year, setYear] = useState(() => new Date().getFullYear() - (new Date().getMonth() < 6 ? 1 : 0))
+  const [params] = useSearchParams()
+  const [year, setYear] = useState(() => Number(params.get('year')) || new Date().getFullYear() - (new Date().getMonth() < 6 ? 1 : 0))
   const [tab, setTab] = useState<'income' | 'consumption'>('income')
   const [data, setData] = useState<IncomeTaxReturn>()
   const [error, setError] = useState('')

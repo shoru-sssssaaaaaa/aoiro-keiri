@@ -93,6 +93,8 @@ data class TaxOutlookReport(
     val taxFromBusiness: Long? = null,
     /** 今年すでに寄附したふるさと納税 */
     val hometownDonated: Long,
+    /** ふるさと納税を上限の目安まで寄附したときの自己負担。所得税と住民税で税率の段が違うと2,000円より多くなる */
+    val hometownBurden: Long,
     /** 今の設定の青色申告特別控除の上限 */
     val blueDeductionMaximum: Long,
     val pendingDepreciation: Long = 0,
@@ -139,9 +141,16 @@ object OutlookCalculator {
             cashChange = with(scenario) { sales - expenses - donations - mutualAid } - (simulated.total - base.total),
             taxFromBusiness = withoutBusiness?.let { base.total - it.total },
             hometownDonated = inputs.donations.filter { it.hometown }.sumOf { it.amount },
+            hometownBurden = hometownBurden(base.residentTax.hometownLimit) { hometown ->
+                calculate(books, inputs.copy(donations = inputs.donations.filter { !it.hometown } + hometown), request, none).total
+            },
             blueDeductionMaximum = inputs.blueDeductionMaximum,
         )
     }
+
+    /** 寄附した額 − 実際に減る税金。特例控除の割合は住民税の課税所得で決まるので、目安の式だけでは分からない */
+    private fun hometownBurden(limit: Long, totalTax: (List<DonationItem>) -> Long): Long =
+        if (limit <= 0) 0 else limit - (totalTax(emptyList()) - totalTax(listOf(DonationItem("上限の目安", amount = limit))))
 
     private fun calculate(books: OutlookBooks, inputs: IncomeTaxInputs, request: OutlookRequest, s: OutlookScenario): TaxOutlook {
         val addedSales = request.expectedSales + s.sales
@@ -178,19 +187,26 @@ object OutlookCalculator {
         else -> ConsumptionTaxMethod.SPECIAL_20
     }
 
-    /** 今年の給与や控除をまだ入れていないとき、前の年の入力から仮の数字を作る。寄附と予定納税は年ごとに変わるので引き継がない */
-    fun provisionalInputs(previous: IncomeTaxInputs, year: Int): IncomeTaxInputs = previous.copy(
-        donations = emptyList(),
-        prepaidTax = 0,
-        blueDeductionMaximum = when (previous.blueDeductionMaximum) {
-            550_000L -> if (year >= BlueDeduction.FIRST_YEAR_OF_750K) 650_000 else 550_000
-            else -> previous.blueDeductionMaximum
-        },
+    /** 給与・家族・保険料のどれも入っていない（寄附や予定納税だけ先に入れた年も含む） */
+    fun lacksProfile(i: IncomeTaxInputs): Boolean = i.salaries.isEmpty() && i.spouse == null && i.dependents.isEmpty() &&
+        i.socialInsurance.isEmpty() && i.smallBusinessMutualAid.isEmpty() &&
+        i.lifeInsurance == LifeInsurancePremiums() && i.earthquakeInsurance == EarthquakePremiums()
+
+    /**
+     * 今年の給与・家族・保険料をまだ入れていないとき、前の年の入力から仮の数字を作る。
+     * 寄附と予定納税は年ごとに変わるので、今年の入力（なければ0）を使う。
+     */
+    fun provisionalInputs(previous: IncomeTaxInputs, saved: IncomeTaxInputs?, year: Int): IncomeTaxInputs = previous.copy(
+        donations = saved?.donations.orEmpty(),
+        prepaidTax = saved?.prepaidTax ?: 0,
+        // 紙で出す人の55万円は、2027年分から10万円になる
+        blueDeductionMaximum = saved?.blueDeductionMaximum ?: previous.blueDeductionMaximum
+            .let { if (it == 550_000L && year >= BlueDeduction.FIRST_YEAR_OF_750K) 100_000 else it },
     )
 
     /**
      * 年末までに増える売上・経費の目安。取引のある最初の月から先月までの平均を、残りの月に当てはめる。
-     * 今月は、平均に足りない分だけ増えるとみなす。今年でない、または終わった月の記録がなければ null。
+     * 今月からの各月は、もう記帳した額が平均に足りない分だけ増えるとみなす（先の月の分を先に登録していても二重にしない）。今年でない、または終わった月の記録がなければ null。
      * @param privatePortion 今の帳簿の経費のうち、家事按分で経費から外れる額（同じ割合で目安からも除く）
      */
     fun forecast(year: Int, today: LocalDate, months: Map<Int, MonthTotals>, privatePortion: Long): OutlookForecast? {
@@ -202,8 +218,7 @@ object OutlookCalculator {
         val count = now - first
         fun rest(pick: (MonthTotals) -> Long): Long {
             val average = past.sumOf(pick) / count
-            val thisMonth = months[now]?.let(pick) ?: 0
-            return (average * (12 - now) + (average - thisMonth).coerceAtLeast(0)).coerceAtLeast(0)
+            return (now..12).sumOf { m -> (average - (months[m]?.let(pick) ?: 0)).coerceAtLeast(0) }
         }
         val grossExpenses = months.values.sumOf { it.expenses }
         val restExpenses = rest { it.expenses }

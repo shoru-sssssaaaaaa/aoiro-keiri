@@ -405,9 +405,20 @@ class ApiIntegrationTest {
         assertEquals(300_000, after.getValue("base").long("expenses"))
         assertEquals(r.getValue("base").long("total"), after.getValue("base").long("total"))
 
-        // 仮の数字は保存されない。今年の分を保存したら、そちらを使う
+        // 仕訳を作ったあとに増えた家賃の私用分も見込む
+        send(HttpMethod.Post, "/api/companies/1/journal-entries",
+            """{"entryDate":"2026-12-05","lines":[{"side":"D","accountId":$rent,"amount":100000,"taxCode":"NONTAX"},{"side":"C","accountId":$bank,"amount":100000}]}""", HttpStatusCode.Created)
+        val late = send(HttpMethod.Post, path, "{}", HttpStatusCode.OK)!!.obj
+        assertEquals(70_000, late.long("pendingHousehold"))
+        assertEquals(330_000, late.getValue("base").long("expenses"))
+
+        // 仮の数字は保存されない。寄附だけ入れた年はまだ仮のまま、給与などを入れたらそちらを使う
         assertEquals(0, get("/api/companies/1/income-tax/2026").obj.getValue("inputs").obj.getValue("salaries").jsonArray.size)
-        send(HttpMethod.Put, "/api/companies/1/income-tax/2026/inputs", "{}", HttpStatusCode.OK)
+        send(HttpMethod.Put, "/api/companies/1/income-tax/2026/inputs", """{"donations":[{"name":"△△市","amount":30000}]}""", HttpStatusCode.OK)
+        val donated = send(HttpMethod.Post, path, "{}", HttpStatusCode.OK)!!.obj
+        assertEquals(2025, donated.long("provisionalFrom"))
+        assertEquals(30_000, donated.long("hometownDonated"))
+        send(HttpMethod.Put, "/api/companies/1/income-tax/2026/inputs", """{"socialInsurance":[{"kind":"国民年金","amount":210000}]}""", HttpStatusCode.OK)
         val own = send(HttpMethod.Post, path, "{}", HttpStatusCode.OK)!!.obj
         assertEquals(JsonNull, own.getValue("provisionalFrom"))
         assertEquals(0, own.getValue("base").obj.getValue("incomeTax").long("salaryRevenue"))
