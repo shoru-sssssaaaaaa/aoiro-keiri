@@ -373,6 +373,60 @@ class ApiIntegrationTest {
         register("2026-03-31", "2026-04-01", 300_000, HttpStatusCode.BadRequest)
     }
 
+    /** 税金の見込み: まだ作っていない家事按分を見込み、前の年の入力を仮に使い、何も保存しない */
+    @Test
+    fun taxOutlook() = app {
+        val accounts = get("/api/companies/1/accounts").jsonArray.associate { it.obj.getValue("code").jsonPrimitive.content to it.obj.getValue("id").jsonPrimitive.int }
+        val bank = accounts.getValue("102")
+        val rent = accounts.getValue("516")
+        send(HttpMethod.Post, "/api/companies/1/journal-entries",
+            """{"entryDate":"2026-05-31","lines":[{"side":"D","accountId":$bank,"amount":3000000},{"side":"C","accountId":${accounts.getValue("401")},"amount":3000000,"taxCode":"SALES10"}]}""", HttpStatusCode.Created)
+        send(HttpMethod.Post, "/api/companies/1/journal-entries",
+            """{"entryDate":"2026-05-31","lines":[{"side":"D","accountId":$rent,"amount":1000000,"taxCode":"NONTAX"},{"side":"C","accountId":$bank,"amount":1000000}]}""", HttpStatusCode.Created)
+        send(HttpMethod.Post, "/api/companies/1/household/rules", """{"name":"家賃","accountId":$rent,"businessRatio":30,"basis":"OTHER"}""", HttpStatusCode.Created)
+        send(HttpMethod.Put, "/api/companies/1/income-tax/2025/inputs",
+            """{"salaries":[{"payer":"株式会社ほんぎょう","revenue":8000000,"withheld":500000,"socialInsurance":1100000}],"donations":[{"name":"〇〇市","amount":50000}]}""", HttpStatusCode.OK)
+
+        val path = "/api/companies/1/tax-outlook/2026"
+        val r = send(HttpMethod.Post, path, """{"scenario":{"expenses":100000,"donations":30000}}""", HttpStatusCode.OK)!!.obj
+        assertEquals(700_000, r.long("pendingHousehold"))
+        assertEquals(300_000, r.getValue("base").long("expenses"))
+        assertEquals(400_000, r.getValue("simulated").long("expenses"))
+        assertEquals(2025, r.long("provisionalFrom"))
+        assertEquals(0, r.long("hometownDonated"))
+        assertEquals(8_000_000, r.getValue("base").obj.getValue("incomeTax").long("salaryRevenue"))
+        assertEquals(2, r.getValue("effects").jsonArray.size)
+        assertTrue(r.long("taxFromBusiness") > 0)
+
+        // 按分の仕訳を作っても、見込みの経費は同じ
+        send(HttpMethod.Post, "/api/companies/1/closing/2026/household", "", HttpStatusCode.Created)
+        val after = send(HttpMethod.Post, path, "{}", HttpStatusCode.OK)!!.obj
+        assertEquals(0, after.long("pendingHousehold"))
+        assertEquals(300_000, after.getValue("base").long("expenses"))
+        assertEquals(r.getValue("base").long("total"), after.getValue("base").long("total"))
+
+        // 仕訳を作ったあとに増えた家賃の私用分も見込む
+        send(HttpMethod.Post, "/api/companies/1/journal-entries",
+            """{"entryDate":"2026-12-05","lines":[{"side":"D","accountId":$rent,"amount":100000,"taxCode":"NONTAX"},{"side":"C","accountId":$bank,"amount":100000}]}""", HttpStatusCode.Created)
+        val late = send(HttpMethod.Post, path, "{}", HttpStatusCode.OK)!!.obj
+        assertEquals(70_000, late.long("pendingHousehold"))
+        assertEquals(330_000, late.getValue("base").long("expenses"))
+
+        // 仮の数字は保存されない。寄附だけ入れた年はまだ仮のまま、給与などを入れたらそちらを使う
+        assertEquals(0, get("/api/companies/1/income-tax/2026").obj.getValue("inputs").obj.getValue("salaries").jsonArray.size)
+        send(HttpMethod.Put, "/api/companies/1/income-tax/2026/inputs", """{"donations":[{"name":"△△市","amount":30000}]}""", HttpStatusCode.OK)
+        val donated = send(HttpMethod.Post, path, "{}", HttpStatusCode.OK)!!.obj
+        assertEquals(2025, donated.long("provisionalFrom"))
+        assertEquals(30_000, donated.long("hometownDonated"))
+        send(HttpMethod.Put, "/api/companies/1/income-tax/2026/inputs", """{"socialInsurance":[{"kind":"国民年金","amount":210000}]}""", HttpStatusCode.OK)
+        val own = send(HttpMethod.Post, path, "{}", HttpStatusCode.OK)!!.obj
+        assertEquals(JsonNull, own.getValue("provisionalFrom"))
+        assertEquals(0, own.getValue("base").obj.getValue("incomeTax").long("salaryRevenue"))
+
+        send(HttpMethod.Post, path, """{"scenario":{"expenses":-1}}""", HttpStatusCode.BadRequest)
+        send(HttpMethod.Post, "/api/companies/1/tax-outlook/2024", "{}", HttpStatusCode.BadRequest)
+    }
+
     /** 源泉徴収のある売上から確定申告（所得税）を計算し、e-Tax 用ファイルを書き出す */
     @Test
     fun incomeTaxReturnAndXtx() = app {

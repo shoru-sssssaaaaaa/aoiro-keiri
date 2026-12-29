@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, today, yen, type Account, type ConsumptionTaxResult, type JournalEntry, type MonthlyPayment } from '../api'
+import { api, today, yen, type Account, type ConsumptionTaxResult, type JournalEntry, type MonthlyPayment, type TaxOutlookReport } from '../api'
 import Icon from '../components/Icon'
 import MonthlyChart from '../components/MonthlyChart'
 import EmptyState from '../components/EmptyState'
@@ -28,6 +28,7 @@ export default function Home() {
   const [ruleCount, setRuleCount] = useState(0)
   const [inboxCount, setInboxCount] = useState(0)
   const [monthly, setMonthly] = useState<MonthlyPayment[]>([])
+  const [outlook, setOutlook] = useState<TaxOutlookReport>()
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -42,7 +43,8 @@ export default function Home() {
         setRuleCount(h.length)
       })
       .catch((err) => !cancelled && setError(err.message))
-    // 受信箱と毎月の支払いは読めなくてもホームは出す
+    // 受信箱・毎月の支払い・税金の見込みは読めなくてもホームは出す
+    api.taxOutlook(year).then((o) => !cancelled && setOutlook(o), () => undefined)
     api.inbox().then((l) => !cancelled && setInboxCount(l.length), () => undefined)
     // 1〜3月は前の年の申告と今年の記帳が重なるので、両方の年を調べる
     const thisYear = Number(today().slice(0, 4))
@@ -150,6 +152,14 @@ export default function Home() {
         </div>
 
         <div>
+          {outlook && (
+            <div className="card outlook-card">
+              <div className="card-head"><h2>税金の見込み</h2><Icon name="sparkle" /></div>
+              <div className="outlook-total">{yen(outlook.base.total)}</div>
+              <p className="hint">{outlook.base.incomeTax.salaryRevenue > 0 ? '給与と事業を合わせた' : '事業の'}1年分の税金です（所得税・住民税{outlook.base.businessTax > 0 && '・個人事業税'}{outlook.base.consumptionTax !== null && '・消費税'}）。{outlook.inputsMissing && '給与や控除をまだ入れていないので、実際とは違います。'}</p>
+              <Link className="button secondary block" to={`/tax-outlook?year=${year}`}><Icon name="calc" size={18} />内訳を見る・節税を試す</Link>
+            </div>
+          )}
           <div className="card">
             <div className="card-head"><h2>やること</h2></div>
             <ul className="todo">

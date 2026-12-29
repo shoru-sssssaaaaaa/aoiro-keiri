@@ -103,6 +103,25 @@ class IncomeTaxCalculatorTest {
     }
 
     @Test
+    fun `23歳未満の扶養親族がいると一般の生命保険料控除は令和8・9年分だけ最高6万円`() {
+        val c = IncomeTaxCalculator
+        assertEquals(30_000, c.lifeInsuranceDeduction(LifeInsurancePremiums(newGeneral = 30_000), childRaise = true))
+        assertEquals(45_000, c.lifeInsuranceDeduction(LifeInsurancePremiums(newGeneral = 60_000), childRaise = true))
+        assertEquals(60_000, c.lifeInsuranceDeduction(LifeInsurancePremiums(newGeneral = 150_000, oldGeneral = 200_000), childRaise = true))
+        // 旧契約だけなら上乗せはない。全体の上限は12万円のまま
+        assertEquals(50_000, c.lifeInsuranceDeduction(LifeInsurancePremiums(oldGeneral = 200_000), childRaise = true))
+        assertEquals(120_000, c.lifeInsuranceDeduction(LifeInsurancePremiums(newGeneral = 150_000, newPension = 100_000, careMedical = 100_000), childRaise = true))
+
+        fun life(year: Int, birthDate: String) = c.calculate(
+            year, 5_000_000, 5_000_000, 0,
+            IncomeTaxInputs(lifeInsurance = LifeInsurancePremiums(newGeneral = 150_000), dependents = listOf(Dependent("子", "子", birthDate))),
+        ).lifeInsuranceDeduction
+        assertEquals(60_000, life(2026, "2015-05-01"))
+        assertEquals(40_000, life(2025, "2015-05-01"))
+        assertEquals(40_000, life(2026, "2003-05-01"))
+    }
+
+    @Test
     fun `地震保険料控除と寄附金控除`() {
         assertEquals(50_000, IncomeTaxCalculator.earthquakeDeduction(EarthquakePremiums(earthquake = 80_000)))
         assertEquals(12_500, IncomeTaxCalculator.earthquakeDeduction(EarthquakePremiums(oldLongTerm = 15_000)))

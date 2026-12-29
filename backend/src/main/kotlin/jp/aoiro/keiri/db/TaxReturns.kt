@@ -250,11 +250,13 @@ class TaxReturnRepository(
         return f
     }
 
-    fun inputs(year: Int): IncomeTaxInputs = db.read {
+    fun inputs(year: Int): IncomeTaxInputs = savedInputs(year) ?: IncomeTaxInputs()
+
+    private fun savedInputs(year: Int): IncomeTaxInputs? = db.read {
         query("select data::text from income_tax_inputs where company_id = ? and year = ?", companyId, year) {
             json.decodeFromString(IncomeTaxInputs.serializer(), it.getString(1))
         }.singleOrNull()
-    } ?: IncomeTaxInputs()
+    }
 
     fun saveInputs(year: Int, inputs: IncomeTaxInputs): IncomeTaxInputs {
         require(year in IncomeTaxCalculator.supportedYears) { "${year}年分には対応していません" }
@@ -415,6 +417,65 @@ class TaxReturnRepository(
         if (inputs.donations.any { it.amount > 0 }) {
             add(ReturnCheck(CheckLevel.INFO, "手入力の寄附と証明書の寄附を合計しています", "同じ寄附を二重に入れていないか確かめてください", "#donations"))
         }
+    }
+
+    // ---- 税金の見込みと節税シミュレーター ----
+
+    /** 今の帳簿から、所得税・住民税・個人事業税・消費税の見込みと、もしもの条件で変わる額を計算する（保存はしない） */
+    fun outlook(year: Int, request: OutlookRequest, today: LocalDate): TaxOutlookReport {
+        request.validate()
+        require(year in IncomeTaxCalculator.supportedYears) { "${year}年分の税金の見込みには対応していません" }
+        val saved = savedInputs(year)
+        val lacking = saved == null || OutlookCalculator.lacksProfile(saved)
+        val previous = if (lacking) savedInputs(year - 1)?.takeUnless(OutlookCalculator::lacksProfile) else null
+        val inputs = previous?.let { OutlookCalculator.provisionalInputs(it, saved, year) } ?: saved ?: IncomeTaxInputs()
+        val blue = statements.blueReturn(year, inputs.blueDeductionMaximum)
+        val rows = yearRows(year)
+        fun booked(kind: String) = rows.filter { it.kind == kind }.sumOf { it.expenses }
+        // 年末にまとめて作る仕訳がまだの分を、先に見込んでおく（家賃を全額経費にしたままだと税金が少なく出る）。
+        // 仕訳を作ったあとに増えた分も入るよう、仕訳にした額との差で見る
+        val privatePortion = household.preview(year).sumOf { it.privatePortion }
+        val pendingDepreciation = (fixedAssets.depreciation(year).sumOf { it.result.deductible } - booked("DEPRECIATION")).coerceAtLeast(0)
+        val pendingHousehold = (privatePortion + booked("HOUSEHOLD")).coerceAtLeast(0)
+        val method = ConsumptionTaxMethod.valueOf(reports.consumptionTaxMethod())
+        val taxable = reports.taxableSales(year)
+        val books = OutlookBooks(
+            year = year,
+            sales = blue.sales + blue.miscIncome,
+            expenses = blue.purchases + blue.totalExpenses + pendingDepreciation - pendingHousehold,
+            withheld = withholding(year).sumOf { it.withheld },
+            taxableSales10 = taxable["SALES10"] ?: 0,
+            taxableSales8 = taxable["SALES8"] ?: 0,
+            consumptionTaxMethod = OutlookCalculator.consumptionTaxMethod(method, year, consumptionInputs(year).basePeriodSales),
+        )
+        val allInputs = inputs.copy(donations = inputs.donations + certificateDonations(certificates(year)))
+        val months = rows.filter { it.kind !in setOf("OPENING", "HOUSEHOLD", "DEPRECIATION") }
+            .groupBy { it.month }.mapValues { (_, r) -> MonthTotals(r.sumOf { it.sales }, r.sumOf { it.expenses }) }
+        val family = FamilyDeductions(year, inputs.spouse, inputs.dependents)
+        return OutlookCalculator.report(books, allInputs, request).copy(
+            pendingDepreciation = pendingDepreciation,
+            pendingHousehold = pendingHousehold,
+            forecast = OutlookCalculator.forecast(year, today, months, privatePortion),
+            provisionalFrom = if (previous != null) year - 1 else null,
+            inputsMissing = lacking && previous == null,
+            uncountedRelatives = family.possibleSpecificRelatives.map { it.name },
+        )
+    }
+
+    private data class MonthRow(val month: Int, val kind: String, val sales: Long, val expenses: Long)
+
+    private fun yearRows(year: Int): List<MonthRow> = db.read {
+        query(
+            """select extract(month from e.entry_date)::int, e.kind,
+                      coalesce(sum(case when a.category = 'REVENUE' then case when l.side = 'C' then l.amount else -l.amount end end), 0),
+                      coalesce(sum(case when a.category = 'EXPENSE' then case when l.side = 'D' then l.amount else -l.amount end end), 0)
+               from journal_entries e
+               join journal_lines l on l.entry_id = e.id
+               join accounts a on a.id = l.account_id
+               where e.company_id = ? and e.deleted_at is null and e.entry_date between ? and ?
+               group by 1, 2""",
+            companyId, Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
+        ) { MonthRow(it.getInt(1), it.getString(2), it.getLong(3), it.getLong(4)) }
     }
 
     // ---- 消費税 ----

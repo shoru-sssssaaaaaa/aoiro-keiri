@@ -262,7 +262,7 @@ object IncomeTaxCalculator {
 
         val social = inputs.salaries.sumOf { it.socialInsurance } + inputs.socialInsurance.sumOf { it.amount }
         val smallBiz = inputs.smallBusinessMutualAid.sumOf { it.amount }
-        val life = lifeInsuranceDeduction(inputs.lifeInsurance)
+        val life = lifeInsuranceDeduction(inputs.lifeInsurance, childRaise = year in 2026..2027 && family.hasDependentUnder23)
         val quake = earthquakeDeduction(inputs.earthquakeInsurance)
         val basic = basicDeduction(year, totalIncome)
         val disability = family.disabilityDeduction()
@@ -390,8 +390,11 @@ object IncomeTaxCalculator {
         }
     }
 
-    /** 生命保険料控除（新制度・旧制度。1円未満の端数は切上げ） */
-    fun lifeInsuranceDeduction(p: LifeInsurancePremiums): Long {
+    /**
+     * 生命保険料控除（新制度・旧制度。1円未満の端数は切上げ）。国税庁 No.1140。
+     * @param childRaise 23歳未満の扶養親族がいる人の上乗せ（令和8・9年分）。一般の新契約が最高6万円になる
+     */
+    fun lifeInsuranceDeduction(p: LifeInsurancePremiums, childRaise: Boolean = false): Long {
         fun category(new: Long, old: Long): Long {
             val n = newSystem(new)
             val o = oldSystem(old)
@@ -401,7 +404,9 @@ object IncomeTaxCalculator {
                 else -> n
             }
         }
-        val total = category(p.newGeneral, p.oldGeneral) + category(p.newPension, p.oldPension) + newSystem(p.careMedical)
+        val general = if (childRaise && p.newGeneral > 0) minOf(newSystemWithChild(p.newGeneral) + oldSystem(p.oldGeneral), 60_000)
+        else category(p.newGeneral, p.oldGeneral)
+        val total = general + category(p.newPension, p.oldPension) + newSystem(p.careMedical)
         return minOf(total, 120_000)
     }
 
@@ -411,6 +416,13 @@ object IncomeTaxCalculator {
         x <= 40_000 -> ceilDiv(x, 2) + 10_000
         x <= 80_000 -> ceilDiv(x, 4) + 20_000
         else -> 40_000
+    }
+
+    private fun newSystemWithChild(x: Long): Long = when {
+        x <= 30_000 -> x
+        x <= 60_000 -> ceilDiv(x, 2) + 15_000
+        x <= 120_000 -> ceilDiv(x, 4) + 30_000
+        else -> 60_000
     }
 
     private fun oldSystem(x: Long): Long = when {
@@ -509,6 +521,9 @@ class FamilyDeductions(private val year: Int, private val spouse: SpouseInfo?, d
     val incomeAdjustmentEligible: Boolean =
         qualifiedDependents.any { age(it.birthDate) < 23 || it.disability == Disability.SPECIAL } ||
             (spouseIsDependent && spouse?.disability == Disability.SPECIAL)
+
+    /** 23歳未満の扶養親族がいるか（生命保険料控除の上乗せの条件） */
+    val hasDependentUnder23: Boolean = qualifiedDependents.any { age(it.birthDate) < 23 }
 
     /** 特定親族特別控除の対象かもしれない（19〜22歳で所得が上限を超え123万円以下）。このアプリでは計算しない */
     val possibleSpecificRelatives: List<Dependent> = dependents.filter { it.income > incomeLimit && it.income <= 1_230_000 && age(it.birthDate) in 19..22 }

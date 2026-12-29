@@ -517,7 +517,11 @@ await open(page, '/receipts')
 await open(page, '/')
 {
   await page.locator('.todo li').first().waitFor()
+  await page.locator('.outlook-card').waitFor()
+  // やることと申告の期限まで1枚に入るよう、この画面だけ縦に長く撮る
+  await page.setViewportSize({ width: 1180, height: 1300 })
   await shot(page, 'home', { marks: [page.locator('.side-nav'), page.getByRole('link', { name: '使い方マニュアル' }).last(), page.locator('.kpis'), card(page, 'やること'), card(page, '申告の期限')] })
+  await page.setViewportSize({ width: 1180, height: 820 })
 }
 await open(page, '/reports')
 {
@@ -531,6 +535,16 @@ await open(page, '/statement')
 await shot(page, 'statement', { marks: [page.locator('.toolbar select').first(), page.locator('.toolbar select').nth(1), button(page, '印刷・PDF保存'), page.locator('.card.page').first().locator('tr.total').last()], clip: [page.locator('.page-head'), page.locator('.card.page').first()] })
 
 // ---- 確定申告 ----
+await open(page, '/tax-outlook')
+{
+  await shot(page, 'outlook', { marks: [page.locator('#outlook-kpis .kpi').first(), page.locator('#outlook-kpis .kpi').last()], clip: page.locator('#outlook-kpis'), pad: 14 })
+  const sim = page.locator('#simulator')
+  await amountField(sim, '経費をあと').fill('100000')
+  await amountField(sim, 'ふるさと納税').fill('20000')
+  await sim.locator('.outlook-answer:not(.busy) tbody tr').nth(1).waitFor()
+  await shot(page, 'outlook-simulator', { marks: [amountBox(sim, '経費をあと').locator('.amount-input'), amountBox(sim, 'ふるさと納税').locator('.amount-input'), onRight(sim.locator('.outlook-result'))], clip: sim })
+}
+
 await open(page, '/tax-return')
 {
   const filer = page.locator('#filer')
