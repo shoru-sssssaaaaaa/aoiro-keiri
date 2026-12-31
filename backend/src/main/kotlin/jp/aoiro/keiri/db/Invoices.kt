@@ -206,9 +206,10 @@ class InvoiceRepository(
                 if (issuer.name.isEmpty()) throw IllegalArgumentException("「会社とメンバー」の「請求書の発行元」を設定してください（正式名称が必要です）")
                 if (locked.input.issuer != issuer) {
                     update(
-                        // 発行元を入れるだけなので、送ってよいという答えは引き継ぐ
+                        // 発行元を入れるだけなので、送ってよいという答えと、送った記録は引き継ぐ
                         """update invoices set data = ?::jsonb, version = version + 1, updated_at = now(),
-                           send_approved_version = case when send_approved_version = version then version + 1 end
+                           send_approved_version = case when send_approved_version = version then version + 1 end,
+                           sent_version = case when sent_version = version then version + 1 end
                            where id = ? and company_id = ?""",
                         json.encodeToString(InvoiceInput.serializer(), locked.input.copy(issuer = issuer)), id, companyId,
                     )

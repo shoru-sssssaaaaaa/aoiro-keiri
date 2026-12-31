@@ -1309,6 +1309,20 @@ class ApiIntegrationTest {
             send(HttpMethod.Put, "$base/invoices/$inv/sent", """{"version":${version()},"value":false}""", HttpStatusCode.OK)
             assertEquals(false, flag("sent"))
 
+            // 送ったと記録した後に PDF を作っても、もう一度聞かない
+            http = admin
+            val inv2 = send(HttpMethod.Post, "$base/invoices", body(1000).replace("\"1\"", "\"2\""), HttpStatusCode.Created)!!.obj
+            send(HttpMethod.Put, "$base/invoice-issuer", """{"name":"新しい名前"}""", HttpStatusCode.OK)
+            send(HttpMethod.Put, "$base/invoices/${inv2.long("id")}/sent", """{"version":${inv2.long("version")}}""", HttpStatusCode.OK)
+            assertEquals(true, send(HttpMethod.Post, "$base/invoices/${inv2.long("id")}/issue", "", HttpStatusCode.OK)!!.obj.getValue("sent").jsonPrimitive.boolean)
+            // 知らせる前の用事を済ませて取り消したら、担当の人の一覧にも戻る
+            val far = get("$base/errands").jsonArray.first { it.obj.getValue("title").jsonPrimitive.content == "先の用事" }.long("id")
+            send(HttpMethod.Post, "$base/errands/$far/settle", "", HttpStatusCode.OK)
+            assertEquals(false, get("$base/errands").jsonArray.any { it.long("id") == far })
+            send(HttpMethod.Post, "$base/errands/$far/unsettle", "", HttpStatusCode.OK)
+            assertEquals(true, get("$base/errands").jsonArray.any { it.long("id") == far })
+            http = staff
+
             // 面倒を減らす: OK がいる方法は、返事が来るまで切り替え終わりにできない
             val chore = send(HttpMethod.Post, "$base/chores", """{"body":"x"}""", HttpStatusCode.Created)!!.long("id")
             suspend fun current() = get("$base/chores").jsonArray.single().obj

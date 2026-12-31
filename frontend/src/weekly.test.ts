@@ -76,11 +76,11 @@ describe('期限', () => {
 })
 
 describe('会社管理者に聞くこと', () => {
-  const i = (patch: Partial<Invoice>) => ({ ...inv(1, '2026-12'), entry: null, sendApproved: false, sent: false, ...patch }) as Invoice
-  const entry = (deleted: boolean) => ({ id: 1, deleted }) as Invoice['entry']
-  it('答えも送付も記帳もない請求書だけ聞く', () => {
-    const list = [i({ id: 1 }), i({ id: 2, sendApproved: true }), i({ id: 3, sent: true }), i({ id: 4, entry: entry(false) }), i({ id: 5, entry: entry(true) })]
-    expect(invoicesToAnswer(list).map((x) => x.id)).toEqual([1, 5])
+  const i = (patch: Partial<Invoice>) => ({ ...inv(1, '2026-12'), entry: null, paidEntry: null, sendApproved: false, sent: false, ...patch }) as Invoice
+  const entry = (deleted: boolean, receivable = 0) => ({ id: 1, deleted, receivable }) as Invoice['entry']
+  it('答えも送付も入金もない請求書だけ聞く（記帳しただけなら聞く）', () => {
+    const list = [i({ id: 1 }), i({ id: 2, sendApproved: true }), i({ id: 3, sent: true }), i({ id: 4, entry: entry(false) }), i({ id: 5, entry: entry(true) }), i({ id: 6, entry: entry(false, 1000) }), i({ id: 7, entry: entry(false, 1000), paidEntry: entry(false) })]
+    expect(invoicesToAnswer(list).map((x) => x.id)).toEqual([1, 5, 6])
     expect(invoicesToSend(list).map((x) => x.id)).toEqual([2])
   })
   it('OK がいる方法を選んで、まだ答えのないものだけ聞く', () => {

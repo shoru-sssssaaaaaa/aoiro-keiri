@@ -86,13 +86,14 @@ export function splitDeadlines(errands: Errand[], today: string, within = 30): {
   }
 }
 
-const booked = (i: Invoice) => !!i.entry && !i.entry.deleted
+/** 入金があったなら、もう送ってある。売上に記帳しただけでは、送ったかどうか分からない */
+const paid = (i: Invoice) => (!!i.paidEntry && !i.paidEntry.deleted) || (!!i.entry && !i.entry.deleted && i.entry.receivable === 0)
 
-/** 会社管理者に「送ってよいですか」と聞く請求書。売上に記帳してあれば、もう送ったとみなす */
-export const invoicesToAnswer = (invoices: Invoice[]) => invoices.filter((i) => !i.sendApproved && !i.sent && !booked(i))
+/** 会社管理者に「送ってよいですか」と聞く請求書。入金があれば、もう送ったとみなす */
+export const invoicesToAnswer = (invoices: Invoice[]) => invoices.filter((i) => !i.sendApproved && !i.sent && !paid(i))
 
 /** 送ってよいと言われて、まだ送っていない請求書 */
-export const invoicesToSend = (invoices: Invoice[]) => invoices.filter((i) => i.sendApproved && !i.sent && !booked(i))
+export const invoicesToSend = (invoices: Invoice[]) => invoices.filter((i) => i.sendApproved && !i.sent && !paid(i))
 
 /** 選んだ減らし方 */
 export const chosenProposal = (c: Chore): ChoreProposal | undefined => (c.chosen === null ? undefined : c.proposals?.[c.chosen])

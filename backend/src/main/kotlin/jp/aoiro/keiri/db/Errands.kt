@@ -56,7 +56,8 @@ class ErrandRepository(private val db: Database, private val companyId: Int) {
     fun settle(id: Long, settled: Boolean): Errand = db.tx {
         require(lock(id).kind == "DEADLINE") { "期限のある用事だけです" }
         if (settled) update("update errands set settled_at = now(), done_at = coalesce(done_at, now()) where id = ?", id)
-        else update("update errands set settled_at = null where id = ?", id)
+        // 知らせる前に済ませたものは、知らせる前に戻す（済ませたときに done_at も同じ時刻で入れている）
+        else update("update errands set done_at = case when done_at = settled_at then null else done_at end, settled_at = null where id = ?", id)
         load(id)
     }
 
