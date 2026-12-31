@@ -1146,21 +1146,23 @@ class ApiIntegrationTest {
     fun nextMonthInvoiceDraft() = app {
         val base = "/api/companies/1/invoices"
         fun body(no: String) = """{"invoice":{"invoiceNo":"$no","issueDate":"2026-11-30","clientName":"テスト株式会社","items":[{"name":"開発業務","amount":1000}]}}"""
-        suspend fun handled(id: Long) = get("$base/$id").obj.getValue("nextHandled").jsonPrimitive.boolean
+        suspend fun nextCreated(id: Long) = get("$base/$id").obj.getValue("nextCreated").jsonPrimitive.boolean
         val id = send(HttpMethod.Post, base, body("0001"), HttpStatusCode.Created)!!.long("id")
-        assertEquals(false, handled(id))
+        assertEquals(false, nextCreated(id))
         // 番号の重なりなどで作れなかったときは、作ったことにしない
         send(HttpMethod.Post, "$base/$id/next", body("0001"), HttpStatusCode.Conflict)
-        assertEquals(false, handled(id))
+        assertEquals(false, nextCreated(id))
         val next = send(HttpMethod.Post, "$base/$id/next", body("0002"), HttpStatusCode.Created)!!.long("id")
-        assertEquals(true, handled(id))
+        assertEquals(true, nextCreated(id))
         send(HttpMethod.Post, "$base/$id/next", body("0003"), HttpStatusCode.Conflict)
         // 下書きを消したら、もう一度作れる
         assertEquals(HttpStatusCode.NoContent, http.delete("$base/$next").status)
-        assertEquals(false, handled(id))
-        send(HttpMethod.Put, "$base/$id/next-skip", """{"skipped":true}""", HttpStatusCode.OK)
-        send(HttpMethod.Post, "$base/$id/next", body("0004"), HttpStatusCode.Conflict)
-        send(HttpMethod.Put, "$base/$id/next-skip", """{"skipped":false}""", HttpStatusCode.OK)
-        assertEquals(false, handled(id))
+        assertEquals(false, nextCreated(id))
+        val skipped = send(HttpMethod.Put, "$base/$id/next-skip", """{"month":"2026-12"}""", HttpStatusCode.OK)!!
+        assertEquals("2026-12", skipped.obj.getValue("nextSkippedMonth").jsonPrimitive.content)
+        send(HttpMethod.Put, "$base/$id/next-skip", """{"month":"2026-13"}""", HttpStatusCode.BadRequest)
+        // 作らない月があっても、その次の月の分は作れる
+        assertEquals(JsonNull, send(HttpMethod.Put, "$base/$id/next-skip", """{"month":null}""", HttpStatusCode.OK)!!.obj.getValue("nextSkippedMonth"))
+        send(HttpMethod.Post, "$base/$id/next", body("0004"), HttpStatusCode.Created)
     }
 }

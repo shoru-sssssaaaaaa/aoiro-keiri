@@ -28,6 +28,8 @@ describe('日付', () => {
     expect(next.periodFrom).toBe('2026-12-01')
     expect(next.periodTo).toBe('2026-12-31')
     expect(next.dueDate).toBe('2027-01-31')
+    expect(shiftMonth({ ...prev, title: '12月分', items: [{ name: '11月分 開発', amount: 1 }], notes: '11月分です。2026年12月31日までに' }))
+      .toMatchObject({ title: '1月分', items: [{ name: '12月分 開発' }], notes: '12月分です。2026年12月31日までに' })
     expect(shiftMonth({ ...prev, dueDate: '2027-01-31' }).dueDate).toBe('2027-02-28')
     expect(shiftMonth({ ...prev, dueDate: '2027-01-15' }).dueDate).toBe('2027-02-15')
   })

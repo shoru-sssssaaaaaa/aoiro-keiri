@@ -19,7 +19,8 @@ create table errands (
 );
 create index errands_open_idx on errands (company_id) where done_at is null;
 
--- 翌月分の下書きを二重に作らない・作らないと決めたものをすすめないための目印。
+-- 翌月分の下書きを二重に作らないための目印。
 -- 下書きを削除したら next_invoice_id は空に戻り、もう一度すすめる
 alter table invoices add column next_invoice_id bigint references invoices (id) on delete set null;
-alter table invoices add column next_skipped boolean not null default false;
+-- 「この月は作らない」と決めた最後の月（月の1日で持つ）。次の月からはまたすすめる
+alter table invoices add column next_skipped_month date check (extract(day from next_skipped_month) = 1);

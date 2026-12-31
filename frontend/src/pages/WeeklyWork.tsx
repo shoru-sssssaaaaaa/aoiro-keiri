@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { api, ApiError, today, yen, type Account, type Errand, type InboxItem, type Invoice, type TaxCategory } from '../api'
 import EmptyState from '../components/EmptyState'
@@ -8,7 +8,7 @@ import { draftEntry, draftFrom, draftProblem } from '../inboxDraft'
 import { invoiceTotals } from '../invoice'
 import { lastPayment, PAYMENTS } from '../payments'
 import { RECEIPT_ACCEPT, sendToInbox } from '../receiptUpload'
-import { dueLabel, invoiceMonth, nextInvoiceDrafts, splitDeadlines, type InvoiceDraft } from '../weekly'
+import { draftNotes, dueLabel, monthlyNumber, nextInvoiceDrafts, splitDeadlines, type InvoiceDraft } from '../weekly'
 
 const POLL_MS = 2500
 const errorText = (err: unknown) => (err instanceof ApiError ? err.errors.join('\n') : err instanceof Error ? err.message : String(err))
@@ -28,7 +28,7 @@ export default function WeeklyWork() {
   const [inbox, setInbox] = useState<InboxItem[]>()
   const [invoices, setInvoices] = useState<Invoice[]>()
   const [errands, setErrands] = useState<Errand[]>()
-  const [accounts, setAccounts] = useState<Account[]>([])
+  const [accounts, setAccounts] = useState<Account[]>()
   const [taxes, setTaxes] = useState<TaxCategory[]>([])
   const [checked, setChecked] = useState<Set<string>>(new Set())
   const [failed, setFailed] = useState<Record<string, string>>({})
@@ -37,14 +37,11 @@ export default function WeeklyWork() {
 
   const loadInbox = useCallback(() => api.inbox().then(setInbox), [])
   const load = useCallback(
-    () => Promise.all([loadInbox(), api.invoices().then(setInvoices), api.errands().then(setErrands)])
+    () => Promise.all([api.accounts().then(setAccounts), api.taxCategories().then(setTaxes), loadInbox(), api.invoices().then(setInvoices), api.errands().then(setErrands)])
       .then(() => setError(''), (e) => setError(errorText(e))),
     [loadInbox],
   )
   useEffect(() => {
-    Promise.all([api.accounts(), api.taxCategories()])
-      .then(([a, t]) => { setAccounts(a); setTaxes(t) })
-      .catch((e) => setError(errorText(e)))
     void load()
   }, [load])
 
@@ -56,22 +53,25 @@ export default function WeeklyWork() {
   }, [anyWorking, loadInbox])
 
   const now = today()
-  const expenseAccounts = useMemo(() => accounts.filter((a) => a.active && a.category === 'EXPENSE' && a.code !== '511'), [accounts])
+  const expenseAccounts = (accounts ?? []).filter((a) => a.active && a.category === 'EXPENSE' && a.code !== '511')
   const receipts = (inbox ?? []).map((item) => {
-    const draft = working(item) || accounts.length === 0 ? undefined : draftFrom(item, expenseAccounts, taxes, lastPayment(), now)
-    return { key: `receipt-${item.id}`, item, draft, problem: draft ? draftProblem(draft) : null }
+    const draft = working(item) || !accounts ? undefined : draftFrom(item, expenseAccounts, taxes, lastPayment(), now)
+    // 日付が読めなかったときの今日の日付は仮のものなので、確かめるまで OK にさせない（年をまたぐと別の年の経費になる）
+    const problem = draft && (draftProblem(draft) ?? (item.suggestion?.transactionDate ? null : '日付を読み取れませんでした'))
+    return { key: `receipt-${item.id}`, item, draft, problem }
   })
   const drafts = nextInvoiceDrafts(invoices ?? [], now)
   const buys = (errands ?? []).filter((e) => e.kind === 'BUY')
   const deadlines = splitDeadlines(errands ?? [], now)
 
   const createDraft = async (d: InvoiceDraft) => {
-    const { invoiceNo } = await api.nextInvoiceNumber()
+    const monthly = monthlyNumber(d.source.input, d.month)
+    const invoiceNo = monthly && !invoices?.some((i) => i.input.invoiceNo === monthly) ? monthly : (await api.nextInvoiceNumber()).invoiceNo
     return api.createNextInvoice(d.source.id, { ...d.input, invoiceNo })
   }
   const tasks: Task[] = [
     ...receipts.flatMap((r) => {
-      const entry = r.draft && draftEntry(r.draft, accounts)
+      const entry = r.draft && !r.problem && draftEntry(r.draft, accounts ?? [])
       return entry ? [{ key: r.key, run: () => api.inboxPost(r.item.id, entry) }] : []
     }),
     ...drafts.map((d) => ({ key: `invoice-${d.source.id}`, run: () => createDraft(d) })),
@@ -122,12 +122,22 @@ export default function WeeklyWork() {
     }
   }
 
-  const buyWithReceipt = (e: Errand, file: File) => act(async () => {
-    const item = await sendToInbox(file)
-    await api.errandDone(e.id, item.receiptId)
+  // 写真は送れたのに完了にできなかったとき、撮り直して二重に送らないよう、送った証憑を覚えておく
+  const [sent, setSent] = useState<Record<number, number>>({})
+  const buyWithReceipt = (e: Errand, file?: File) => act(async () => {
+    let receiptId = sent[e.id]
+    if (file) {
+      receiptId = (await sendToInbox(file)).receiptId
+      setSent((s) => ({ ...s, [e.id]: receiptId }))
+    }
+    try {
+      await api.errandDone(e.id, receiptId)
+    } catch (err) {
+      throw new Error(`レシートは保存できましたが、完了にできませんでした。撮り直さずに「完了にする」を押してください（${errorText(err)}）`, { cause: err })
+    }
   }, `「${e.title}」を完了にしました。レシートは読み取りが終わったら、上の「レシート」に出ます`)
 
-  const loaded = inbox && invoices && errands
+  const loaded = accounts && inbox && invoices && errands
   const nothing = loaded && receipts.length + drafts.length + buys.length + deadlines.soon.length === 0
   const okReceipts = receipts.filter((r) => r.draft && !r.problem).map((r) => r.key)
   const allReceipts = okReceipts.length > 1 && okReceipts.every((k) => checked.has(k))
@@ -153,7 +163,7 @@ export default function WeeklyWork() {
         </div>
       )}
 
-      {receipts.length > 0 && (
+      {loaded && receipts.length > 0 && (
         <WeeklyCard icon="receipt" title={`レシート ${receipts.length}件`} hint="品名と金額は入力済みです。写真と合っていれば OK を押します"
           action={okReceipts.length > 1 && <OkButton on={allReceipts} disabled={busy} label="全部OK" onClick={() => setAll(okReceipts, !allReceipts)} />}>
           {receipts.map(({ key, item, draft, problem }) => (
@@ -179,18 +189,19 @@ export default function WeeklyWork() {
       )}
 
       {drafts.length > 0 && (
-        <WeeklyCard icon="doc" title="請求書の下書き" hint="前の月と同じ内容で用意しました。OK で下書きを保存します（取引先には送りません）">
+        <WeeklyCard icon="doc" title="請求書の下書き" hint="前の請求書と同じ内容で用意しました。OK で下書きを保存します（取引先には送りません）">
           {drafts.map((d) => {
             const key = `invoice-${d.source.id}`
             return (
               <WeeklyRow key={key} error={failed[key]}
                 title={`${d.input.clientName} ${d.input.clientHonorific}`}
                 amount={yen(invoiceTotals(d.input).billed)}
-                sub={[monthLabel(invoiceMonth(d.input)), d.input.items.map((i) => i.name).join('、'), `発行日 ${date(d.input.issueDate)}`]}
+                sub={[d.input.title || monthLabel(d.month), d.input.items.map((i) => i.name).join('、'), `発行日 ${date(d.input.issueDate)}`]}
+                notes={draftNotes(d)}
                 action={ok(key, 'OK')}>
-                <Link to={`/invoices/new?from=${d.source.id}`}>金額や内容を変えて作る</Link>
+                <Link to={`/invoices/new?from=${d.source.id}&month=${d.month}`}>金額や内容を変えて作る</Link>
                 <button type="button" className="link" disabled={busy}
-                  onClick={() => void act(() => api.skipNextInvoice(d.source.id, true), `${monthLabel(invoiceMonth(d.input))}は作らないことにしました`, () => api.skipNextInvoice(d.source.id, false))}>
+                  onClick={() => void act(() => api.skipNextInvoice(d.source.id, d.month), `${monthLabel(d.month)}は作らないことにしました`, () => api.skipNextInvoice(d.source.id, d.source.nextSkippedMonth))}>
                   この月は作らない
                 </button>
               </WeeklyRow>
@@ -203,7 +214,7 @@ export default function WeeklyWork() {
         <WeeklyCard icon="cart" title={`買う物 ${buys.length}件`} hint="買ったらレシートを撮ると完了です">
           {buys.map((e) => (
             <WeeklyRow key={e.id} title={e.title} sub={[e.dueOn && `${date(e.dueOn)}まで（${dueLabel(e.dueOn, now)}）`, e.note]}
-              action={
+              action={sent[e.id] ? <button type="button" className="small" disabled={busy} onClick={() => void buyWithReceipt(e)}>完了にする</button> : (
                 <label className={`button small ${busy ? 'disabled' : ''}`}>
                   <Icon name="camera" size={16} />レシート
                   <input type="file" accept={RECEIPT_ACCEPT} hidden disabled={busy} onChange={(ev) => {
@@ -212,9 +223,9 @@ export default function WeeklyWork() {
                     if (file) void buyWithReceipt(e, file)
                   }} />
                 </label>
-              }>
+              )}>
               {e.url && <a href={e.url} target="_blank" rel="noopener noreferrer">買うページを開く</a>}
-              <button type="button" className="link" disabled={busy} onClick={() => void act(() => api.errandDone(e.id), `「${e.title}」を完了にしました`, () => api.reopenErrand(e.id))}>レシートなしで完了</button>
+              {!sent[e.id] && <button type="button" className="link" disabled={busy} onClick={() => void act(() => api.errandDone(e.id), `「${e.title}」を完了にしました`, () => api.reopenErrand(e.id))}>レシートなしで完了</button>}
               <RemoveErrand errand={e} busy={busy} act={act} />
             </WeeklyRow>
           ))}

@@ -349,10 +349,10 @@ fun Route.apiRoutes(s: Services) {
             val id = call.longParam("id")
             call.respond(withContext(Dispatchers.IO) { call.company.services.invoices.issue(id) })
         }
-        // 前の月の請求書から翌月分の下書きを作る（今週のしごと）
+        // 前の請求書から次の月の下書きを作る（今週のしごと）
         post("/{id}/next") { call.respond(HttpStatusCode.Created, call.company.services.invoices.createNext(call.longParam("id"), call.receive())) }
         put("/{id}/next-skip") {
-            call.respond(call.company.services.invoices.skipNext(call.longParam("id"), call.receive<SkipNextInvoiceRequest>().skipped))
+            call.respond(call.company.services.invoices.skipNext(call.longParam("id"), call.receive<SkipNextInvoiceRequest>().month))
         }
         post("/{id}/book") { call.respond(call.company.services.invoices.book(call.longParam("id"), call.receive())) }
         put("/{id}/entry") { call.respond(call.company.services.invoices.link(call.longParam("id"), call.receive<LinkInvoiceRequest>().entryId)) }

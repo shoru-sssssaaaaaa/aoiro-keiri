@@ -389,8 +389,10 @@ export interface Invoice {
   receiptCount: number
   entry: InvoiceEntryRef | null
   paidEntry: InvoiceEntryRef | null
-  /** 翌月分の下書きを作ったか、作らないと決めた */
-  nextHandled: boolean
+  /** この請求書から次の月の下書きを作ってある */
+  nextCreated: boolean
+  /** 「この月は作らない」と決めた最後の月（yyyy-MM） */
+  nextSkippedMonth: string | null
   createdAt: string
   updatedAt: string
 }
@@ -939,9 +941,10 @@ export const api = {
   createInvoice: (invoice: InvoiceInput) => cr<Invoice>('/invoices', json('POST', { invoice })),
   updateInvoice: (id: number, version: number, invoice: InvoiceInput) =>
     cr<Invoice>(`/invoices/${id}`, json('PUT', { invoice, version })),
-  /** 前の月の請求書から翌月分の下書きを作る（同じ請求書からは1枚だけ） */
+  /** 前の請求書から次の月の下書きを作る（同じ請求書からは1枚だけ） */
   createNextInvoice: (sourceId: number, invoice: InvoiceInput) => cr<Invoice>(`/invoices/${sourceId}/next`, json('POST', { invoice })),
-  skipNextInvoice: (sourceId: number, skipped: boolean) => cr<Invoice>(`/invoices/${sourceId}/next-skip`, json('PUT', { skipped })),
+  /** month（yyyy-MM）までは作らないと決める。null で取り消す */
+  skipNextInvoice: (sourceId: number, month: string | null) => cr<Invoice>(`/invoices/${sourceId}/next-skip`, json('PUT', { month })),
   deleteInvoice: (id: number) => cr<void>(`/invoices/${id}`, { method: 'DELETE' }),
   /** 保存せずに PDF を作る（確認用） */
   previewInvoice: (invoice: InvoiceInput, id?: number) =>
