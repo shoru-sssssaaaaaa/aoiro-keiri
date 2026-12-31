@@ -1,5 +1,5 @@
-import type { Account, InboxItem, TaxCategory } from './api'
-import { issueProblem, type IssueDraft } from './equipment'
+import type { Account, InboxItem, JournalEntryInput, TaxCategory } from './api'
+import { issueProblem, toIssue, type IssueDraft } from './equipment'
 
 const INVOICE_NO = /^T\d{13}$/
 
@@ -47,3 +47,20 @@ export function draftProblem(d: Draft): string | null {
   return issueProblem(d.issue)
 }
 
+/** 登録する仕訳。内容に足りないところがあれば null */
+export function draftEntry(d: Draft, accounts: Account[]): JournalEntryInput | null {
+  const payment = accounts.find((a) => a.code === d.paymentCode)
+  if (!payment || !d.accountId || draftProblem(d)) return null
+  const amount = Number(d.amount)
+  return {
+    entryDate: d.date,
+    description: d.description.trim(),
+    partner: d.partner.trim() || undefined,
+    partnerInvoiceNo: d.invoiceNo.trim() || undefined,
+    equipment: toIssue(d.issue),
+    lines: [
+      { side: 'D', accountId: d.accountId, amount, taxCode: d.taxCode },
+      { side: 'C', accountId: payment.id, amount },
+    ],
+  }
+}

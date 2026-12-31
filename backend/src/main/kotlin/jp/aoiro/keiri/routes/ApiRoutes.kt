@@ -251,6 +251,18 @@ fun Route.apiRoutes(s: Services) {
         }
     }
 
+    // 今週のしごと: 買う物と、期限のある用事
+    route("/errands") {
+        get { call.respond(call.company.services.errands.open()) }
+        post { call.respond(HttpStatusCode.Created, call.company.services.errands.create(call.receive(), call.user.id)) }
+        post("/{id}/done") { call.respond(call.company.services.errands.done(call.longParam("id"), call.receive<ErrandDone>().receiptId)) }
+        post("/{id}/reopen") { call.respond(call.company.services.errands.reopen(call.longParam("id"))) }
+        delete("/{id}") {
+            call.company.services.errands.delete(call.longParam("id"))
+            call.respond(HttpStatusCode.NoContent)
+        }
+    }
+
     route("/receipts") {
         get {
             val q = call.request.queryParameters
@@ -336,6 +348,11 @@ fun Route.apiRoutes(s: Services) {
         post("/{id}/issue") {
             val id = call.longParam("id")
             call.respond(withContext(Dispatchers.IO) { call.company.services.invoices.issue(id) })
+        }
+        // 前の月の請求書から翌月分の下書きを作る（今週のしごと）
+        post("/{id}/next") { call.respond(HttpStatusCode.Created, call.company.services.invoices.createNext(call.longParam("id"), call.receive())) }
+        put("/{id}/next-skip") {
+            call.respond(call.company.services.invoices.skipNext(call.longParam("id"), call.receive<SkipNextInvoiceRequest>().skipped))
         }
         post("/{id}/book") { call.respond(call.company.services.invoices.book(call.longParam("id"), call.receive())) }
         put("/{id}/entry") { call.respond(call.company.services.invoices.link(call.longParam("id"), call.receive<LinkInvoiceRequest>().entryId)) }

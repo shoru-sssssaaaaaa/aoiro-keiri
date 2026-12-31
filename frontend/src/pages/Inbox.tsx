@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { api, ApiError, today, yen, type Account, type InboxItem, type JournalEntryInput, type TaxCategory } from '../api'
+import { api, ApiError, today, yen, type Account, type InboxItem, type TaxCategory } from '../api'
 import AmountInput from '../components/AmountInput'
 import CameraCapture from '../components/CameraCapture'
 import EmptyState from '../components/EmptyState'
@@ -13,8 +13,8 @@ import { canInstall, install, isIos, isStandalone, onInstallChange, takeSharedFi
 import { sendToInbox } from '../receiptUpload'
 import EntryPicker from '../components/EntryPicker'
 import EquipmentIssueField from '../components/EquipmentIssueField'
-import { issuedNote, toIssue } from '../equipment'
-import { draftFrom, draftProblem, type Draft } from '../inboxDraft'
+import { issuedNote } from '../equipment'
+import { draftEntry, draftFrom, draftProblem, type Draft } from '../inboxDraft'
 
 const POLL_MS = 2500
 
@@ -133,27 +133,10 @@ export default function Inbox() {
   const mark = (id: number, on: boolean) => setBusy((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n })
   const remove = (id: number) => setItems((list) => list?.filter((x) => x.id !== id))
 
-  const toEntry = (d: Draft): JournalEntryInput | null => {
-    const payment = accounts.find((a) => a.code === d.paymentCode)
-    if (!payment || !d.accountId || draftProblem(d)) return null
-    const amount = Number(d.amount)
-    return {
-      entryDate: d.date,
-      description: d.description.trim(),
-      partner: d.partner.trim() || undefined,
-      partnerInvoiceNo: d.invoiceNo.trim() || undefined,
-      equipment: toIssue(d.issue),
-      lines: [
-        { side: 'D', accountId: d.accountId, amount, taxCode: d.taxCode },
-        { side: 'C', accountId: payment.id, amount },
-      ],
-    }
-  }
-
   const post = async (item: InboxItem) => {
     const d = draftOf(item)
     const problem = d ? draftProblem(d) : '読み込み中です'
-    const entry = d && toEntry(d)
+    const entry = d && draftEntry(d, accounts)
     if (problem || !entry) { toast('error', problem ?? '支払方法を選んでください'); return }
     mark(item.id, true)
     try {
@@ -234,7 +217,7 @@ export default function Inbox() {
     const failed: string[] = []
     for (const item of postable) {
       const d = draftOf(item)
-      const entry = d && toEntry(d)
+      const entry = d && draftEntry(d, accounts)
       if (!d || !entry) continue
       mark(item.id, true)
       try {

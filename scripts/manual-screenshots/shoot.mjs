@@ -642,6 +642,23 @@ await open(page, '/new')
   await shot(page, 'equipment-list', { marks: [page.locator('input[type="search"]'), button(page, '棚卸しがまだ'), row.locator('.asset-no'), button(row, '確認した'), onRight(button(row, '編集'))], clip: [page.locator('.card').filter({ has: page.locator('input[type="search"]') }), page.locator('.equipment-row').last()], pad: 28 })
 }
 
+// ---- 今週のしごと（請求書の一覧などを変えないよう、最後に登録する） ----
+await c('POST', '/invoices', { invoice: { invoiceNo: '2026-11', title: '2026年11月分', issueDate: '2026-11-30', periodFrom: '2026-11-01', periodTo: '2026-11-30', dueDate: '2026-12-31', clientName: '株式会社みなと商事', items: [{ name: 'Webサイト制作', amount: 240_000 }] } })
+await c('POST', '/errands', { kind: 'BUY', title: 'プリンターのインク', url: 'https://example.com/', note: '4色パック' })
+await c('POST', '/errands', { kind: 'DEADLINE', title: 'ドメインの更新', dueOn: '2027-01-10' })
+await open(page, '/week')
+{
+  const row = (text) => page.locator('.weekly-row').filter({ hasText: text })
+  const receipt = page.locator('.weekly-card').filter({ hasText: '品名と金額は入力済み' }).locator('.weekly-row').first()
+  await button(receipt, 'OK').click()
+  await button(row('株式会社みなと商事'), 'OK').click()
+  // 下に貼り付くボタンが途中のカードに重ならないよう、縦に長く撮る
+  await page.setViewportSize({ width: 1180, height: 1500 })
+  await rest()
+  await shot(page, 'week', { marks: [button(receipt, 'OK'), button(row('株式会社みなと商事'), 'OK'), row('プリンターのインク').locator('label.button'), button(row('ドメインの更新'), '知らせた'), page.locator('.weekly-submit')], clip: [page.locator('.page-head'), page.locator('.weekly-submit')] })
+  await page.setViewportSize({ width: 1180, height: 820 })
+}
+
 await open(page, '/account')
 {
   const f = page.locator('form.card')

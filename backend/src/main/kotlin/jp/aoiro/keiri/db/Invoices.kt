@@ -33,6 +33,8 @@ data class Invoice(
     val receiptCount: Int,
     val entry: InvoiceEntryRef?,
     val paidEntry: InvoiceEntryRef?,
+    /** 翌月分の下書きを作ったか、作らないと決めた（「今週のしごと」ですすめない） */
+    val nextHandled: Boolean,
     val createdAt: String,
     val updatedAt: String,
 )
@@ -59,6 +61,10 @@ data class LinkInvoiceRequest(val entryId: Long)
 @Serializable
 data class InvoicePaymentRequest(val entryDate: String, val account: String = "BANK")
 
+/** 翌月分は作らないと決める・取り消す */
+@Serializable
+data class SkipNextInvoiceRequest(val skipped: Boolean)
+
 @Serializable
 data class NextInvoiceNumber(val invoiceNo: String)
 
@@ -78,19 +84,33 @@ class InvoiceRepository(
     fun get(id: Long): Invoice? = db.read { load(id) }
 
     /** 請求元は入力を使わず、会社の設定（請求書の発行元）を使う */
-    fun create(req: SaveInvoiceRequest): Invoice = db.tx {
+    fun create(req: SaveInvoiceRequest): Invoice = db.tx { createIn(req) }
+
+    /** 前の月の請求書（id）から翌月分の下書きを作る。同じ請求書からは1枚だけ */
+    fun createNext(id: Long, req: SaveInvoiceRequest): Invoice = db.tx {
+        if (lock(id).nextHandled) throw ConflictException("翌月分の請求書は、もう作ってあるか「作らない」にしてあります")
+        val next = createIn(req)
+        update("update invoices set next_invoice_id = ? where id = ? and company_id = ?", next.id, id, companyId)
+        next
+    }
+
+    fun skipNext(id: Long, skipped: Boolean): Invoice = db.tx {
+        lock(id)
+        update("update invoices set next_skipped = ? where id = ? and company_id = ?", skipped, id, companyId)
+        load(id)!!
+    }
+
+    private fun Connection.createIn(req: SaveInvoiceRequest): Invoice {
         val input = req.invoice.copy(issuer = savedIssuer() ?: InvoiceIssuer()).normalized().also { it.validate() }
         val totals = InvoiceCalculator.totals(input)
-        run {
-            requireUniqueNumber(input.invoiceNo, null)
-            val id = insertReturningId(
-                """insert into invoices (company_id, invoice_no, issue_date, client_name, data, total, billed)
-                   values (?, ?, ?, ?, ?::jsonb, ?, ?)""",
-                companyId, input.invoiceNo, Date.valueOf(input.issueDate), input.clientName,
-                json.encodeToString(InvoiceInput.serializer(), input), totals.total, totals.billed,
-            )
-            load(id)!!
-        }
+        requireUniqueNumber(input.invoiceNo, null)
+        val id = insertReturningId(
+            """insert into invoices (company_id, invoice_no, issue_date, client_name, data, total, billed)
+               values (?, ?, ?, ?, ?::jsonb, ?, ?)""",
+            companyId, input.invoiceNo, Date.valueOf(input.issueDate), input.clientName,
+            json.encodeToString(InvoiceInput.serializer(), input), totals.total, totals.billed,
+        )
+        return load(id)!!
     }
 
     /**
@@ -384,12 +404,13 @@ class InvoiceRepository(
             receiptCount = receiptIds.size,
             entry = entryRef(row.entryId, revenue = true),
             paidEntry = entryRef(row.paidEntryId, revenue = false),
+            nextHandled = row.nextHandled,
             createdAt = row.createdAt,
             updatedAt = row.updatedAt,
         )
     }
 
-    private class Row(val data: String, val version: Int, val issuedVersion: Int?, val entryId: Long?, val paidEntryId: Long?, val createdAt: String, val updatedAt: String)
+    private class Row(val data: String, val version: Int, val issuedVersion: Int?, val entryId: Long?, val paidEntryId: Long?, val nextHandled: Boolean, val createdAt: String, val updatedAt: String)
 
     private fun ResultSet.toRow() = Row(
         data = getString("data"),
@@ -397,6 +418,7 @@ class InvoiceRepository(
         issuedVersion = getInt("issued_version").let { if (wasNull()) null else it },
         entryId = getLongOrNull("entry_id"),
         paidEntryId = getLongOrNull("paid_entry_id"),
+        nextHandled = getBoolean("next_skipped") || getLongOrNull("next_invoice_id") != null,
         createdAt = getTimestamp("created_at").toInstant().toString(),
         updatedAt = getTimestamp("updated_at").toInstant().toString(),
     )
