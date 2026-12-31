@@ -4,6 +4,7 @@ import Icon, { type IconName } from './components/Icon'
 import { ToastProvider } from './components/Toast'
 import ThemeToggle from './components/ThemeToggle'
 import Home from './pages/Home'
+import WeeklyWork from './pages/WeeklyWork'
 import TransactionForm from './pages/TransactionForm'
 import JournalList from './pages/JournalList'
 import JournalEditor from './pages/JournalEditor'
@@ -44,6 +45,7 @@ type Visibility = 'all' | 'superAdmin'
 
 const NAV: { to: string; label: string; icon: IconName; group: string; show?: Visibility }[] = [
   { to: '/', label: 'ホーム', icon: 'home', group: '日々の記帳' },
+  { to: '/week', label: '今週のしごと', icon: 'week', group: '日々の記帳' },
   { to: '/inbox', label: '受信箱', icon: 'inbox', group: '日々の記帳' },
   { to: '/new', label: '取引登録', icon: 'plus', group: '日々の記帳' },
   { to: '/invoices', label: '請求書', icon: 'doc', group: '日々の記帳' },
@@ -192,6 +194,7 @@ export default function App() {
         <main className="content" key={company?.id ?? 0}>
           {company ? <Routes>
             <Route path="/" element={<Home />} />
+            <Route path="/week" element={<WeeklyWork />} />
             <Route path="/inbox" element={<Inbox />} />
             <Route path="/new" element={<TransactionForm />} />
             <Route path="/journal" element={<JournalList />} />

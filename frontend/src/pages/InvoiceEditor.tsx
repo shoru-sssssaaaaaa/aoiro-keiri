@@ -6,6 +6,7 @@ import Icon from '../components/Icon'
 import { useToast } from '../components/Toast'
 import { Term, Tip } from '../components/Term'
 import { endOfNextMonth, invoiceTotals, monthRange, shiftMonth } from '../invoice'
+import { monthlyNumber, shiftToMonth } from '../weekly'
 import { InvoiceBadges } from './Invoices'
 
 const EMPTY_ISSUER: InvoiceIssuer = {
@@ -81,11 +82,13 @@ export default function InvoiceEditor() {
       return
     }
     const from = params.get('from')
+    // 「今週のしごと」から: その月の分まで進め、もとの請求書の「次の月」として作る
+    const month = params.get('month')
     Promise.all([api.nextInvoiceNumber(), api.invoiceIssuer(), from ? api.invoice(Number(from)) : Promise.resolve(undefined)])
       .then(([{ invoiceNo }, settings, source]) => {
         setCompanyIssuer(settings)
         const issuer = settings.saved ? settings.issuer : EMPTY_ISSUER
-        const input = source ? { ...shiftMonth(source.input), invoiceNo, issuer } : blankInvoice(invoiceNo, issuer)
+        const input = source ? { ...(month ? shiftToMonth(source.input, month) : shiftMonth(source.input)), invoiceNo: (month && monthlyNumber(source.input, month)) || invoiceNo, issuer } : blankInvoice(invoiceNo, issuer)
         setInvoice(undefined)
         setForm(input)
         setItems(input.items.map((i) => ({ name: i.name, amount: i.amount ? String(i.amount) : '' })))
@@ -127,7 +130,9 @@ export default function InvoiceEditor() {
       if (dirty || !saved) {
         saved = saved
           ? await api.updateInvoice(saved.id, saved.version, input)
-          : await api.createInvoice(input)
+          : params.get('from') && params.get('month')
+            ? await api.createNextInvoice(Number(params.get('from')), input)
+            : await api.createInvoice(input)
         // PDF の作成に失敗しても、保存できた内容で続きからやり直せるようにする
         load(saved)
       }

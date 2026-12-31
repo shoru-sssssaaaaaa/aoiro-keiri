@@ -105,6 +105,18 @@ export interface InboxItem {
   entryId: number | null
 }
 
+/** 「今週のしごと」の買う物（BUY）と、期限のある用事（DEADLINE） */
+export interface Errand {
+  id: number
+  kind: 'BUY' | 'DEADLINE'
+  title: string
+  note: string | null
+  url: string | null
+  dueOn: string | null
+  doneAt: string | null
+  receiptId: number | null
+}
+
 export interface TrialBalanceRow {
   accountId: number
   code: string
@@ -377,6 +389,10 @@ export interface Invoice {
   receiptCount: number
   entry: InvoiceEntryRef | null
   paidEntry: InvoiceEntryRef | null
+  /** この請求書から次の月の下書きを作ってある */
+  nextCreated: boolean
+  /** 「この月は作らない」と決めた最後の月（yyyy-MM） */
+  nextSkippedMonth: string | null
   createdAt: string
   updatedAt: string
 }
@@ -856,6 +872,13 @@ export const api = {
   inboxDismiss: (id: number) => cr<InboxItem>(`/inbox/${id}/dismiss`, { method: 'POST' }),
   inboxRetry: (id: number) => cr<InboxItem>(`/inbox/${id}/retry`, { method: 'POST' }),
 
+  /** これからの買う物と期限のある用事 */
+  errands: () => cr<Errand[]>('/errands'),
+  createErrand: (input: Pick<Errand, 'kind' | 'title' | 'note' | 'url' | 'dueOn'>) => cr<Errand>('/errands', json('POST', input)),
+  errandDone: (id: number, receiptId?: number) => cr<Errand>(`/errands/${id}/done`, json('POST', { receiptId })),
+  reopenErrand: (id: number) => cr<Errand>(`/errands/${id}/reopen`, { method: 'POST' }),
+  deleteErrand: (id: number) => cr<void>(`/errands/${id}`, { method: 'DELETE' }),
+
   profitAndLoss: (year: number) => cr<ProfitAndLoss>(`/reports/profit-and-loss?year=${year}`),
   trialBalance: (year: number) => cr<TrialBalanceRow[]>(`/reports/trial-balance?year=${year}`),
   consumptionTax: (year: number, method?: string) =>
@@ -918,6 +941,10 @@ export const api = {
   createInvoice: (invoice: InvoiceInput) => cr<Invoice>('/invoices', json('POST', { invoice })),
   updateInvoice: (id: number, version: number, invoice: InvoiceInput) =>
     cr<Invoice>(`/invoices/${id}`, json('PUT', { invoice, version })),
+  /** 前の請求書から次の月の下書きを作る（同じ請求書からは1枚だけ） */
+  createNextInvoice: (sourceId: number, invoice: InvoiceInput) => cr<Invoice>(`/invoices/${sourceId}/next`, json('POST', { invoice })),
+  /** month（yyyy-MM）までは作らないと決める。null で取り消す */
+  skipNextInvoice: (sourceId: number, month: string | null) => cr<Invoice>(`/invoices/${sourceId}/next-skip`, json('PUT', { month })),
   deleteInvoice: (id: number) => cr<void>(`/invoices/${id}`, { method: 'DELETE' }),
   /** 保存せずに PDF を作る（確認用） */
   previewInvoice: (invoice: InvoiceInput, id?: number) =>

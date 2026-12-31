@@ -33,6 +33,10 @@ data class Invoice(
     val receiptCount: Int,
     val entry: InvoiceEntryRef?,
     val paidEntry: InvoiceEntryRef?,
+    /** この請求書から次の月の下書きを作ってある（「今週のしごと」ですすめない） */
+    val nextCreated: Boolean,
+    /** 「この月は作らない」と決めた最後の月（yyyy-MM） */
+    val nextSkippedMonth: String?,
     val createdAt: String,
     val updatedAt: String,
 )
@@ -59,6 +63,10 @@ data class LinkInvoiceRequest(val entryId: Long)
 @Serializable
 data class InvoicePaymentRequest(val entryDate: String, val account: String = "BANK")
 
+/** month（yyyy-MM）までは作らないと決める。null で取り消す */
+@Serializable
+data class SkipNextInvoiceRequest(val month: String?)
+
 @Serializable
 data class NextInvoiceNumber(val invoiceNo: String)
 
@@ -78,19 +86,34 @@ class InvoiceRepository(
     fun get(id: Long): Invoice? = db.read { load(id) }
 
     /** 請求元は入力を使わず、会社の設定（請求書の発行元）を使う */
-    fun create(req: SaveInvoiceRequest): Invoice = db.tx {
+    fun create(req: SaveInvoiceRequest): Invoice = db.tx { createIn(req) }
+
+    /** 前の請求書（id）から次の月の下書きを作る。同じ請求書からは1枚だけ */
+    fun createNext(id: Long, req: SaveInvoiceRequest): Invoice = db.tx {
+        if (lock(id).nextCreated) throw ConflictException("次の月の請求書は、もう作ってあります")
+        val next = createIn(req)
+        update("update invoices set next_invoice_id = ? where id = ? and company_id = ?", next.id, id, companyId)
+        next
+    }
+
+    fun skipNext(id: Long, month: String?): Invoice = db.tx {
+        lock(id)
+        val date = month?.let { Date.valueOf(parseDate("$it-01", "月")) }
+        update("update invoices set next_skipped_month = cast(? as date) where id = ? and company_id = ?", date, id, companyId)
+        load(id)!!
+    }
+
+    private fun Connection.createIn(req: SaveInvoiceRequest): Invoice {
         val input = req.invoice.copy(issuer = savedIssuer() ?: InvoiceIssuer()).normalized().also { it.validate() }
         val totals = InvoiceCalculator.totals(input)
-        run {
-            requireUniqueNumber(input.invoiceNo, null)
-            val id = insertReturningId(
-                """insert into invoices (company_id, invoice_no, issue_date, client_name, data, total, billed)
-                   values (?, ?, ?, ?, ?::jsonb, ?, ?)""",
-                companyId, input.invoiceNo, Date.valueOf(input.issueDate), input.clientName,
-                json.encodeToString(InvoiceInput.serializer(), input), totals.total, totals.billed,
-            )
-            load(id)!!
-        }
+        requireUniqueNumber(input.invoiceNo, null)
+        val id = insertReturningId(
+            """insert into invoices (company_id, invoice_no, issue_date, client_name, data, total, billed)
+               values (?, ?, ?, ?, ?::jsonb, ?, ?)""",
+            companyId, input.invoiceNo, Date.valueOf(input.issueDate), input.clientName,
+            json.encodeToString(InvoiceInput.serializer(), input), totals.total, totals.billed,
+        )
+        return load(id)!!
     }
 
     /**
@@ -384,12 +407,14 @@ class InvoiceRepository(
             receiptCount = receiptIds.size,
             entry = entryRef(row.entryId, revenue = true),
             paidEntry = entryRef(row.paidEntryId, revenue = false),
+            nextCreated = row.nextCreated,
+            nextSkippedMonth = row.nextSkippedMonth,
             createdAt = row.createdAt,
             updatedAt = row.updatedAt,
         )
     }
 
-    private class Row(val data: String, val version: Int, val issuedVersion: Int?, val entryId: Long?, val paidEntryId: Long?, val createdAt: String, val updatedAt: String)
+    private class Row(val data: String, val version: Int, val issuedVersion: Int?, val entryId: Long?, val paidEntryId: Long?, val nextCreated: Boolean, val nextSkippedMonth: String?, val createdAt: String, val updatedAt: String)
 
     private fun ResultSet.toRow() = Row(
         data = getString("data"),
@@ -397,6 +422,8 @@ class InvoiceRepository(
         issuedVersion = getInt("issued_version").let { if (wasNull()) null else it },
         entryId = getLongOrNull("entry_id"),
         paidEntryId = getLongOrNull("paid_entry_id"),
+        nextCreated = getLongOrNull("next_invoice_id") != null,
+        nextSkippedMonth = getDate("next_skipped_month")?.toString()?.take(7),
         createdAt = getTimestamp("created_at").toInstant().toString(),
         updatedAt = getTimestamp("updated_at").toInstant().toString(),
     )

@@ -95,6 +95,7 @@ class CompanyServices(db: Database, storage: FileStorage, val companyId: Int) {
     val taxReturns = TaxReturnRepository(db, statements, reports, fixedAssets, household, companyId)
     val invoices = InvoiceRepository(db, receipts, journals, companyId)
     val monthlyPayments = MonthlyPaymentRepository(db, companyId)
+    val errands = ErrandRepository(db, companyId)
 }
 
 /**

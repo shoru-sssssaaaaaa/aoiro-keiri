@@ -1111,4 +1111,58 @@ class ApiIntegrationTest {
         assertTrue(get("/api/companies/2/invoices").jsonArray.isEmpty())
         assertEquals(HttpStatusCode.NotFound, status("/api/companies/2/invoices/$id"))
     }
+
+    /** 今週のしごと: 買う物・期限のある用事 */
+    @Test
+    fun errands() = app {
+        val base = "/api/companies/1/errands"
+        suspend fun titles() = get(base).jsonArray.map { it.obj.getValue("title").jsonPrimitive.content }
+        val ink = send(HttpMethod.Post, base, """{"kind":"BUY","title":" インク ","url":"https://example.com/ink"}""", HttpStatusCode.Created)!!
+        assertEquals("インク", ink.obj.getValue("title").jsonPrimitive.content)
+        val tax = send(HttpMethod.Post, base, """{"kind":"DEADLINE","title":"保険の更新","dueOn":"2027-01-20"}""", HttpStatusCode.Created)!!
+        assertEquals(listOf("保険の更新", "インク"), titles())
+        send(HttpMethod.Post, base, """{"kind":"BUY","title":"  "}""", HttpStatusCode.BadRequest)
+        send(HttpMethod.Post, base, """{"kind":"BUY","title":"x","url":"javascript:alert(1)"}""", HttpStatusCode.BadRequest)
+        send(HttpMethod.Post, base, """{"kind":"DEADLINE","title":"期限なし"}""", HttpStatusCode.BadRequest)
+        send(HttpMethod.Post, base, """{"kind":"OTHER","title":"x"}""", HttpStatusCode.BadRequest)
+
+        send(HttpMethod.Post, "$base/${ink.long("id")}/done", """{"receiptId":999}""", HttpStatusCode.NotFound)
+        send(HttpMethod.Post, "$base/${ink.long("id")}/done", "{}", HttpStatusCode.OK)
+        send(HttpMethod.Post, "$base/${ink.long("id")}/done", "{}", HttpStatusCode.Conflict)
+        assertEquals(HttpStatusCode.Conflict, http.delete("$base/${ink.long("id")}").status)
+        assertEquals(listOf("保険の更新"), titles())
+        send(HttpMethod.Post, "$base/${ink.long("id")}/reopen", "", HttpStatusCode.OK)
+        assertEquals(HttpStatusCode.NoContent, http.delete("$base/${tax.long("id")}").status)
+        assertEquals(listOf("インク"), titles())
+
+        // ほかの会社の用事は見えず、触れない
+        val other = send(HttpMethod.Post, "/api/admin/companies", """{"name":"別の会社"}""", HttpStatusCode.Created)!!.long("id")
+        assertEquals(0, get("/api/companies/$other/errands").jsonArray.size)
+        send(HttpMethod.Post, "/api/companies/$other/errands/${ink.long("id")}/done", "{}", HttpStatusCode.NotFound)
+    }
+
+    /** 今週のしごと: 前の月の請求書から翌月分の下書きを1枚だけ作る */
+    @Test
+    fun nextMonthInvoiceDraft() = app {
+        val base = "/api/companies/1/invoices"
+        fun body(no: String) = """{"invoice":{"invoiceNo":"$no","issueDate":"2026-11-30","clientName":"テスト株式会社","items":[{"name":"開発業務","amount":1000}]}}"""
+        suspend fun nextCreated(id: Long) = get("$base/$id").obj.getValue("nextCreated").jsonPrimitive.boolean
+        val id = send(HttpMethod.Post, base, body("0001"), HttpStatusCode.Created)!!.long("id")
+        assertEquals(false, nextCreated(id))
+        // 番号の重なりなどで作れなかったときは、作ったことにしない
+        send(HttpMethod.Post, "$base/$id/next", body("0001"), HttpStatusCode.Conflict)
+        assertEquals(false, nextCreated(id))
+        val next = send(HttpMethod.Post, "$base/$id/next", body("0002"), HttpStatusCode.Created)!!.long("id")
+        assertEquals(true, nextCreated(id))
+        send(HttpMethod.Post, "$base/$id/next", body("0003"), HttpStatusCode.Conflict)
+        // 下書きを消したら、もう一度作れる
+        assertEquals(HttpStatusCode.NoContent, http.delete("$base/$next").status)
+        assertEquals(false, nextCreated(id))
+        val skipped = send(HttpMethod.Put, "$base/$id/next-skip", """{"month":"2026-12"}""", HttpStatusCode.OK)!!
+        assertEquals("2026-12", skipped.obj.getValue("nextSkippedMonth").jsonPrimitive.content)
+        send(HttpMethod.Put, "$base/$id/next-skip", """{"month":"2026-13"}""", HttpStatusCode.BadRequest)
+        // 作らない月があっても、その次の月の分は作れる
+        assertEquals(JsonNull, send(HttpMethod.Put, "$base/$id/next-skip", """{"month":null}""", HttpStatusCode.OK)!!.obj.getValue("nextSkippedMonth"))
+        send(HttpMethod.Post, "$base/$id/next", body("0004"), HttpStatusCode.Created)
+    }
 }

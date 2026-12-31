@@ -1,0 +1,109 @@
+package jp.aoiro.keiri.db
+
+import jp.aoiro.keiri.domain.parseDate
+import kotlinx.serialization.Serializable
+import java.sql.Connection
+import java.sql.Date
+import java.sql.ResultSet
+
+/** 「今週のしごと」に出す買う物（BUY）と、期限のある用事（DEADLINE） */
+@Serializable
+data class Errand(
+    val id: Long,
+    val kind: String,
+    val title: String,
+    val note: String?,
+    val url: String?,
+    val dueOn: String?,
+    val doneAt: String?,
+    val receiptId: Long?,
+)
+
+@Serializable
+data class ErrandInput(
+    val kind: String,
+    val title: String,
+    val note: String? = null,
+    val url: String? = null,
+    val dueOn: String? = null,
+)
+
+/** receiptId は買ったときのレシート（証憑）。なければ付けずに完了にする */
+@Serializable
+data class ErrandDone(val receiptId: Long? = null)
+
+class ErrandRepository(private val db: Database, private val companyId: Int) {
+    /** これからのもの。期限の近い順（期限のない物は後ろ） */
+    fun open(): List<Errand> = db.read {
+        query("select * from errands where company_id = ? and done_at is null order by due_on nulls last, id", companyId, map = ::map)
+    }
+
+    fun create(input: ErrandInput, userId: Int): Errand = db.tx {
+        require(input.kind in KINDS) { "種類が正しくありません" }
+        val title = input.title.trim()
+        require(title.isNotEmpty()) { if (input.kind == "BUY") "買う物の名前を入れてください" else "用事の名前を入れてください" }
+        require(title.length <= 100) { "名前が長すぎます（100文字まで）" }
+        val note = input.note?.trim()?.ifEmpty { null }
+        require(note == null || note.length <= 500) { "メモが長すぎます（500文字まで）" }
+        val url = input.url?.trim()?.ifEmpty { null }
+        // 画面でそのままリンクにするので、javascript: などは受け付けない
+        require(url == null || (url.length <= 2000 && Regex("^https?://\\S+$", RegexOption.IGNORE_CASE).matches(url))) {
+            "リンクは https:// から始まるものを入れてください"
+        }
+        val due = input.dueOn?.ifBlank { null }?.let { Date.valueOf(parseDate(it, "期限")) }
+        require(input.kind != "DEADLINE" || due != null) { "期限の日付を入れてください" }
+        val id = insertReturningId(
+            "insert into errands (company_id, kind, title, note, url, due_on, created_by) values (?, ?, ?, ?, ?, ?, ?)",
+            companyId, input.kind, title, note, url, due, userId,
+        )
+        load(id)
+    }
+
+    fun done(id: Long, receiptId: Long?): Errand = db.tx {
+        val current = lock(id)
+        if (current.doneAt != null) throw ConflictException("「${current.title}」はもう終わっています")
+        if (receiptId != null) {
+            require(current.kind == "BUY") { "レシートを付けられるのは買う物だけです" }
+            if (query("select 1 from receipts where id = ? and company_id = ?", receiptId, companyId) { true }.isEmpty()) {
+                throw NotFoundException("レシートがありません")
+            }
+        }
+        update("update errands set done_at = now(), receipt_id = ? where id = ?", receiptId, id)
+        load(id)
+    }
+
+    /** 完了の取り消し。送ったレシートは証憑なので残る */
+    fun reopen(id: Long): Errand = db.tx {
+        lock(id)
+        update("update errands set done_at = null, receipt_id = null where id = ?", id)
+        load(id)
+    }
+
+    fun delete(id: Long) = db.tx {
+        if (lock(id).doneAt != null) throw ConflictException("終わったものは削除できません")
+        update("delete from errands where id = ?", id)
+        Unit
+    }
+
+    private fun Connection.lock(id: Long): Errand =
+        query("select * from errands where id = ? and company_id = ? for update", id, companyId, map = ::map).singleOrNull()
+            ?: throw NotFoundException("この用事は見つかりません（削除されたかもしれません）")
+
+    private fun Connection.load(id: Long): Errand =
+        query("select * from errands where id = ? and company_id = ?", id, companyId, map = ::map).single()
+
+    private fun map(rs: ResultSet) = Errand(
+        id = rs.getLong("id"),
+        kind = rs.getString("kind"),
+        title = rs.getString("title"),
+        note = rs.getString("note"),
+        url = rs.getString("url"),
+        dueOn = rs.getDate("due_on")?.toString(),
+        doneAt = rs.getTimestamp("done_at")?.toInstant()?.toString(),
+        receiptId = rs.getLongOrNull("receipt_id"),
+    )
+
+    private companion object {
+        val KINDS = setOf("BUY", "DEADLINE")
+    }
+}

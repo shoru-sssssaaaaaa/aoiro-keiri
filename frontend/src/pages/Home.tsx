@@ -104,6 +104,7 @@ export default function Home() {
         </div>
         <div className="row">
           <a className="button secondary" href="/manual" target="_blank" rel="noopener"><Icon name="book" size={18} />使い方マニュアル</a>
+          <Link className="button secondary" to="/week"><Icon name="week" size={18} />今週のしごと</Link>
           <Link className="button secondary" to="/import"><Icon name="upload" size={18} />明細取込</Link>
           <Link className="button secondary" to="/new"><Icon name="plus" size={18} />取引を登録</Link>
           <Link className="button" to="/inbox"><Icon name="camera" size={18} />レシートを撮る</Link>

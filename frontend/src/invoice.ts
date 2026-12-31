@@ -39,7 +39,7 @@ export const endOfNextMonth = (date: string) => {
 
 /**
  * 前回の請求書をコピーして今月分を作るときの日付。
- * 対象期間・発行日・支払期日を1か月ずつ進め、表題の「2026年11月分」も進める。
+ * 対象期間・発行日・支払期日を1か月ずつ進め、表題・請求項目・備考の「2026年11月分」「11月分」も進める。
  */
 export function shiftMonth(input: InvoiceInput): InvoiceInput {
   const next = (date: string | null, endOfMonth: boolean) => {
@@ -49,13 +49,17 @@ export function shiftMonth(input: InvoiceInput): InvoiceInput {
     const wasEnd = d === new Date(y, m, 0).getDate()
     return iso(new Date(y, m, endOfMonth && wasEnd ? last : Math.min(d, last)))
   }
-  const title = input.title.replace(/(\d{4})年(\d{1,2})月/, (_, y: string, m: string) => {
-    const n = Number(m) === 12 ? { y: Number(y) + 1, m: 1 } : { y: Number(y), m: Number(m) + 1 }
-    return `${n.y}年${n.m}月`
+  // 「2026年11月30日」のような日付は、何の日か分からないので変えない
+  const text = (s: string) => s.replace(/(\d{4})年(\d{1,2})月(?!\d+日)|(?<!\d)(\d{1,2})月分/g, (_, y?: string, m?: string, only?: string) => {
+    const month = Number(m ?? only)
+    const next = month === 12 ? 1 : month + 1
+    return y ? `${Number(y) + (month === 12 ? 1 : 0)}年${next}月` : `${next}月分`
   })
   return {
     ...input,
-    title,
+    title: text(input.title),
+    items: input.items.map((i) => ({ ...i, name: text(i.name) })),
+    notes: text(input.notes ?? ''),
     issueDate: next(input.issueDate, true)!,
     periodFrom: next(input.periodFrom, true),
     periodTo: next(input.periodTo, true),
