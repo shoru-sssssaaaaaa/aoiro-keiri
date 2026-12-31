@@ -185,7 +185,9 @@ fun Route.companyAdminRoutes(s: Services) {
     get("/settings") { call.respond(s.companies.get(call.company.id) ?: throw NotFoundException("会社がありません")) }
     // 請求書の発行元（正式名称・住所・登録番号・振込先）。すべての請求書にこれが入る
     get("/invoice-issuer") { call.respond(call.company.services.invoices.issuer()) }
+    get("/monthly-reward") { call.respond(call.company.services.chores.reward()) }
     companyAdminOnly {
+        put("/monthly-reward") { call.respond(call.company.services.chores.saveReward(call.receive())) }
         put("/settings") { call.respond(s.companies.update(call.company.id, call.receive())) }
         put("/invoice-issuer") { call.respond(call.company.services.invoices.saveIssuer(call.receive<jp.aoiro.keiri.domain.InvoiceIssuer>())) }
         route("/members") {

@@ -20,7 +20,7 @@ class ClaudeReceiptAnalyzer(private val claude: ClaudeStructured) : ReceiptAnaly
             SYSTEM_PROMPT,
             listOf(file, BetaContentBlockParam.ofText("今日は $today です。\n経費の勘定科目は次から選んでください（コード: 名前）。\n$accountList")),
             schema(),
-            "この画像",
+            "この画像の読み取り",
         )
         val raw = try {
             json.decodeFromString<RawReceipt>(text)

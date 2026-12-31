@@ -170,7 +170,7 @@ class ClaudePreviousReturnAnalyzer(private val claude: ClaudeStructured) : Previ
             SYSTEM_PROMPT,
             blocks + BetaContentBlockParam.ofText("経費の勘定科目は次から選んでください（コード: 名前）。\n$accountList"),
             schema(),
-            "この書類",
+            "この書類の読み取り",
         )
         val raw = try {
             json.decodeFromString<RawPreviousReturn>(text)

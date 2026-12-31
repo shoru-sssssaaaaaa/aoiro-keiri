@@ -56,6 +56,14 @@ function chatReply(res, body) {
   ]) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`)
   res.end()
 }
+// 「面倒を減らす」の見本
+const CHORE_ADVICE = {
+  proposals: [
+    { title: 'いつもの品リストを作る', benefit: '型番を毎回さがさなくてよくなります', steps: ['よく買う物の型番と買うページを書き出す', '「今週のしごと」の買う物に、リンクをつけて入れる'], needs_approval: false },
+    { title: '定期便に切り替える', benefit: '毎月の注文がいらなくなります', steps: ['使う量を確かめる', '定期便があるか確かめて申し込む'], needs_approval: true },
+  ],
+  question: null,
+}
 let aiCalls = 0
 const ai = createServer((req, res) => {
   const chunks = []
@@ -63,8 +71,9 @@ const ai = createServer((req, res) => {
   req.on('end', () => {
     const body = JSON.parse(Buffer.concat(chunks).toString())
     if (body.stream) return chatReply(res, body)
-    const r = RECEIPTS[aiCalls++ % RECEIPTS.length]
-    const text = JSON.stringify({
+    const chore = JSON.stringify(body.messages).includes('面倒だった作業')
+    const r = chore ? {} : RECEIPTS[aiCalls++ % RECEIPTS.length]
+    const text = JSON.stringify(chore ? CHORE_ADVICE : {
       is_receipt: true, transaction_date: r.date, total_amount: r.amount, partner: r.shop, invoice_registration_number: r.no,
       amount_10_percent: r.amount, amount_8_percent: null, account_code: r.code, description: r.item,
     })
@@ -657,6 +666,20 @@ await open(page, '/week')
   await rest()
   await shot(page, 'week', { marks: [button(receipt, 'OK'), button(row('株式会社みなと商事'), 'OK'), row('プリンターのインク').locator('label.button'), button(row('ドメインの更新'), '知らせた'), page.locator('.weekly-submit')], clip: [page.locator('.page-head'), page.locator('.weekly-submit')] })
   await page.setViewportSize({ width: 1180, height: 820 })
+}
+
+// ---- 面倒を減らす ----
+await c('PUT', '/monthly-reward', { amount: 10_000 })
+await open(page, '/week/less')
+{
+  const form = page.locator('form.card').first()
+  await form.locator('textarea').fill('プリンターのインクを、毎月さがして注文するのが面倒')
+  await button(form, '減らし方を考えてもらう').click()
+  await button(page, 'この方法にする').first().waitFor()
+  await form.locator('textarea').fill('プリンターのインクを、毎月さがして注文するのが面倒')
+  await page.locator('.toast').waitFor({ state: 'detached' }).catch(() => undefined)
+  await rest()
+  await shot(page, 'week-less', { marks: [form.locator('textarea'), button(form, '減らし方を考えてもらう'), button(page, 'この方法にする').first()], clip: [page.locator('.weekly-tabs'), page.locator('.chore')] })
 }
 
 await open(page, '/account')

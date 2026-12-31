@@ -83,7 +83,7 @@ export default function InvoiceEditor() {
     }
     const from = params.get('from')
     // 「今週のしごと」から: その月の分まで進め、もとの請求書の「次の月」として作る
-    const month = params.get('month')
+    const month = params.get('month')?.match(/^\d{4}-(0[1-9]|1[0-2])$/)?.[0]
     Promise.all([api.nextInvoiceNumber(), api.invoiceIssuer(), from ? api.invoice(Number(from)) : Promise.resolve(undefined)])
       .then(([{ invoiceNo }, settings, source]) => {
         setCompanyIssuer(settings)
