@@ -14,8 +14,8 @@ data class ChoreProposal(
 )
 
 interface ChoreAdvisor {
-    /** 書かれた作業を減らす案を、効き目の大きい順に返す。内容が足りないときは IllegalArgumentException */
-    fun propose(chore: String): List<ChoreProposal>
+    /** 書かれた作業を減らす案を、効き目の大きい順に返す。seen は前に出した案の名前。内容が足りないときは IllegalArgumentException */
+    fun propose(chore: String, seen: List<String>): List<ChoreProposal>
 }
 
 @Serializable
@@ -51,8 +51,10 @@ object ChoreAdviceNormalizer {
 class ClaudeChoreAdvisor(private val claude: ClaudeStructured) : ChoreAdvisor {
     private val json = Json { ignoreUnknownKeys = true }
 
-    override fun propose(chore: String): List<ChoreProposal> {
-        val text = claude.call(SYSTEM_PROMPT, listOf(BetaContentBlockParam.ofText("面倒だった作業:\n$chore")), schema(), "減らし方を考えること")
+    override fun propose(chore: String, seen: List<String>): List<ChoreProposal> {
+        val message = "面倒だった作業:\n$chore" +
+            if (seen.isEmpty()) "" else "\n\n次の案は前に出したので、これらとは違うやり方だけを出してください:\n" + seen.joinToString("\n") { "- $it" }
+        val text = claude.call(SYSTEM_PROMPT, listOf(BetaContentBlockParam.ofText(message)), schema(), "減らし方を考えること")
         val raw = try {
             json.decodeFromString<RawChoreAdvice>(text)
         } catch (e: Exception) {

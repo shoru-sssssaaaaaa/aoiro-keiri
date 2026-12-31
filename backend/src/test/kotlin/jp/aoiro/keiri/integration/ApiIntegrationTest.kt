@@ -1171,9 +1171,10 @@ class ApiIntegrationTest {
     @Test
     fun chores() {
         var answer: () -> List<ChoreProposal> = { throw AiFailedException("AIに接続できませんでした") }
+        var asked: List<String>? = null
         val fake = object : ChoreAdvisor {
-            override fun propose(chore: String): List<ChoreProposal> {
-                assertEquals("インクの注文", chore)
+            override fun propose(chore: String, seen: List<String>): List<ChoreProposal> {
+                asked = seen
                 return answer()
             }
         }
@@ -1182,18 +1183,40 @@ class ApiIntegrationTest {
             send(HttpMethod.Post, base, """{"body":"  "}""", HttpStatusCode.BadRequest)
             val id = send(HttpMethod.Post, base, """{"body":" インクの注文 "}""", HttpStatusCode.Created)!!.long("id")
             suspend fun current() = get(base).jsonArray.single().obj
+            suspend fun propose(): JsonObject {
+                send(HttpMethod.Post, "$base/$id/propose", "", HttpStatusCode.Accepted)
+                repeat(100) {
+                    if (!current().getValue("thinking").jsonPrimitive.boolean) return current()
+                    Thread.sleep(20)
+                }
+                error("案が出ません")
+            }
             // AI が失敗しても、書いた文は残る
-            send(HttpMethod.Post, "$base/$id/propose", "", HttpStatusCode.BadGateway)
+            assertEquals("AIに接続できませんでした", propose().getValue("error").jsonPrimitive.content)
             assertEquals(JsonNull, current().getValue("proposals"))
             answer = { throw IllegalArgumentException("何の注文か書いてください") }
-            send(HttpMethod.Post, "$base/$id/propose", "", HttpStatusCode.BadRequest)
+            assertEquals("何の注文か書いてください", propose().getValue("error").jsonPrimitive.content)
             send(HttpMethod.Post, "$base/$id/done", "", HttpStatusCode.Conflict)
 
             answer = { listOf(ChoreProposal("定期便にする", "注文がいらなくなります", listOf("申し込む"), true), ChoreProposal("まとめて買う", "回数が減ります")) }
-            send(HttpMethod.Post, "$base/$id/propose", "", HttpStatusCode.OK)
+            assertEquals(JsonNull, propose().getValue("error"))
+            // 考えている間は、二重に聞いたり書き直したりできない
+            val gate = java.util.concurrent.CountDownLatch(1)
+            answer = { gate.await(); listOf(ChoreProposal("棚に予備を置く", "切れなくなります"), ChoreProposal("まとめて買う", "重複")) }
+            send(HttpMethod.Post, "$base/$id/propose", "", HttpStatusCode.Accepted)
+            send(HttpMethod.Post, "$base/$id/propose", "", HttpStatusCode.Conflict)
+            send(HttpMethod.Put, "$base/$id", """{"body":"x"}""", HttpStatusCode.Conflict)
+            gate.countDown()
+            while (current().getValue("thinking").jsonPrimitive.boolean) Thread.sleep(20)
+            // 前の案を伝え、前の案も残す
+            assertEquals(listOf("定期便にする", "まとめて買う"), asked)
+            assertEquals(listOf("棚に予備を置く", "まとめて買う", "定期便にする"), current().getValue("proposals").jsonArray.map { it.obj.getValue("title").jsonPrimitive.content })
             send(HttpMethod.Put, "$base/$id/choice", """{"title":"前の案"}""", HttpStatusCode.Conflict)
             send(HttpMethod.Put, "$base/$id/choice", """{"title":"まとめて買う"}""", HttpStatusCode.OK)
             assertEquals(1, current().getValue("chosen").jsonPrimitive.int)
+            // ほかの人が選んだ方法を、古い画面から上書きしない
+            send(HttpMethod.Put, "$base/$id/choice", """{"title":"定期便にする"}""", HttpStatusCode.Conflict)
+            send(HttpMethod.Put, "$base/$id", """{"body":"x"}""", HttpStatusCode.Conflict)
             // 選んだ後は案を出し直さない
             send(HttpMethod.Post, "$base/$id/propose", "", HttpStatusCode.Conflict)
             send(HttpMethod.Put, "$base/$id/choice", """{"title":null}""", HttpStatusCode.OK)
@@ -1206,6 +1229,10 @@ class ApiIntegrationTest {
             val other = send(HttpMethod.Post, "/api/admin/companies", """{"name":"別の会社"}""", HttpStatusCode.Created)!!.long("id")
             assertEquals(0, get("/api/companies/$other/chores").jsonArray.size)
             send(HttpMethod.Post, "/api/companies/$other/chores/$id/propose", "", HttpStatusCode.NotFound)
+            send(HttpMethod.Put, "$base/$id/choice", """{"title":null}""", HttpStatusCode.OK)
+            val rewritten = send(HttpMethod.Put, "$base/$id", """{"body":" 紙の注文 "}""", HttpStatusCode.OK)!!.obj
+            assertEquals("紙の注文", rewritten.getValue("body").jsonPrimitive.content)
+            assertEquals(JsonNull, rewritten.getValue("proposals"))
             assertEquals(HttpStatusCode.NoContent, http.delete("$base/$id").status)
 
             val reward = "/api/companies/1/monthly-reward"

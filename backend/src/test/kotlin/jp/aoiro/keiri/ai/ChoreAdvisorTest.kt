@@ -53,8 +53,8 @@ class ChoreAdvisorTest {
         server.start()
         try {
             val advisor = ClaudeChoreAdvisor(ClaudeStructured("k", "claude-opus-5-5", "http://127.0.0.1:${server.address.port}"))
-            assertEquals(listOf(ChoreProposal("まとめて買う", "回数が減ります", listOf("数を決める"))), advisor.propose("インクの注文"))
-            assertTrue(requestBody.contains("インクの注文"))
+            assertEquals(listOf(ChoreProposal("まとめて買う", "回数が減ります", listOf("数を決める"))), advisor.propose("インクの注文", listOf("定期便にする")))
+            assertTrue(requestBody.contains("インクの注文") && requestBody.contains("定期便にする"))
         } finally {
             server.stop(0)
         }

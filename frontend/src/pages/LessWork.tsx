@@ -6,6 +6,9 @@ import { useToast } from '../components/Toast'
 import WeeklyTabs from '../components/WeeklyTabs'
 import { useSession } from '../session'
 
+const POLL_MS = 2500
+/** これより多くは案を出してもらえない（サーバー側の上限） */
+const MAX_PROPOSALS = 9
 const errorText = (err: unknown) => (err instanceof ApiError ? err.errors.join('\n') : (err as Error).message)
 
 /** 面倒を減らす。面倒だった作業を書くと AI が減らし方の案を出し、本人が1つ選ぶ */
@@ -16,9 +19,7 @@ export default function LessWork() {
   const [aiEnabled, setAiEnabled] = useState(true)
   const [body, setBody] = useState('')
   const [adding, setAdding] = useState(false)
-  // AI に聞いている作業と、うまくいかなかった理由
-  const [thinking, setThinking] = useState<Set<number>>(new Set())
-  const [failed, setFailed] = useState<Record<number, string>>({})
+  const [editing, setEditing] = useState<number>()
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -29,19 +30,14 @@ export default function LessWork() {
     ]).catch((e) => setError(errorText(e)))
   }, [])
 
-  const replace = useCallback((c: Chore) => setChores((list) => list?.map((x) => (x.id === c.id ? c : x))), [])
+  const thinking = chores?.some((c) => c.thinking) ?? false
+  useEffect(() => {
+    if (!thinking) return
+    const t = setInterval(() => void api.chores().then(setChores, () => undefined), POLL_MS)
+    return () => clearInterval(t)
+  }, [thinking])
 
-  const propose = async (id: number) => {
-    setThinking((s) => new Set(s).add(id))
-    setFailed((f) => ({ ...f, [id]: '' }))
-    try {
-      replace(await api.proposeChore(id))
-    } catch (err) {
-      setFailed((f) => ({ ...f, [id]: errorText(err) }))
-    } finally {
-      setThinking((s) => new Set([...s].filter((x) => x !== id)))
-    }
-  }
+  const replace = useCallback((c: Chore) => setChores((list) => list?.map((x) => (x.id === c.id ? c : x))), [])
 
   const add = async (e: FormEvent) => {
     e.preventDefault()
@@ -50,7 +46,7 @@ export default function LessWork() {
       const created = await api.createChore(body)
       setChores((list) => [created, ...(list ?? [])])
       setBody('')
-      if (aiEnabled) void propose(created.id)
+      if (aiEnabled) await act(() => api.proposeChore(created.id))
     } catch (err) {
       toast('error', errorText(err))
     } finally {
@@ -58,24 +54,31 @@ export default function LessWork() {
     }
   }
 
-  const act = async (action: () => Promise<Chore>, message: string) => {
+  /** できなかったときは、ほかの人が先に変えたのかもしれないので読み直す */
+  const act = async (action: () => Promise<Chore>, message?: string) => {
     try {
       replace(await action())
-      toast('success', message)
+      if (message) toast('success', message)
+      return true
     } catch (err) {
       toast('error', errorText(err))
       await api.chores().then(setChores, () => undefined)
+      return false
     }
+  }
+
+  const rewrite = async (id: number, text: string) => {
+    if (!await act(() => api.rewriteChore(id, text))) return false
+    if (aiEnabled) await act(() => api.proposeChore(id))
+    return true
   }
 
   const remove = async (c: Chore) => {
     try {
       await api.deleteChore(c.id)
       setChores((list) => list?.filter((x) => x.id !== c.id))
-      return true
     } catch (err) {
       toast('error', errorText(err))
-      return false
     }
   }
 
@@ -102,7 +105,7 @@ export default function LessWork() {
           <button type="submit" disabled={adding || !body.trim()}><Icon name="sparkle" size={18} />{aiEnabled ? '減らし方を考えてもらう' : '書いておく'}</button>
         </div>
         <p className="hint">{aiEnabled
-          ? 'AIに送るのは、ここに書いた文だけです。人の名前や口座番号などは書かないでください。'
+          ? 'AIに送るのは、ここに書いた文と、前に出た案の名前だけです。人の名前や口座番号などは書かないでください。'
           : 'AIの設定がないので、案は出せません。書いたものは残ります。'}</p>
       </form>
 
@@ -115,9 +118,11 @@ export default function LessWork() {
         const chosen = c.chosen === null ? undefined : c.proposals?.[c.chosen]
         return (
           <article key={c.id} className="card chore">
-            <h3>{c.body}</h3>
-            {thinking.has(c.id) ? (
-              <p className="hint" role="status">AIが減らし方を考えています…（1分ほどかかることがあります）</p>
+            {editing === c.id
+              ? <Rewrite body={c.body} hasProposals={!!c.proposals} onCancel={() => setEditing(undefined)} onSave={async (text) => { if (await rewrite(c.id, text)) setEditing(undefined) }} />
+              : <h3>{c.body}</h3>}
+            {editing === c.id ? null : c.thinking ? (
+              <p className="hint" role="status">AIが減らし方を考えています…（1分ほどかかることがあります。画面を閉じても続きます）</p>
             ) : chosen ? (
               <Chosen proposal={chosen}
                 onDone={() => act(() => api.choreDone(c.id), 'ひとつ減りました。おつかれさまでした')}
@@ -134,10 +139,10 @@ export default function LessWork() {
                     <button type="button" className="small" onClick={() => void act(() => api.chooseProposal(c.id, p.title), `「${p.title}」にしました`)}>この方法にする</button>
                   </div>
                 ))}
-                {failed[c.id] && <div className="field-error" role="alert">{failed[c.id]}</div>}
+                {c.error && <div className="field-error" role="alert">{c.error}</div>}
                 <div className="weekly-links">
-                  {aiEnabled && <button type="button" className="link" onClick={() => void propose(c.id)}>{c.proposals ? 'ほかの案を出してもらう' : '案を出してもらう'}</button>}
-                  <button type="button" className="link" onClick={() => void remove(c).then((ok) => { if (ok) { setBody(c.body); window.scrollTo({ top: 0, behavior: 'smooth' }) } })}>書き直す</button>
+                  {aiEnabled && (c.proposals?.length ?? 0) < MAX_PROPOSALS && <button type="button" className="link" onClick={() => void act(() => api.proposeChore(c.id))}>{c.proposals ? 'ほかの案を出してもらう' : '案を出してもらう'}</button>}
+                  <button type="button" className="link" onClick={() => setEditing(c.id)}>書き直す</button>
                   <button type="button" className="link" onClick={() => { if (window.confirm('この作業を消しますか？')) void remove(c) }}>消す</button>
                 </div>
               </>
@@ -169,11 +174,26 @@ export default function LessWork() {
   )
 }
 
+function Rewrite({ body, hasProposals, onSave, onCancel }: { body: string; hasProposals: boolean; onSave: (text: string) => Promise<void>; onCancel: () => void }) {
+  const [text, setText] = useState(body)
+  const [busy, setBusy] = useState(false)
+  return (
+    <form className="form-stack" onSubmit={(e) => { e.preventDefault(); setBusy(true); void onSave(text).finally(() => setBusy(false)) }}>
+      <label><span>面倒だったこと</span><textarea rows={3} value={text} maxLength={500} required autoFocus onChange={(e) => setText(e.target.value)} /></label>
+      {hasProposals && <p className="hint">保存すると、今の案は消えて、新しく考え直します。</p>}
+      <div className="row">
+        <button type="submit" disabled={busy || !text.trim()}>保存する</button>
+        <button type="button" className="secondary" onClick={onCancel}>やめる</button>
+      </div>
+    </form>
+  )
+}
+
 function ApprovalNote() {
   return <div className="weekly-note"><Icon name="alert" size={14} />始める前に、頼んだ人に確かめてください</div>
 }
 
-function Chosen({ proposal, onDone, onBack }: { proposal: ChoreProposal; onDone: () => void; onBack: () => void }) {
+function Chosen({ proposal, onDone, onBack }: { proposal: ChoreProposal; onDone: () => Promise<unknown>; onBack: () => Promise<unknown> }) {
   return (
     <>
       <div className="chore-chosen">
@@ -188,8 +208,8 @@ function Chosen({ proposal, onDone, onBack }: { proposal: ChoreProposal; onDone:
         </>
       )}
       <div className="row">
-        <button type="button" onClick={onDone}>切り替え終わった</button>
-        <button type="button" className="secondary" onClick={onBack}>ほかの案にする</button>
+        <button type="button" onClick={() => void onDone()}>切り替え終わった</button>
+        <button type="button" className="secondary" onClick={() => void onBack()}>ほかの案にする</button>
       </div>
     </>
   )

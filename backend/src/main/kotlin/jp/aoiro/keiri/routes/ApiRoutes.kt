@@ -8,11 +8,13 @@ import io.ktor.server.routing.*
 import io.ktor.utils.io.*
 import jp.aoiro.keiri.Services
 import jp.aoiro.keiri.ai.InboxWorker
+import jp.aoiro.keiri.ai.AiFailedException
 import jp.aoiro.keiri.ai.AiUnavailableException
 import jp.aoiro.keiri.ai.ChatLimits
 import jp.aoiro.keiri.ai.ClaudeStructured
 import jp.aoiro.keiri.ai.ReturnFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
 import jp.aoiro.keiri.db.*
@@ -266,14 +268,25 @@ fun Route.apiRoutes(s: Services) {
     route("/chores") {
         get { call.respond(call.company.services.chores.list()) }
         post { call.respond(HttpStatusCode.Created, call.company.services.chores.create(call.receive(), call.user.id)) }
-        // AI に送るのは書かれた文だけ。失敗しても書いた文は残っているので、もう一度呼べばよい
+        put("/{id}") { call.respond(call.company.services.chores.rewrite(call.longParam("id"), call.receive())) }
+        // AI に送るのは書かれた文と前の案の名前だけ。1分以上かかることがあるので裏で聞き、画面は thinking が終わるのを待つ
         post("/{id}/propose") {
             val advisor = s.choreAdvisor ?: throw AiUnavailableException("AIの案は使えません（ANTHROPIC_API_KEY が未設定）")
             val repository = call.company.services.chores
-            val chore = repository.get(call.longParam("id"))
-            if (chore.chosen != null) throw ConflictException("もう方法を選んであります")
-            val proposals = withContext(Dispatchers.IO) { advisor.propose(chore.body) }
-            call.respond(repository.saveProposals(chore.id, proposals))
+            val chore = repository.startAsking(call.longParam("id"))
+            val application = call.application
+            application.launch(Dispatchers.IO) {
+                try {
+                    repository.saveProposals(chore.id, advisor.propose(chore.body, chore.proposals.orEmpty().map { it.title }))
+                } catch (e: NotFoundException) {
+                    // 考えている間に消された
+                } catch (e: Exception) {
+                    val known = e is IllegalArgumentException || e is AiFailedException
+                    if (e !is IllegalArgumentException) application.environment.log.warn("面倒を減らす {} の案が出せませんでした: {}", chore.id, e.message, e)
+                    repository.failAsking(chore.id, e.message?.takeIf { known } ?: "案を出せませんでした。もう一度お試しください")
+                }
+            }
+            call.respond(HttpStatusCode.Accepted, chore)
         }
         put("/{id}/choice") { call.respond(call.company.services.chores.choose(call.longParam("id"), call.receive<ChoreChoice>().title)) }
         post("/{id}/done") { call.respond(call.company.services.chores.done(call.longParam("id"))) }

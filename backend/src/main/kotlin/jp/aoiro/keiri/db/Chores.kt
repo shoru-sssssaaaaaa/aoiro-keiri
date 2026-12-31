@@ -6,7 +6,7 @@ import kotlinx.serialization.json.Json
 import java.sql.Connection
 import java.sql.ResultSet
 
-/** 面倒だった作業。proposals が null なら案はまだない。chosen は選んだ案の番号（0から） */
+/** 面倒だった作業。proposals が null なら案はまだない。chosen は選んだ案の番号（0から）。thinking は AI が考えている間 true */
 @Serializable
 data class Chore(
     val id: Long,
@@ -14,6 +14,9 @@ data class Chore(
     val proposals: List<ChoreProposal>?,
     val chosen: Int?,
     val doneAt: String?,
+    val thinking: Boolean,
+    /** 案が出なかった理由 */
+    val error: String?,
 )
 
 @Serializable
@@ -28,22 +31,52 @@ data class MonthlyReward(val amount: Int? = null)
 
 class ChoreRepository(private val db: Database, private val companyId: Int) {
     /** 新しい順 */
-    fun list(): List<Chore> = db.read { query("select * from chores where company_id = ? order by id desc", companyId, map = ::map) }
-
-    fun get(id: Long): Chore = db.read { query(SELECT_ONE, id, companyId, map = ::map).singleOrNull() } ?: throw notFound()
+    fun list(): List<Chore> = db.read { query("$SELECT where company_id = ? order by id desc", companyId, map = ::map) }
 
     fun create(input: ChoreInput, userId: Int): Chore = db.tx {
-        val body = input.body.trim()
-        require(body.isNotEmpty()) { "面倒だったことを書いてください" }
-        require(body.length <= 500) { "長すぎます（500文字まで）" }
-        load(insertReturningId("insert into chores (company_id, body, created_by) values (?, ?, ?)", companyId, body, userId))
+        load(insertReturningId("insert into chores (company_id, body, created_by) values (?, ?, ?)", companyId, input.checked(), userId))
     }
 
-    /** AI が考えている間にほかの画面で方法が選ばれていたら、その案を消さない */
-    fun saveProposals(id: Long, proposals: List<ChoreProposal>): Chore = db.tx {
-        if (lock(id).chosen != null) throw ConflictException("もう方法を選んであります")
-        update("update chores set proposals = ?::jsonb where id = ?", Json.encodeToString(proposals), id)
+    /** 書き直す。前の文に合わせた案は消える */
+    fun rewrite(id: Long, input: ChoreInput): Chore = db.tx {
+        val body = input.checked()
+        lock(id).requireOpen()
+        update("update chores set body = ?, proposals = null, error = null where id = ?", body, id)
         load(id)
+    }
+
+    private fun ChoreInput.checked(): String {
+        val text = body.trim()
+        require(text.isNotEmpty()) { "面倒だったことを書いてください" }
+        require(text.length <= 500) { "長すぎます（500文字まで）" }
+        return text
+    }
+
+    private fun Chore.requireOpen() {
+        if (chosen != null) throw ConflictException("もう方法を選んであります")
+        if (thinking) throw ConflictException("AIが考えています。少し待ってください")
+    }
+
+    /** AI に聞き始める印を付ける。二重に聞かない */
+    fun startAsking(id: Long): Chore = db.tx {
+        val current = lock(id)
+        current.requireOpen()
+        if (current.proposals.orEmpty().size >= MAX_PROPOSALS) throw ConflictException("案はこれ以上出せません。書き直すと、新しい案を出せます")
+        update("update chores set asked_at = now(), error = null where id = ?", id)
+        load(id)
+    }
+
+    fun failAsking(id: Long, message: String) = db.tx {
+        update("update chores set asked_at = null, error = ? where id = ? and company_id = ?", message, id, companyId)
+        Unit
+    }
+
+    /** 新しい案を前に足す。考えている間にほかの画面で方法が選ばれていたら足さない（選んだ番号がずれるため） */
+    fun saveProposals(id: Long, proposals: List<ChoreProposal>) = db.tx {
+        val current = lock(id)
+        val all = if (current.chosen != null) current.proposals.orEmpty() else (proposals + current.proposals.orEmpty()).distinctBy { it.title }
+        update("update chores set proposals = ?::jsonb, asked_at = null, error = null where id = ?", Json.encodeToString(all), id)
+        Unit
     }
 
     fun choose(id: Long, title: String?): Chore = db.tx {
@@ -51,8 +84,9 @@ class ChoreRepository(private val db: Database, private val companyId: Int) {
         if (current.doneAt != null) throw ConflictException("もう切り替え終わっています")
         val index = title?.let { t ->
             current.proposals.orEmpty().indexOfFirst { it.title == t }.takeIf { it >= 0 }
-                ?: throw ConflictException("その案は新しい案に替わっています。画面を開き直してください")
+                ?: throw ConflictException("その案は、書き直されてなくなりました")
         }
+        if (index != null && current.chosen != null && current.chosen != index) throw ConflictException("ほかの方法がもう選んであります")
         update("update chores set chosen = ? where id = ?", index, id)
         load(id)
     }
@@ -97,10 +131,14 @@ class ChoreRepository(private val db: Database, private val companyId: Int) {
         proposals = rs.getString("proposals")?.let { Json.decodeFromString(it) },
         chosen = rs.getInt("chosen").takeUnless { rs.wasNull() },
         doneAt = rs.getTimestamp("done_at")?.toInstant()?.toString(),
+        thinking = rs.getBoolean("thinking"),
+        error = rs.getString("error"),
     )
 
     private companion object {
-        const val SELECT_ONE = "select * from chores where id = ? and company_id = ?"
+        const val MAX_PROPOSALS = 9
+        const val SELECT = "select *, coalesce(asked_at > now() - interval '10 minutes', false) as thinking from chores"
+        const val SELECT_ONE = "$SELECT where id = ? and company_id = ?"
         fun notFound() = NotFoundException("見つかりません（消されたかもしれません）")
     }
 }

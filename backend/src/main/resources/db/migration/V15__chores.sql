@@ -5,6 +5,10 @@ create table chores (
     body       text        not null check (length(trim(body)) > 0),
     -- 減らし方の案の配列。null はまだ案がない
     proposals  jsonb,
+    -- AI に案を聞き始めた日時。null は聞いていない。サーバーが止まって残ったものは、時間がたてば聞き直せる
+    asked_at   timestamptz,
+    -- 案が出なかった理由（書き足してほしいことなど）
+    error      text,
     -- 選んだ案の番号（0から）。null は選んでいない
     chosen     int,
     -- 選んだ方法に切り替え終わった日時

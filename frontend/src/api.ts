@@ -120,6 +120,10 @@ export interface Chore {
   proposals: ChoreProposal[] | null
   chosen: number | null
   doneAt: string | null
+  /** AI が考えている */
+  thinking: boolean
+  /** 案が出なかった理由 */
+  error: string | null
 }
 
 /** 「今週のしごと」の買う物（BUY）と、期限のある用事（DEADLINE） */
@@ -898,7 +902,8 @@ export const api = {
 
   chores: () => cr<Chore[]>('/chores'),
   createChore: (body: string) => cr<Chore>('/chores', json('POST', { body })),
-  /** AI に減らし方の案を出してもらい、保存する */
+  rewriteChore: (id: number, body: string) => cr<Chore>(`/chores/${id}`, json('PUT', { body })),
+  /** AI に案を聞き始める。答えは裏で保存されるので、thinking が終わるまで chores を読み直す */
   proposeChore: (id: number) => cr<Chore>(`/chores/${id}/propose`, { method: 'POST' }),
   /** 案を選ぶ。null で選ぶ前に戻す */
   chooseProposal: (id: number, title: string | null) => cr<Chore>(`/chores/${id}/choice`, json('PUT', { title })),
