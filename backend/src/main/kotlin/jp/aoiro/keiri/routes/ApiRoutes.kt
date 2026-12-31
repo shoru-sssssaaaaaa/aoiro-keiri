@@ -273,17 +273,17 @@ fun Route.apiRoutes(s: Services) {
         post("/{id}/propose") {
             val advisor = s.choreAdvisor ?: throw AiUnavailableException("AIの案は使えません（ANTHROPIC_API_KEY が未設定）")
             val repository = call.company.services.chores
-            val chore = repository.startAsking(call.longParam("id"))
+            val (chore, askedAt) = repository.startAsking(call.longParam("id"))
             val application = call.application
             application.launch(Dispatchers.IO) {
                 try {
-                    repository.saveProposals(chore.id, advisor.propose(chore.body, chore.proposals.orEmpty().map { it.title }))
+                    repository.saveProposals(chore.id, askedAt, advisor.propose(chore.body, chore.proposals.orEmpty().map { it.title }))
                 } catch (e: NotFoundException) {
                     // 考えている間に消された
                 } catch (e: Exception) {
                     val known = e is IllegalArgumentException || e is AiFailedException
                     if (e !is IllegalArgumentException) application.environment.log.warn("面倒を減らす {} の案が出せませんでした: {}", chore.id, e.message, e)
-                    repository.failAsking(chore.id, e.message?.takeIf { known } ?: "案を出せませんでした。もう一度お試しください")
+                    repository.failAsking(chore.id, askedAt, e.message?.takeIf { known } ?: "案を出せませんでした。もう一度お試しください")
                 }
             }
             call.respond(HttpStatusCode.Accepted, chore)

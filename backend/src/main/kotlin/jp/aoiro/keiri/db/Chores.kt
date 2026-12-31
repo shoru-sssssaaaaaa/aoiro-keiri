@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.sql.Connection
 import java.sql.ResultSet
+import java.sql.Timestamp
 
 /** 面倒だった作業。proposals が null なら案はまだない。chosen は選んだ案の番号（0から）。thinking は AI が考えている間 true */
 @Serializable
@@ -41,7 +42,7 @@ class ChoreRepository(private val db: Database, private val companyId: Int) {
     fun rewrite(id: Long, input: ChoreInput): Chore = db.tx {
         val body = input.checked()
         lock(id).requireOpen()
-        update("update chores set body = ?, proposals = null, error = null where id = ?", body, id)
+        update("update chores set body = ?, proposals = null, asked_at = null, error = null where id = ?", body, id)
         load(id)
     }
 
@@ -57,23 +58,25 @@ class ChoreRepository(private val db: Database, private val companyId: Int) {
         if (thinking) throw ConflictException("AIが考えています。少し待ってください")
     }
 
-    /** AI に聞き始める印を付ける。二重に聞かない */
-    fun startAsking(id: Long): Chore = db.tx {
+    /** AI に聞き始める印を付ける。二重に聞かない。返した日時は、答えを保存するときに渡す */
+    fun startAsking(id: Long): Pair<Chore, Timestamp> = db.tx {
         val current = lock(id)
         current.requireOpen()
         if (current.proposals.orEmpty().size >= MAX_PROPOSALS) throw ConflictException("案はこれ以上出せません。書き直すと、新しい案を出せます")
         update("update chores set asked_at = now(), error = null where id = ?", id)
-        load(id)
+        load(id) to query("select asked_at from chores where id = ?", id) { it.getTimestamp(1) }.single()
     }
 
-    fun failAsking(id: Long, message: String) = db.tx {
-        update("update chores set asked_at = null, error = ? where id = ? and company_id = ?", message, id, companyId)
+    fun failAsking(id: Long, askedAt: Timestamp, message: String) = db.tx {
+        update("update chores set asked_at = null, error = ? where id = ? and company_id = ? and asked_at = ?", message, id, companyId, askedAt)
         Unit
     }
 
     /** 新しい案を前に足す。考えている間にほかの画面で方法が選ばれていたら足さない（選んだ番号がずれるため） */
-    fun saveProposals(id: Long, proposals: List<ChoreProposal>) = db.tx {
+    fun saveProposals(id: Long, askedAt: Timestamp, proposals: List<ChoreProposal>) = db.tx {
         val current = lock(id)
+        // 遅すぎて聞き直されたときの古い答えは捨てる
+        if (query("select 1 from chores where id = ? and asked_at = ?", id, askedAt) { true }.isEmpty()) return@tx
         val all = if (current.chosen != null) current.proposals.orEmpty() else (proposals + current.proposals.orEmpty()).distinctBy { it.title }
         update("update chores set proposals = ?::jsonb, asked_at = null, error = null where id = ?", Json.encodeToString(all), id)
         Unit
