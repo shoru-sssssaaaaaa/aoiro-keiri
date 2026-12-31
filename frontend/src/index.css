@@ -760,6 +760,7 @@ button.entry-pick:hover { background: var(--tint-pink); border-color: var(--pop-
 .chore-chosen .title svg { flex: none; color: var(--accent); }
 .chore-chosen .sub { font-size: 0.88rem; color: var(--text-2); }
 .chore-chosen + .weekly-note { margin-top: 0.5rem; }
+.chore-ok { display: flex; align-items: center; gap: 0.35rem; margin: 0.5rem 0 0; font-size: 0.88rem; font-weight: 700; color: var(--good); }
 .chore-steps-title { margin: 0.9rem 0 0.3rem; font-weight: 700; font-size: 0.9rem; }
 .chore-steps { margin: 0 0 1rem; padding-left: 1.4rem; }
 .chore-steps li { margin: 0.25rem 0; overflow-wrap: anywhere; }
@@ -769,12 +770,13 @@ button.entry-pick:hover { background: var(--tint-pink); border-color: var(--pop-
 .weekly-card-head .hint { margin: 0.1rem 0 0.3rem; }
 .weekly-icon { flex: none; width: 40px; height: 40px; border-radius: 14px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
 .weekly-row { display: flex; align-items: center; gap: 0.8rem; padding: 0.8rem 0; border-top: 2px dotted var(--border); }
-.weekly-row > .button, .weekly-row > .chip { flex: none; }
+.weekly-row > .button, .weekly-row > .chip, .weekly-row > button, .weekly-row > .badge { flex: none; }
 .weekly-main { flex: 1; min-width: 0; }
 .weekly-main .title { display: flex; flex-wrap: wrap; gap: 0 0.75rem; font-weight: 700; overflow-wrap: anywhere; }
 .weekly-main .title strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .weekly-main .sub { display: flex; flex-wrap: wrap; gap: 0.1rem 0.75rem; font-size: 0.82rem; color: var(--text-2); }
 .weekly-main .sub span { overflow-wrap: anywhere; min-width: 0; }
+.card > .weekly-row:first-child { border-top: none; }
 .weekly-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.9rem; margin-top: 0.25rem; font-size: 0.85rem; }
 .weekly-links .link { padding: 0.25rem 0; color: var(--text-2); }
 .weekly-note { display: flex; gap: 0.35rem; align-items: flex-start; font-size: 0.8rem; color: var(--warn); }

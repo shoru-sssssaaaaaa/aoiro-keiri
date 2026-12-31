@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
+import jp.aoiro.keiri.auth.Role
 import jp.aoiro.keiri.db.*
 import jp.aoiro.keiri.domain.ConsumptionTaxMethod
 import jp.aoiro.keiri.domain.InvoiceInput
@@ -258,12 +259,16 @@ fun Route.apiRoutes(s: Services) {
         get { call.respond(call.company.services.errands.open()) }
         post { call.respond(HttpStatusCode.Created, call.company.services.errands.create(call.receive(), call.user.id)) }
         post("/{id}/done") { call.respond(call.company.services.errands.done(call.longParam("id"), call.receive<ErrandDone>().receiptId)) }
+        post("/{id}/settle") { call.respond(call.company.services.errands.settle(call.longParam("id"), true)) }
+        post("/{id}/unsettle") { call.respond(call.company.services.errands.settle(call.longParam("id"), false)) }
         post("/{id}/reopen") { call.respond(call.company.services.errands.reopen(call.longParam("id"))) }
         delete("/{id}") {
             call.company.services.errands.delete(call.longParam("id"))
             call.respond(HttpStatusCode.NoContent)
         }
     }
+
+    get("/weekly-report") { call.respond(call.company.services.weeklyReport.report()) }
 
     route("/chores") {
         get { call.respond(call.company.services.chores.list()) }
@@ -288,7 +293,10 @@ fun Route.apiRoutes(s: Services) {
             }
             call.respond(HttpStatusCode.Accepted, chore)
         }
-        put("/{id}/choice") { call.respond(call.company.services.chores.choose(call.longParam("id"), call.receive<ChoreChoice>().title)) }
+        put("/{id}/choice") { call.respond(call.company.services.chores.choose(call.longParam("id"), call.receive<ChoreChoice>().title, call.company.role == Role.ADMIN)) }
+        companyAdminOnly {
+            put("/{id}/answer") { call.respond(call.company.services.chores.answer(call.longParam("id"), call.receive())) }
+        }
         post("/{id}/done") { call.respond(call.company.services.chores.done(call.longParam("id"))) }
         post("/{id}/reopen") { call.respond(call.company.services.chores.reopen(call.longParam("id"))) }
         delete("/{id}") {
@@ -388,6 +396,11 @@ fun Route.apiRoutes(s: Services) {
         put("/{id}/next-skip") {
             call.respond(call.company.services.invoices.skipNext(call.longParam("id"), call.receive<SkipNextInvoiceRequest>().month))
         }
+        // 送ってよいかは会社管理者が答える。アプリから取引先に送ることはない
+        companyAdminOnly {
+            put("/{id}/send-approval") { call.respond(call.company.services.invoices.approveSending(call.longParam("id"), call.receive())) }
+        }
+        put("/{id}/sent") { call.respond(call.company.services.invoices.markSent(call.longParam("id"), call.receive(), call.company.role == Role.ADMIN)) }
         post("/{id}/book") { call.respond(call.company.services.invoices.book(call.longParam("id"), call.receive())) }
         put("/{id}/entry") { call.respond(call.company.services.invoices.link(call.longParam("id"), call.receive<LinkInvoiceRequest>().entryId)) }
         delete("/{id}/entry") { call.respond(call.company.services.invoices.unlink(call.longParam("id"))) }

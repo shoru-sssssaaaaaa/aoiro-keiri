@@ -9,7 +9,7 @@ import { draftEntry, draftFrom, draftProblem } from '../inboxDraft'
 import { invoiceTotals } from '../invoice'
 import { lastPayment, PAYMENTS } from '../payments'
 import { RECEIPT_ACCEPT, sendToInbox } from '../receiptUpload'
-import { draftNotes, dueLabel, monthlyNumber, nextInvoiceDrafts, splitDeadlines, type InvoiceDraft } from '../weekly'
+import { draftNotes, dueLabel, invoicesToSend, monthlyNumber, nextInvoiceDrafts, splitDeadlines, type InvoiceDraft } from '../weekly'
 
 const POLL_MS = 2500
 const errorText = (err: unknown) => (err instanceof ApiError ? err.errors.join('\n') : err instanceof Error ? err.message : String(err))
@@ -61,6 +61,7 @@ export default function WeeklyWork() {
     const problem = draft && (draftProblem(draft) ?? (item.suggestion?.transactionDate ? null : '日付を読み取れませんでした'))
     return { key: `receipt-${item.id}`, item, draft, problem }
   })
+  const toSend = invoicesToSend(invoices ?? [])
   const drafts = nextInvoiceDrafts(invoices ?? [], now)
   const buys = (errands ?? []).filter((e) => e.kind === 'BUY')
   const deadlines = splitDeadlines(errands ?? [], now)
@@ -139,7 +140,7 @@ export default function WeeklyWork() {
   }, `「${e.title}」を完了にしました。レシートは読み取りが終わったら、上の「レシート」に出ます`)
 
   const loaded = accounts && inbox && invoices && errands
-  const nothing = loaded && receipts.length + drafts.length + buys.length + deadlines.soon.length === 0
+  const nothing = loaded && receipts.length + drafts.length + toSend.length + buys.length + deadlines.soon.length === 0
   const okReceipts = receipts.filter((r) => r.draft && !r.problem).map((r) => r.key)
   const allReceipts = okReceipts.length > 1 && okReceipts.every((k) => checked.has(k))
 
@@ -212,6 +213,20 @@ export default function WeeklyWork() {
         </WeeklyCard>
       )}
 
+      {toSend.length > 0 && (
+        <WeeklyCard icon="external" title="送ってよい請求書" hint="「送ってOK」の返事が来ました。PDFをメールなどで送ったら「送った」を押します">
+          {toSend.map((i) => (
+            <WeeklyRow key={i.id} title={`${i.input.clientName} ${i.input.clientHonorific}`} amount={yen(i.totals.billed)} sub={[i.input.title, `発行日 ${date(i.input.issueDate)}`]}
+              action={i.issued
+                ? <button type="button" className="small" disabled={busy} onClick={() => void act(() => api.markInvoiceSent(i, true), '請求書を送ったと記録しました', () => api.markInvoiceSent(i, false))}>送った</button>
+                : <button type="button" className="small" disabled={busy} onClick={() => void act(() => api.issueInvoice(i.id), 'PDFを作りました。「PDFを開く」から保存して送ってください')}>PDFを作る</button>}>
+              {i.issued && i.receiptId && <a href={api.receiptFileUrl(i.receiptId)} target="_blank" rel="noreferrer">PDFを開く</a>}
+              <Link to={`/invoices/${i.id}`}>請求書を見る</Link>
+            </WeeklyRow>
+          ))}
+        </WeeklyCard>
+      )}
+
       {buys.length > 0 && (
         <WeeklyCard icon="cart" title={`買う物 ${buys.length}件`} hint="買ったらレシートを撮ると完了です">
           {buys.map((e) => (
@@ -235,7 +250,7 @@ export default function WeeklyWork() {
       )}
 
       {deadlines.soon.length > 0 && (
-        <WeeklyCard icon="calendar" title="期限が近い用事" hint="頼んだ人に知らせたら OK を押します">
+        <WeeklyCard icon="calendar" title="期限が近い用事" hint="頼んだ人の「今週の報告」にも出ます。直接知らせたら押します">
           {deadlines.soon.map((e) => (
             <WeeklyRow key={e.id} error={failed[`errand-${e.id}`]} title={e.title} sub={[date(e.dueOn!), dueLabel(e.dueOn!, now), e.note]} action={ok(`errand-${e.id}`, '知らせた')}>
               {e.url && <a href={e.url} target="_blank" rel="noopener noreferrer">ページを開く</a>}

@@ -38,6 +38,28 @@ class ErrandRepository(private val db: Database, private val companyId: Int) {
         query("select * from errands where company_id = ? and done_at is null order by due_on nulls last, id", companyId, map = ::map)
     }
 
+    /** この7日間に買い終わった物の名前 */
+    fun recentlyBought(): List<String> = db.read {
+        query("select title from errands where company_id = ? and kind = 'BUY' and done_at > now() - interval '7 days' order by done_at", companyId) { it.getString(1) }
+    }
+
+    /** 30日以内か過ぎた期限で、頼んだ人がまだ済ませていないもの（知らせたかどうかは問わない） */
+    fun unsettledDeadlines(): List<Errand> = db.read {
+        query(
+            """select * from errands where company_id = ? and kind = 'DEADLINE' and settled_at is null
+               and due_on <= (now() at time zone 'Asia/Tokyo')::date + 30 order by due_on, id""",
+            companyId, map = ::map,
+        )
+    }
+
+    /** 頼んだ人が用事を済ませた・取り消す。済ませたら「今週のしごと」にも出さない */
+    fun settle(id: Long, settled: Boolean): Errand = db.tx {
+        require(lock(id).kind == "DEADLINE") { "期限のある用事だけです" }
+        if (settled) update("update errands set settled_at = now(), done_at = coalesce(done_at, now()) where id = ?", id)
+        else update("update errands set settled_at = null where id = ?", id)
+        load(id)
+    }
+
     fun create(input: ErrandInput, userId: Int): Errand = db.tx {
         require(input.kind in KINDS) { "種類が正しくありません" }
         val title = input.title.trim()

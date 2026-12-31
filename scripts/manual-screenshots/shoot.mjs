@@ -675,11 +675,34 @@ await open(page, '/week/less')
   const form = page.locator('form.card').first()
   await form.locator('textarea').fill('プリンターのインクを、毎月さがして注文するのが面倒')
   await button(form, '減らし方を考えてもらう').click()
+  // 時計を止めているので画面の定期的な読み直しが動かない。案ができるのを待って開き直す
+  for (let i = 0; i < 50 && !(await c('GET', '/chores'))[0]?.proposals; i++) await new Promise((r) => setTimeout(r, 200))
+  await open(page, '/week/less')
   await button(page, 'この方法にする').first().waitFor()
   await form.locator('textarea').fill('プリンターのインクを、毎月さがして注文するのが面倒')
   await page.locator('.toast').waitFor({ state: 'detached' }).catch(() => undefined)
   await rest()
   await shot(page, 'week-less', { marks: [form.locator('textarea'), button(form, '減らし方を考えてもらう'), button(page, 'この方法にする').first()], clip: [page.locator('.weekly-tabs'), page.locator('.chore')] })
+}
+
+// ---- 今週の報告 ----
+{
+  const [chore] = await c('GET', '/chores')
+  // 経理担当が選んだことにして、会社管理者への質問を出す
+  await c('POST', '/members', { loginId: 'tetsudai', role: 'ACCOUNTANT', displayName: '手伝う人', password: 'tetsudai-pass' })
+  const helper = await newContext(contextOptions)
+  await call(helper, 'POST', '/auth/login', { loginId: 'tetsudai', password: 'tetsudai-pass' })
+  await call(helper, 'PUT', `/companies/${company.id}/chores/${chore.id}/choice`, { title: '定期便に切り替える' })
+  await helper.close()
+}
+await open(page, '/week/report')
+{
+  const row = (text) => page.locator('.weekly-row').filter({ hasText: text })
+  await row('定期便に切り替える').waitFor()
+  await page.setViewportSize({ width: 1180, height: 1500 })
+  await rest()
+  await shot(page, 'week-report', { marks: [page.locator('.card').first(), button(page, '送ってOK').first(), button(page, '始めてOK'), button(page, '済ませた')], clip: [page.locator('.weekly-tabs'), page.locator('.weekly .card').last()] })
+  await page.setViewportSize({ width: 1180, height: 820 })
 }
 
 await open(page, '/account')

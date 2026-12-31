@@ -1247,4 +1247,90 @@ class ApiIntegrationTest {
             send(HttpMethod.Post, "/api/companies/1/chores/$id/propose", "", HttpStatusCode.ServiceUnavailable)
         }
     }
+
+    /** 今週の報告: 結果と、会社管理者が決めること */
+    @Test
+    fun weeklyReport() {
+        val advisor = object : ChoreAdvisor {
+            override fun propose(chore: String, seen: List<String>) =
+                listOf(ChoreProposal("定期便にする", "x", needsApproval = true), ChoreProposal("まとめて買う", "x"))
+        }
+        app(advisor = advisor) {
+            val base = "/api/companies/1"
+            val admin = http
+            send(HttpMethod.Post, "$base/members", """{"loginId":"tantou","role":"ACCOUNTANT","displayName":"担当","password":"tantou-pass-1"}""", HttpStatusCode.Created)
+            val staff = login("tantou", "tantou-pass-1")
+            val today = LocalDate.now(java.time.ZoneId.of("Asia/Tokyo"))
+
+            // 買い物と期限
+            http = staff
+            val ink = send(HttpMethod.Post, "$base/errands", """{"kind":"BUY","title":"インク"}""", HttpStatusCode.Created)!!.long("id")
+            send(HttpMethod.Post, "$base/errands", """{"kind":"BUY","title":"封筒"}""", HttpStatusCode.Created)
+            val domain = send(HttpMethod.Post, "$base/errands", """{"kind":"DEADLINE","title":"ドメイン","dueOn":"${today.plusDays(30)}"}""", HttpStatusCode.Created)!!.long("id")
+            send(HttpMethod.Post, "$base/errands", """{"kind":"DEADLINE","title":"先の用事","dueOn":"${today.plusDays(31)}"}""", HttpStatusCode.Created)
+            send(HttpMethod.Post, "$base/errands/$ink/done", "{}", HttpStatusCode.OK)
+            suspend fun report() = get("$base/weekly-report").obj
+            suspend fun titles(key: String) = report().getValue(key).jsonArray.map { if (it is JsonObject) it.getValue("title").jsonPrimitive.content else it.jsonPrimitive.content }
+            assertEquals(listOf("インク"), titles("bought"))
+            assertEquals(listOf("封筒"), titles("toBuy"))
+            // 知らせた後も、頼んだ人が済ませるまで報告に残る
+            send(HttpMethod.Post, "$base/errands/$domain/done", "{}", HttpStatusCode.OK)
+            assertEquals(listOf("ドメイン"), titles("deadlines"))
+            send(HttpMethod.Post, "$base/errands/$ink/settle", "", HttpStatusCode.BadRequest)
+            send(HttpMethod.Post, "$base/errands/$domain/settle", "", HttpStatusCode.OK)
+            assertEquals(emptyList(), titles("deadlines"))
+            send(HttpMethod.Post, "$base/errands/$domain/unsettle", "", HttpStatusCode.OK)
+            assertEquals(listOf("ドメイン"), titles("deadlines"))
+
+            // 請求書: 会社管理者が OK するまで「送った」にできない
+            fun body(amount: Int, version: Int? = null) = """{"version":$version,"invoice":{"invoiceNo":"1","issueDate":"2026-12-31","clientName":"A社","items":[{"name":"開発","amount":$amount}]}}"""
+            val inv = send(HttpMethod.Post, "$base/invoices", body(1000), HttpStatusCode.Created)!!.long("id")
+            suspend fun flag(key: String) = get("$base/invoices/$inv").obj.getValue(key).jsonPrimitive.boolean
+            suspend fun version() = get("$base/invoices/$inv").long("version")
+            val v1 = version()
+            send(HttpMethod.Put, "$base/invoices/$inv/send-approval", """{"version":$v1}""", HttpStatusCode.Forbidden)
+            send(HttpMethod.Put, "$base/invoices/$inv/sent", """{"version":$v1}""", HttpStatusCode.Conflict)
+            http = admin
+            send(HttpMethod.Put, "$base/invoices/$inv/send-approval", """{"version":$v1}""", HttpStatusCode.OK)
+            // 内容を直したら、もう一度聞く
+            send(HttpMethod.Put, "$base/invoices/$inv", body(2000, v1.toInt()), HttpStatusCode.OK)
+            assertEquals(false, flag("sendApproved"))
+            send(HttpMethod.Put, "$base/invoices/$inv/send-approval", """{"version":$v1}""", HttpStatusCode.Conflict)
+            send(HttpMethod.Put, "$base/invoices/$inv/send-approval", """{"version":${version()}}""", HttpStatusCode.OK)
+            // PDF を作るときに発行元が入っても、答えは残る
+            send(HttpMethod.Put, "$base/invoice-issuer", """{"name":"テスト事業"}""", HttpStatusCode.OK)
+            val before = version()
+            send(HttpMethod.Post, "$base/invoices/$inv/issue", "", HttpStatusCode.OK)
+            assertEquals(before + 1, version())
+            assertEquals(true, flag("sendApproved"))
+            http = staff
+            send(HttpMethod.Put, "$base/invoices/$inv/sent", """{"version":${version()}}""", HttpStatusCode.OK)
+            assertEquals(true, flag("sent"))
+            send(HttpMethod.Put, "$base/invoices/$inv/sent", """{"version":${version()},"value":false}""", HttpStatusCode.OK)
+            assertEquals(false, flag("sent"))
+
+            // 面倒を減らす: OK がいる方法は、返事が来るまで切り替え終わりにできない
+            val chore = send(HttpMethod.Post, "$base/chores", """{"body":"x"}""", HttpStatusCode.Created)!!.long("id")
+            suspend fun current() = get("$base/chores").jsonArray.single().obj
+            send(HttpMethod.Post, "$base/chores/$chore/propose", "", HttpStatusCode.Accepted)
+            while (current().getValue("thinking").jsonPrimitive.boolean) Thread.sleep(20)
+            val choose = """{"title":"定期便にする"}"""
+            send(HttpMethod.Put, "$base/chores/$chore/choice", choose, HttpStatusCode.OK)
+            send(HttpMethod.Post, "$base/chores/$chore/done", "", HttpStatusCode.Conflict)
+            send(HttpMethod.Put, "$base/chores/$chore/answer", """{"title":"定期便にする","ok":true}""", HttpStatusCode.Forbidden)
+            http = admin
+            send(HttpMethod.Put, "$base/chores/$chore/answer", """{"title":"まとめて買う","ok":true}""", HttpStatusCode.Conflict)
+            send(HttpMethod.Put, "$base/chores/$chore/answer", """{"title":"定期便にする","ok":false}""", HttpStatusCode.OK)
+            assertEquals(JsonNull, current().getValue("chosen"))
+            http = staff
+            send(HttpMethod.Put, "$base/chores/$chore/choice", choose, HttpStatusCode.OK)
+            assertEquals(false, current().getValue("approved").jsonPrimitive.boolean)
+            http = admin
+            send(HttpMethod.Put, "$base/chores/$chore/answer", """{"title":"定期便にする","ok":true}""", HttpStatusCode.OK)
+            http = staff
+            // 同じ方法をもう一度押しても、もらった OK は消えない
+            send(HttpMethod.Put, "$base/chores/$chore/choice", choose, HttpStatusCode.OK)
+            send(HttpMethod.Post, "$base/chores/$chore/done", "", HttpStatusCode.OK)
+        }
+    }
 }

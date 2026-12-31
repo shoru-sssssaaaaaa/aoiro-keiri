@@ -6,6 +6,8 @@ import MonthlyChart from '../components/MonthlyChart'
 import EmptyState from '../components/EmptyState'
 import { currentTaxYear, filingDeadlines } from '../deadlines'
 import { Term } from '../components/Term'
+import { useSession } from '../session'
+import { choresToAnswer, invoicesToAnswer } from '../weekly'
 import { missingPayments, missingSummary } from '../monthlyPayments'
 
 interface Todo {
@@ -29,6 +31,9 @@ export default function Home() {
   const [inboxCount, setInboxCount] = useState(0)
   const [monthly, setMonthly] = useState<MonthlyPayment[]>([])
   const [outlook, setOutlook] = useState<TaxOutlookReport>()
+  const { company } = useSession()
+  const isAdmin = company?.role === 'ADMIN'
+  const [questions, setQuestions] = useState(0)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -46,12 +51,16 @@ export default function Home() {
     // 受信箱・毎月の支払い・税金の見込みは読めなくてもホームは出す
     api.taxOutlook(year).then((o) => !cancelled && setOutlook(o), () => undefined)
     api.inbox().then((l) => !cancelled && setInboxCount(l.length), () => undefined)
+    if (isAdmin) {
+      Promise.all([api.invoices(), api.chores()])
+        .then(([i, c]) => !cancelled && setQuestions(invoicesToAnswer(i).length + choresToAnswer(c).length), () => undefined)
+    }
     // 1〜3月は前の年の申告と今年の記帳が重なるので、両方の年を調べる
     const thisYear = Number(today().slice(0, 4))
     Promise.all([...new Set([year, thisYear])].map(api.monthlyPayments))
       .then((reports) => !cancelled && setMonthly(reports.flatMap((r) => r.payments)), () => undefined)
     return () => { cancelled = true }
-  }, [year])
+  }, [year, isAdmin])
 
   const category = useMemo(() => {
     const map = new Map(accounts.map((a) => [a.id, a.category]))
@@ -80,6 +89,7 @@ export default function Home() {
   const missingMonthly = missingPayments(monthly, today())
   const usesHousehold = ruleCount > 0
   const todos: Todo[] = [
+    ...(questions > 0 ? [{ done: false, title: '決めてほしいこと', detail: `${questions} 件が返事待ちです`, to: '/week/report' }] : []),
     ...(inboxCount > 0 ? [{ done: false, title: '受信箱のレシートを確認', detail: `${inboxCount} 件が「OK」待ちです`, to: '/inbox' }] : []),
     { done: stats.kinds.has('OPENING'), title: `${year}年の期首残高`, detail: stats.kinds.has('OPENING') ? '設定済み' : '1月1日時点の預金などを入力（前年から繰越もできます）', to: `/closing?year=${year}` },
     { done: stats.missingReceipts === 0, title: 'レシート・請求書の添付', detail: stats.missingReceipts ? `証憑のない経費が ${stats.missingReceipts} 件あります` : 'すべての経費に証憑があります', to: `/journal?filter=no-receipt&year=${year}` },

@@ -5,6 +5,7 @@ import { ToastProvider } from './components/Toast'
 import ThemeToggle from './components/ThemeToggle'
 import Home from './pages/Home'
 import LessWork from './pages/LessWork'
+import WeeklyReport from './pages/WeeklyReport'
 import WeeklyWork from './pages/WeeklyWork'
 import TransactionForm from './pages/TransactionForm'
 import JournalList from './pages/JournalList'
@@ -143,7 +144,7 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const location = useLocation()
   const { company } = useSession()
-  const title = location.pathname.startsWith('/journal/') ? '仕訳' : location.pathname.startsWith('/invoices/') ? '請求書' : location.pathname === '/week/less' ? '面倒を減らす' : TITLES[location.pathname] ?? '青色経理'
+  const title = location.pathname.startsWith('/journal/') ? '仕訳' : location.pathname.startsWith('/invoices/') ? '請求書' : location.pathname === '/week/less' ? '面倒を減らす' : location.pathname === '/week/report' ? '今週の報告' : TITLES[location.pathname] ?? '青色経理'
 
   useEffect(() => {
     document.title = `${title} | 青色経理`
@@ -196,6 +197,7 @@ export default function App() {
           {company ? <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/week" element={<WeeklyWork />} />
+            <Route path="/week/report" element={<WeeklyReport />} />
             <Route path="/week/less" element={<LessWork />} />
             <Route path="/inbox" element={<Inbox />} />
             <Route path="/new" element={<TransactionForm />} />

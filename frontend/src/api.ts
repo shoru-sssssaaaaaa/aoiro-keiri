@@ -122,8 +122,20 @@ export interface Chore {
   doneAt: string | null
   /** AI が考えている */
   thinking: boolean
+  /** OK がいる方法に、会社管理者が OK と答えた */
+  approved: boolean
   /** 案が出なかった理由 */
   error: string | null
+}
+
+/** この7日間の結果 */
+export interface WeeklyReport {
+  receiptsDone: number
+  receiptsWaiting: number
+  bought: string[]
+  toBuy: string[]
+  /** 30日以内か過ぎた期限のうち、済ませていないもの */
+  deadlines: Errand[]
 }
 
 /** 「今週のしごと」の買う物（BUY）と、期限のある用事（DEADLINE） */
@@ -414,6 +426,10 @@ export interface Invoice {
   nextCreated: boolean
   /** 「この月は作らない」と決めた最後の月（yyyy-MM） */
   nextSkippedMonth: string | null
+  /** 今の内容で送ってよいと、会社管理者が答えた */
+  sendApproved: boolean
+  /** 今の内容で取引先に送った */
+  sent: boolean
   createdAt: string
   updatedAt: string
 }
@@ -900,6 +916,11 @@ export const api = {
   reopenErrand: (id: number) => cr<Errand>(`/errands/${id}/reopen`, { method: 'POST' }),
   deleteErrand: (id: number) => cr<void>(`/errands/${id}`, { method: 'DELETE' }),
 
+  /** 期限のある用事を、頼んだ人が済ませた */
+  settleErrand: (id: number) => cr<Errand>(`/errands/${id}/settle`, { method: 'POST' }),
+  unsettleErrand: (id: number) => cr<Errand>(`/errands/${id}/unsettle`, { method: 'POST' }),
+  weeklyReport: () => cr<WeeklyReport>('/weekly-report'),
+
   chores: () => cr<Chore[]>('/chores'),
   createChore: (body: string) => cr<Chore>('/chores', json('POST', { body })),
   rewriteChore: (id: number, body: string) => cr<Chore>(`/chores/${id}`, json('PUT', { body })),
@@ -907,6 +928,8 @@ export const api = {
   proposeChore: (id: number) => cr<Chore>(`/chores/${id}/propose`, { method: 'POST' }),
   /** 案を選ぶ。null で選ぶ前に戻す */
   chooseProposal: (id: number, title: string | null) => cr<Chore>(`/chores/${id}/choice`, json('PUT', { title })),
+  /** OK がいる方法への答え。会社管理者だけ */
+  answerChore: (id: number, title: string, ok: boolean) => cr<Chore>(`/chores/${id}/answer`, json('PUT', { title, ok })),
   choreDone: (id: number) => cr<Chore>(`/chores/${id}/done`, { method: 'POST' }),
   reopenChore: (id: number) => cr<Chore>(`/chores/${id}/reopen`, { method: 'POST' }),
   deleteChore: (id: number) => cr<void>(`/chores/${id}`, { method: 'DELETE' }),
@@ -985,6 +1008,9 @@ export const api = {
   previewInvoice: (invoice: InvoiceInput, id?: number) =>
     download(companyPath(`/invoices/preview${id ? `?id=${id}` : ''}`), json('POST', invoice)),
   /** PDF を作って証憑として保存する */
+  /** 取引先に送ってよいと答える（会社管理者だけ）。アプリから送ることはない */
+  approveInvoice: (i: Pick<Invoice, 'id' | 'version'>, value: boolean) => cr<Invoice>(`/invoices/${i.id}/send-approval`, json('PUT', { version: i.version, value })),
+  markInvoiceSent: (i: Pick<Invoice, 'id' | 'version'>, value: boolean) => cr<Invoice>(`/invoices/${i.id}/sent`, json('PUT', { version: i.version, value })),
   issueInvoice: (id: number) => cr<Invoice>(`/invoices/${id}/issue`, { method: 'POST' }),
   bookInvoice: (id: number, entryDate: string, payment: 'RECEIVABLE' | 'PERSONAL' | 'BANK' | 'CASH', paidOn?: string) =>
     cr<Invoice>(`/invoices/${id}/book`, json('POST', { entryDate, payment, paidOn })),

@@ -1,4 +1,4 @@
-import type { Errand, Invoice, InvoiceInput } from './api'
+import type { Chore, ChoreProposal, Errand, Invoice, InvoiceInput } from './api'
 import { shiftMonth } from './invoice'
 
 /** 請求書が何月分か（yyyy-MM）。対象期間があればその月、なければ発行日の月 */
@@ -85,3 +85,17 @@ export function splitDeadlines(errands: Errand[], today: string, within = 30): {
     later: list.filter((e) => daysUntil(e.dueOn!, today) > within),
   }
 }
+
+const booked = (i: Invoice) => !!i.entry && !i.entry.deleted
+
+/** 会社管理者に「送ってよいですか」と聞く請求書。売上に記帳してあれば、もう送ったとみなす */
+export const invoicesToAnswer = (invoices: Invoice[]) => invoices.filter((i) => !i.sendApproved && !i.sent && !booked(i))
+
+/** 送ってよいと言われて、まだ送っていない請求書 */
+export const invoicesToSend = (invoices: Invoice[]) => invoices.filter((i) => i.sendApproved && !i.sent && !booked(i))
+
+/** 選んだ減らし方 */
+export const chosenProposal = (c: Chore): ChoreProposal | undefined => (c.chosen === null ? undefined : c.proposals?.[c.chosen])
+
+/** 始めてよいか、会社管理者に聞く方法 */
+export const choresToAnswer = (chores: Chore[]) => chores.filter((c) => !c.doneAt && !c.approved && chosenProposal(c)?.needsApproval)
