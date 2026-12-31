@@ -236,11 +236,11 @@ label.button:focus-within { outline: 3px solid var(--pop-sky); outline-offset: 2
 .chip.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); box-shadow: 0 2px 0 var(--accent); }
 
 .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0.25rem; background: var(--surface-2); border: 2px solid var(--border); border-radius: 999px; padding: 0.25rem; }
-.segmented button { background: none; color: var(--text-2); min-height: 38px; padding: 0.4rem 0.5rem; font-size: 0.88rem; font-weight: 700; white-space: nowrap; box-shadow: none; }
-.segmented button:hover { background: var(--tint-pink); transform: none; }
-.segmented button.active { background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 0 var(--accent-deep); }
+.segmented button, .segmented a { background: none; color: var(--text-2); min-height: 38px; padding: 0.4rem 0.5rem; font-size: 0.88rem; font-weight: 700; white-space: nowrap; box-shadow: none; }
+.segmented button:hover, .segmented a:hover { background: var(--tint-pink); transform: none; }
+.segmented button.active, .segmented a.active { background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 0 var(--accent-deep); }
 /* 選択肢の文字が長いときは、スマホで縦に並べる */
-@media (max-width: 599px) { .segmented button { padding-inline: 0.3rem; } .segmented.stack-narrow { grid-auto-flow: row; border-radius: 24px; } }
+@media (max-width: 599px) { .segmented button, .segmented a { padding-inline: 0.3rem; } .segmented.stack-narrow { grid-auto-flow: row; border-radius: 24px; } }
 
 .amount-input { display: flex; align-items: center; border: 2px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); padding-left: 0.8rem; }
 .amount-input.focused { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
@@ -750,6 +750,19 @@ button.entry-pick:hover { background: var(--tint-pink); border-color: var(--pop-
 
 /* ===== 今週のしごと ===== */
 .weekly { max-width: 720px; }
+.weekly-tabs { margin-bottom: 1rem; }
+.weekly-tabs a { display: grid; place-items: center; border-radius: 999px; text-decoration: none; }
+.weekly-reward { display: flex; align-items: center; justify-content: center; gap: 0.4rem; margin: 0 0 1rem; padding: 0.7rem 1rem; border-radius: 999px; background: var(--good-soft); color: var(--good); font-weight: 700; text-wrap: balance; }
+.weekly-reward svg { flex: none; }
+.chore h3 { margin: 0 0 0.6rem; font-size: 1.05rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+.chore-chosen { padding: 0.8rem 1rem; border-radius: var(--radius-sm); background: var(--accent-soft); }
+.chore-chosen .title { display: flex; align-items: center; gap: 0.4rem; font-weight: 700; }
+.chore-chosen .title svg { flex: none; color: var(--accent); }
+.chore-chosen .sub { font-size: 0.88rem; color: var(--text-2); }
+.chore-chosen + .weekly-note { margin-top: 0.5rem; }
+.chore-steps-title { margin: 0.9rem 0 0.3rem; font-weight: 700; font-size: 0.9rem; }
+.chore-steps { margin: 0 0 1rem; padding-left: 1.4rem; }
+.chore-steps li { margin: 0.25rem 0; overflow-wrap: anywhere; }
 .weekly-card-head { display: flex; align-items: flex-start; gap: 0.8rem; }
 .weekly-card-head > div { flex: 1; min-width: 0; }
 .weekly-card-head h3 { margin: 0; font-size: 1.05rem; font-weight: 700; }

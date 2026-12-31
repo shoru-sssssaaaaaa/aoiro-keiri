@@ -5,7 +5,9 @@ import jp.aoiro.keiri.ai.AiFailedException
 import jp.aoiro.keiri.ai.InboxWorker
 import jp.aoiro.keiri.ai.AiUnavailableException
 import jp.aoiro.keiri.ai.ChatAssistant
+import jp.aoiro.keiri.ai.ChoreAdvisor
 import jp.aoiro.keiri.ai.ClaudeChatAssistant
+import jp.aoiro.keiri.ai.ClaudeChoreAdvisor
 import jp.aoiro.keiri.ai.ClaudePreviousReturnAnalyzer
 import jp.aoiro.keiri.ai.ClaudeReceiptAnalyzer
 import jp.aoiro.keiri.ai.ClaudeStructured
@@ -42,6 +44,7 @@ class Services(
     val receiptAnalyzer: ReceiptAnalyzer? = null,
     val previousReturnAnalyzer: PreviousReturnAnalyzer? = null,
     val chatAssistant: ChatAssistant? = null,
+    val choreAdvisor: ChoreAdvisor? = null,
 ) {
     val accounts = AccountRepository(db)
     val users = UserRepository(db)
@@ -96,6 +99,7 @@ class CompanyServices(db: Database, storage: FileStorage, val companyId: Int) {
     val invoices = InvoiceRepository(db, receipts, journals, companyId)
     val monthlyPayments = MonthlyPaymentRepository(db, companyId)
     val errands = ErrandRepository(db, companyId)
+    val chores = ChoreRepository(db, companyId)
 }
 
 /**
@@ -117,7 +121,7 @@ fun main() {
         password = env["APP_PASSWORD"],
         secureCookie = env["COOKIE_SECURE"] == "true",
     )
-    // ANTHROPIC_API_KEY があるときだけ、レシートのAI読み取りと「AIに質問」を有効にする
+    // ANTHROPIC_API_KEY があるときだけ、レシートのAI読み取りと「AIに質問」「面倒を減らす」の案を有効にする
     val claude = env["ANTHROPIC_API_KEY"]?.takeIf { it.isNotBlank() }?.let {
         ClaudeStructured(
             apiKey = it,
@@ -127,7 +131,10 @@ fun main() {
     }
     embeddedServer(Netty, port = env["PORT"]?.toInt() ?: 8080, host = "0.0.0.0") {
         module(
-            Services(db, storage, claude?.let(::ClaudeReceiptAnalyzer), claude?.let(::ClaudePreviousReturnAnalyzer), claude?.let { ClaudeChatAssistant(it) }),
+            Services(
+                db, storage, claude?.let(::ClaudeReceiptAnalyzer), claude?.let(::ClaudePreviousReturnAnalyzer),
+                claude?.let { ClaudeChatAssistant(it) }, claude?.let(::ClaudeChoreAdvisor),
+            ),
             config,
         )
     }.start(wait = true)

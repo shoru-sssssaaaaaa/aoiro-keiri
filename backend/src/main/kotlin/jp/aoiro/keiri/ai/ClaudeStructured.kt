@@ -46,7 +46,7 @@ class ClaudeStructured(apiKey: String, val model: String, baseUrl: String? = nul
             throw AiFailedException("AIに接続できませんでした", e)
         }
         when (response.stopReason().orElse(null)) {
-            BetaStopReason.REFUSAL -> throw AiFailedException("AIが${what}の読み取りを断りました")
+            BetaStopReason.REFUSAL -> throw AiFailedException("AIが${what}を断りました")
             BetaStopReason.MAX_TOKENS -> throw AiFailedException("AIの応答が途中で切れました")
             else -> {}
         }

@@ -105,6 +105,23 @@ export interface InboxItem {
   entryId: number | null
 }
 
+/** 「面倒を減らす」の案。needsApproval は、始める前に頼んだ人の OK がいるもの */
+export interface ChoreProposal {
+  title: string
+  benefit: string
+  steps: string[]
+  needsApproval: boolean
+}
+
+/** 面倒だった作業。proposals が null なら案はまだない。chosen は選んだ案の番号 */
+export interface Chore {
+  id: number
+  body: string
+  proposals: ChoreProposal[] | null
+  chosen: number | null
+  doneAt: string | null
+}
+
 /** 「今週のしごと」の買う物（BUY）と、期限のある用事（DEADLINE） */
 export interface Errand {
   id: number
@@ -878,6 +895,19 @@ export const api = {
   errandDone: (id: number, receiptId?: number) => cr<Errand>(`/errands/${id}/done`, json('POST', { receiptId })),
   reopenErrand: (id: number) => cr<Errand>(`/errands/${id}/reopen`, { method: 'POST' }),
   deleteErrand: (id: number) => cr<void>(`/errands/${id}`, { method: 'DELETE' }),
+
+  chores: () => cr<Chore[]>('/chores'),
+  createChore: (body: string) => cr<Chore>('/chores', json('POST', { body })),
+  /** AI に減らし方の案を出してもらい、保存する */
+  proposeChore: (id: number) => cr<Chore>(`/chores/${id}/propose`, { method: 'POST' }),
+  /** 案を選ぶ。null で選ぶ前に戻す */
+  chooseProposal: (id: number, title: string | null) => cr<Chore>(`/chores/${id}/choice`, json('PUT', { title })),
+  choreDone: (id: number) => cr<Chore>(`/chores/${id}/done`, { method: 'POST' }),
+  reopenChore: (id: number) => cr<Chore>(`/chores/${id}/reopen`, { method: 'POST' }),
+  deleteChore: (id: number) => cr<void>(`/chores/${id}`, { method: 'DELETE' }),
+  monthlyReward: () => cr<{ amount: number | null }>('/monthly-reward'),
+  /** 変更できるのは会社管理者だけ */
+  saveMonthlyReward: (amount: number | null) => cr<{ amount: number | null }>('/monthly-reward', json('PUT', { amount })),
 
   profitAndLoss: (year: number) => cr<ProfitAndLoss>(`/reports/profit-and-loss?year=${year}`),
   trialBalance: (year: number) => cr<TrialBalanceRow[]>(`/reports/trial-balance?year=${year}`),

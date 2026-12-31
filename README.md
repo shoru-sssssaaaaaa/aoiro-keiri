@@ -88,6 +88,8 @@ cd frontend && npm install && npm run dev   # http://localhost:5173 （/api は 
 - 費用は API の従量課金に、Web 検索の料金（1,000回で10ドル。2026年12月時点）が加わります。[Claude Console の設定](https://platform.claude.com/settings/capabilities)で Web 検索を止めると、検索なしで答えます。
 - AI が読むのは `backend/src/main/resources/manual.json` です。マニュアルか用語集を直したら、`cd frontend && npm run manual:export` で作り直します（ずれていると `npm test` が失敗します）。
 
+「今週のしごと」の「面倒を減らす」も同じキーで動きます。送るのは、面倒だったことの欄に書いた文だけです。
+
 ## 撮るだけ受信箱（スマホからレシートを送る）
 
 メニューの「受信箱」（スマホは下の真ん中のカメラボタン）から、レシートを撮る・写真を選ぶだけで送れます。

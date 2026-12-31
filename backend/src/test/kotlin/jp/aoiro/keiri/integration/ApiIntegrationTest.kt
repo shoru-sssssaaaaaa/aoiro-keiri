@@ -50,12 +50,13 @@ class ApiIntegrationTest {
         analyzer: ReceiptAnalyzer? = null,
         returnAnalyzer: PreviousReturnAnalyzer? = null,
         chat: ChatAssistant? = null,
+        advisor: ChoreAdvisor? = null,
         block: suspend ApplicationTestBuilder.() -> Unit,
     ) {
         val db = Database.connect(url, user, password)
         try {
             testApplication {
-                application { module(Services(db, LocalFileStorage(Files.createTempDirectory("receipts")), analyzer, returnAnalyzer, chat), AppConfig("admin", "admin-password")) }
+                application { module(Services(db, LocalFileStorage(Files.createTempDirectory("receipts")), analyzer, returnAnalyzer, chat, advisor), AppConfig("admin", "admin-password")) }
                 http = login("admin", "admin-password")
                 block()
             }
@@ -1164,5 +1165,59 @@ class ApiIntegrationTest {
         // 作らない月があっても、その次の月の分は作れる
         assertEquals(JsonNull, send(HttpMethod.Put, "$base/$id/next-skip", """{"month":null}""", HttpStatusCode.OK)!!.obj.getValue("nextSkippedMonth"))
         send(HttpMethod.Post, "$base/$id/next", body("0004"), HttpStatusCode.Created)
+    }
+
+    /** 面倒を減らす: 書く → AI の案 → 選ぶ → 切り替え終わり */
+    @Test
+    fun chores() {
+        var answer: () -> List<ChoreProposal> = { throw AiFailedException("AIに接続できませんでした") }
+        val fake = object : ChoreAdvisor {
+            override fun propose(chore: String): List<ChoreProposal> {
+                assertEquals("インクの注文", chore)
+                return answer()
+            }
+        }
+        app(advisor = fake) {
+            val base = "/api/companies/1/chores"
+            send(HttpMethod.Post, base, """{"body":"  "}""", HttpStatusCode.BadRequest)
+            val id = send(HttpMethod.Post, base, """{"body":" インクの注文 "}""", HttpStatusCode.Created)!!.long("id")
+            suspend fun current() = get(base).jsonArray.single().obj
+            // AI が失敗しても、書いた文は残る
+            send(HttpMethod.Post, "$base/$id/propose", "", HttpStatusCode.BadGateway)
+            assertEquals(JsonNull, current().getValue("proposals"))
+            answer = { throw IllegalArgumentException("何の注文か書いてください") }
+            send(HttpMethod.Post, "$base/$id/propose", "", HttpStatusCode.BadRequest)
+            send(HttpMethod.Post, "$base/$id/done", "", HttpStatusCode.Conflict)
+
+            answer = { listOf(ChoreProposal("定期便にする", "注文がいらなくなります", listOf("申し込む"), true), ChoreProposal("まとめて買う", "回数が減ります")) }
+            send(HttpMethod.Post, "$base/$id/propose", "", HttpStatusCode.OK)
+            send(HttpMethod.Put, "$base/$id/choice", """{"title":"前の案"}""", HttpStatusCode.Conflict)
+            send(HttpMethod.Put, "$base/$id/choice", """{"title":"まとめて買う"}""", HttpStatusCode.OK)
+            assertEquals(1, current().getValue("chosen").jsonPrimitive.int)
+            // 選んだ後は案を出し直さない
+            send(HttpMethod.Post, "$base/$id/propose", "", HttpStatusCode.Conflict)
+            send(HttpMethod.Put, "$base/$id/choice", """{"title":null}""", HttpStatusCode.OK)
+            assertEquals(JsonNull, current().getValue("chosen"))
+            send(HttpMethod.Put, "$base/$id/choice", """{"title":"定期便にする"}""", HttpStatusCode.OK)
+            send(HttpMethod.Post, "$base/$id/done", "", HttpStatusCode.OK)
+            send(HttpMethod.Put, "$base/$id/choice", """{"title":null}""", HttpStatusCode.Conflict)
+            send(HttpMethod.Post, "$base/$id/reopen", "", HttpStatusCode.OK)
+
+            val other = send(HttpMethod.Post, "/api/admin/companies", """{"name":"別の会社"}""", HttpStatusCode.Created)!!.long("id")
+            assertEquals(0, get("/api/companies/$other/chores").jsonArray.size)
+            send(HttpMethod.Post, "/api/companies/$other/chores/$id/propose", "", HttpStatusCode.NotFound)
+            assertEquals(HttpStatusCode.NoContent, http.delete("$base/$id").status)
+
+            val reward = "/api/companies/1/monthly-reward"
+            assertEquals(JsonNull, get(reward).obj.getValue("amount"))
+            send(HttpMethod.Put, reward, """{"amount":0}""", HttpStatusCode.BadRequest)
+            send(HttpMethod.Put, reward, """{"amount":12000}""", HttpStatusCode.OK)
+            assertEquals(12000, get(reward).obj.getValue("amount").jsonPrimitive.int)
+            assertEquals(JsonNull, get("/api/companies/$other/monthly-reward").obj.getValue("amount"))
+        }
+        app { // AI がないとき
+            val id = send(HttpMethod.Post, "/api/companies/1/chores", """{"body":"x"}""", HttpStatusCode.Created)!!.long("id")
+            send(HttpMethod.Post, "/api/companies/1/chores/$id/propose", "", HttpStatusCode.ServiceUnavailable)
+        }
     }
 }

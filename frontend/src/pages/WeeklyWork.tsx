@@ -4,6 +4,7 @@ import { api, ApiError, today, yen, type Account, type Errand, type InboxItem, t
 import EmptyState from '../components/EmptyState'
 import Icon, { type IconName } from '../components/Icon'
 import { useToast } from '../components/Toast'
+import WeeklyTabs from '../components/WeeklyTabs'
 import { draftEntry, draftFrom, draftProblem } from '../inboxDraft'
 import { invoiceTotals } from '../invoice'
 import { lastPayment, PAYMENTS } from '../payments'
@@ -144,6 +145,7 @@ export default function WeeklyWork() {
 
   return (
     <section className="weekly">
+      <WeeklyTabs />
       <div className="page-head">
         <div>
           <h2>今週のしごと</h2>

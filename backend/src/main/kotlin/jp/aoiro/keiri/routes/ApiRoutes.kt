@@ -263,6 +263,27 @@ fun Route.apiRoutes(s: Services) {
         }
     }
 
+    route("/chores") {
+        get { call.respond(call.company.services.chores.list()) }
+        post { call.respond(HttpStatusCode.Created, call.company.services.chores.create(call.receive(), call.user.id)) }
+        // AI に送るのは書かれた文だけ。失敗しても書いた文は残っているので、もう一度呼べばよい
+        post("/{id}/propose") {
+            val advisor = s.choreAdvisor ?: throw AiUnavailableException("AIの案は使えません（ANTHROPIC_API_KEY が未設定）")
+            val repository = call.company.services.chores
+            val chore = repository.get(call.longParam("id"))
+            if (chore.chosen != null) throw ConflictException("もう方法を選んであります")
+            val proposals = withContext(Dispatchers.IO) { advisor.propose(chore.body) }
+            call.respond(repository.saveProposals(chore.id, proposals))
+        }
+        put("/{id}/choice") { call.respond(call.company.services.chores.choose(call.longParam("id"), call.receive<ChoreChoice>().title)) }
+        post("/{id}/done") { call.respond(call.company.services.chores.done(call.longParam("id"))) }
+        post("/{id}/reopen") { call.respond(call.company.services.chores.reopen(call.longParam("id"))) }
+        delete("/{id}") {
+            call.company.services.chores.delete(call.longParam("id"))
+            call.respond(HttpStatusCode.NoContent)
+        }
+    }
+
     route("/receipts") {
         get {
             val q = call.request.queryParameters
