@@ -37,6 +37,10 @@ data class Invoice(
     val nextCreated: Boolean,
     /** 「この月は作らない」と決めた最後の月（yyyy-MM） */
     val nextSkippedMonth: String?,
+    /** 今の内容で送ってよいと、会社管理者が答えた */
+    val sendApproved: Boolean,
+    /** 今の内容で取引先に送った */
+    val sent: Boolean,
     val createdAt: String,
     val updatedAt: String,
 )
@@ -66,6 +70,10 @@ data class InvoicePaymentRequest(val entryDate: String, val account: String = "B
 /** month（yyyy-MM）までは作らないと決める。null で取り消す */
 @Serializable
 data class SkipNextInvoiceRequest(val month: String?)
+
+/** version は画面で見ていた内容。見ていない内容に OK しないために使う。value が false なら取り消す */
+@Serializable
+data class InvoiceSendRequest(val version: Int, val value: Boolean = true)
 
 @Serializable
 data class NextInvoiceNumber(val invoiceNo: String)
@@ -101,6 +109,27 @@ class InvoiceRepository(
         val date = month?.let { Date.valueOf(parseDate("$it-01", "月")) }
         update("update invoices set next_skipped_month = cast(? as date) where id = ? and company_id = ?", date, id, companyId)
         load(id)!!
+    }
+
+    /** 取引先に送ってよいと答える（会社管理者だけ） */
+    fun approveSending(id: Long, req: InvoiceSendRequest): Invoice = db.tx {
+        lockVersion(id, req.version)
+        update("update invoices set send_approved_version = ? where id = ? and company_id = ?", req.version.takeIf { req.value }, id, companyId)
+        load(id)!!
+    }
+
+    /** 取引先に送った。byAdmin なら OK を待たずに送れる */
+    fun markSent(id: Long, req: InvoiceSendRequest, byAdmin: Boolean): Invoice = db.tx {
+        val current = lockVersion(id, req.version)
+        if (req.value && !byAdmin && !current.sendApproved) throw ConflictException("送ってよいか、頼んだ人の返事を待っています")
+        update("update invoices set sent_version = ? where id = ? and company_id = ?", req.version.takeIf { req.value }, id, companyId)
+        load(id)!!
+    }
+
+    private fun Connection.lockVersion(id: Long, version: Int): Invoice {
+        val current = lock(id)
+        if (current.version != version) throw ConflictException("請求書の内容が変わっています。もう一度確かめてください")
+        return current
     }
 
     private fun Connection.createIn(req: SaveInvoiceRequest): Invoice {
@@ -177,7 +206,11 @@ class InvoiceRepository(
                 if (issuer.name.isEmpty()) throw IllegalArgumentException("「会社とメンバー」の「請求書の発行元」を設定してください（正式名称が必要です）")
                 if (locked.input.issuer != issuer) {
                     update(
-                        "update invoices set data = ?::jsonb, version = version + 1, updated_at = now() where id = ? and company_id = ?",
+                        // 発行元を入れるだけなので、送ってよいという答えと、送った記録は引き継ぐ
+                        """update invoices set data = ?::jsonb, version = version + 1, updated_at = now(),
+                           send_approved_version = case when send_approved_version = version then version + 1 end,
+                           sent_version = case when sent_version = version then version + 1 end
+                           where id = ? and company_id = ?""",
                         json.encodeToString(InvoiceInput.serializer(), locked.input.copy(issuer = issuer)), id, companyId,
                     )
                 }
@@ -409,12 +442,14 @@ class InvoiceRepository(
             paidEntry = entryRef(row.paidEntryId, revenue = false),
             nextCreated = row.nextCreated,
             nextSkippedMonth = row.nextSkippedMonth,
+            sendApproved = row.sendApprovedVersion == row.version,
+            sent = row.sentVersion == row.version,
             createdAt = row.createdAt,
             updatedAt = row.updatedAt,
         )
     }
 
-    private class Row(val data: String, val version: Int, val issuedVersion: Int?, val entryId: Long?, val paidEntryId: Long?, val nextCreated: Boolean, val nextSkippedMonth: String?, val createdAt: String, val updatedAt: String)
+    private class Row(val data: String, val version: Int, val issuedVersion: Int?, val entryId: Long?, val paidEntryId: Long?, val nextCreated: Boolean, val nextSkippedMonth: String?, val sendApprovedVersion: Int?, val sentVersion: Int?, val createdAt: String, val updatedAt: String)
 
     private fun ResultSet.toRow() = Row(
         data = getString("data"),
@@ -424,6 +459,8 @@ class InvoiceRepository(
         paidEntryId = getLongOrNull("paid_entry_id"),
         nextCreated = getLongOrNull("next_invoice_id") != null,
         nextSkippedMonth = getDate("next_skipped_month")?.toString()?.take(7),
+        sendApprovedVersion = getInt("send_approved_version").let { if (wasNull()) null else it },
+        sentVersion = getInt("sent_version").let { if (wasNull()) null else it },
         createdAt = getTimestamp("created_at").toInstant().toString(),
         updatedAt = getTimestamp("updated_at").toInstant().toString(),
     )

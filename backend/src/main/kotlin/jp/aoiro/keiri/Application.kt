@@ -100,6 +100,7 @@ class CompanyServices(db: Database, storage: FileStorage, val companyId: Int) {
     val monthlyPayments = MonthlyPaymentRepository(db, companyId)
     val errands = ErrandRepository(db, companyId)
     val chores = ChoreRepository(db, companyId)
+    val weeklyReport = WeeklyReportRepository(db, errands, companyId)
 }
 
 /**

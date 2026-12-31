@@ -5,6 +5,7 @@ import Icon from '../components/Icon'
 import { useToast } from '../components/Toast'
 import WeeklyTabs from '../components/WeeklyTabs'
 import { useSession } from '../session'
+import { chosenProposal } from '../weekly'
 
 const POLL_MS = 2500
 /** これより多くは案を出してもらえない（サーバー側の上限） */
@@ -115,7 +116,7 @@ export default function LessWork() {
 
       {!chores && !error && <p className="hint">読み込み中…</p>}
       {open.map((c) => {
-        const chosen = c.chosen === null ? undefined : c.proposals?.[c.chosen]
+        const chosen = chosenProposal(c)
         return (
           <article key={c.id} className="card chore">
             {editing === c.id
@@ -124,7 +125,7 @@ export default function LessWork() {
             {editing === c.id ? null : c.thinking ? (
               <p className="hint" role="status">AIが減らし方を考えています…（1分ほどかかることがあります。画面を閉じても続きます）</p>
             ) : chosen ? (
-              <Chosen proposal={chosen}
+              <Chosen proposal={chosen} approved={c.approved}
                 onDone={() => act(() => api.choreDone(c.id), 'ひとつ減りました。おつかれさまでした')}
                 onBack={() => act(() => api.chooseProposal(c.id, null), '案の一覧に戻しました')} />
             ) : (
@@ -190,17 +191,20 @@ function Rewrite({ body, hasProposals, onSave, onCancel }: { body: string; hasPr
 }
 
 function ApprovalNote() {
-  return <div className="weekly-note"><Icon name="alert" size={14} />始める前に、頼んだ人に確かめてください</div>
+  return <div className="weekly-note"><Icon name="alert" size={14} />頼んだ人のOKがいる方法です。選ぶと「今週の報告」で聞きます</div>
 }
 
-function Chosen({ proposal, onDone, onBack }: { proposal: ChoreProposal; onDone: () => Promise<unknown>; onBack: () => Promise<unknown> }) {
+function Chosen({ proposal, approved, onDone, onBack }: { proposal: ChoreProposal; approved: boolean; onDone: () => Promise<unknown>; onBack: () => Promise<unknown> }) {
+  const waiting = proposal.needsApproval && !approved
   return (
     <>
       <div className="chore-chosen">
         <div className="title"><Icon name="check" size={18} />{proposal.title}</div>
         <div className="sub">{proposal.benefit}</div>
       </div>
-      {proposal.needsApproval && <ApprovalNote />}
+      {proposal.needsApproval && (waiting
+        ? <div className="weekly-note"><Icon name="alert" size={14} />頼んだ人の返事を待っています。OKが出るまで、申し込みなどは待ってください</div>
+        : <p className="chore-ok"><Icon name="check" size={16} />頼んだ人のOKが出ています</p>)}
       {proposal.steps.length > 0 && (
         <>
           <p className="chore-steps-title">最初に1回だけやること</p>
@@ -208,7 +212,7 @@ function Chosen({ proposal, onDone, onBack }: { proposal: ChoreProposal; onDone:
         </>
       )}
       <div className="row">
-        <button type="button" onClick={() => void onDone()}>切り替え終わった</button>
+        {!waiting && <button type="button" onClick={() => void onDone()}>切り替え終わった</button>}
         <button type="button" className="secondary" onClick={() => void onBack()}>ほかの案にする</button>
       </div>
     </>

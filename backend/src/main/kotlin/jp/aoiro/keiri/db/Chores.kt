@@ -16,6 +16,8 @@ data class Chore(
     val chosen: Int?,
     val doneAt: String?,
     val thinking: Boolean,
+    /** OK がいる方法に、頼んだ人が OK と答えた */
+    val approved: Boolean,
     /** 案が出なかった理由 */
     val error: String?,
 )
@@ -26,6 +28,10 @@ data class ChoreInput(val body: String)
 /** title は選ぶ案の名前。null なら選ぶ前に戻す（番号だと、案を出し直した後に別の案を選んでしまう） */
 @Serializable
 data class ChoreChoice(val title: String? = null)
+
+/** title は聞かれている方法の名前。答える前に別の方法に替わっていたら受け付けない */
+@Serializable
+data class ChoreAnswer(val title: String, val ok: Boolean)
 
 @Serializable
 data class MonthlyReward(val amount: Int? = null)
@@ -82,7 +88,8 @@ class ChoreRepository(private val db: Database, private val companyId: Int) {
         Unit
     }
 
-    fun choose(id: Long, title: String?): Chore = db.tx {
+    /** byAdmin なら本人が決める人なので、OK は聞かない */
+    fun choose(id: Long, title: String?, byAdmin: Boolean): Chore = db.tx {
         val current = lock(id)
         if (current.doneAt != null) throw ConflictException("もう切り替え終わっています")
         val index = title?.let { t ->
@@ -90,14 +97,30 @@ class ChoreRepository(private val db: Database, private val companyId: Int) {
                 ?: throw ConflictException("その案は、書き直されてなくなりました")
         }
         if (index != null && current.chosen != null && current.chosen != index) throw ConflictException("ほかの方法がもう選んであります")
-        update("update chores set chosen = ? where id = ?", index, id)
+        update(
+            "update chores set chosen = ?, error = null, approved_at = case when ? then coalesce(approved_at, now()) when chosen is not distinct from ? then approved_at end where id = ?",
+            index, index != null && byAdmin, index, id,
+        )
         load(id)
     }
+
+    /** 頼んだ人の答え。見送りなら、選ぶ前に戻して理由を出す */
+    fun answer(id: Long, answer: ChoreAnswer): Chore = db.tx {
+        val current = lock(id)
+        if (current.chosenProposal()?.title != answer.title) throw ConflictException("ほかの方法に替わっています。画面を開き直してください")
+        if (current.doneAt != null) throw ConflictException("もう切り替え終わっています")
+        if (answer.ok) update("update chores set approved_at = now() where id = ?", id)
+        else update("update chores set chosen = null, approved_at = null, error = ? where id = ?", "「${answer.title}」は、今回は見送ることになりました。ほかの案を選んでください", id)
+        load(id)
+    }
+
+    private fun Chore.chosenProposal() = chosen?.let { proposals?.getOrNull(it) }
 
     fun done(id: Long): Chore = db.tx {
         val current = lock(id)
         if (current.chosen == null) throw ConflictException("先に方法を選んでください")
         if (current.doneAt != null) throw ConflictException("もう切り替え終わっています")
+        if (current.chosenProposal()?.needsApproval == true && !current.approved) throw ConflictException("頼んだ人の返事を待っています")
         update("update chores set done_at = now() where id = ?", id)
         load(id)
     }
@@ -135,6 +158,7 @@ class ChoreRepository(private val db: Database, private val companyId: Int) {
         chosen = rs.getInt("chosen").takeUnless { rs.wasNull() },
         doneAt = rs.getTimestamp("done_at")?.toInstant()?.toString(),
         thinking = rs.getBoolean("thinking"),
+        approved = rs.getTimestamp("approved_at") != null,
         error = rs.getString("error"),
     )
 

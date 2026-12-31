@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Errand, Invoice } from './api'
-import { draftNotes, dueLabel, monthlyNumber, nextInvoiceDrafts, splitDeadlines } from './weekly'
+import type { Chore, Errand, Invoice } from './api'
+import { choresToAnswer, draftNotes, dueLabel, invoicesToAnswer, invoicesToSend, monthlyNumber, nextInvoiceDrafts, splitDeadlines } from './weekly'
 
 const inv = (id: number, month: string, client = 'A社', nextCreated = false) => ({
   id, nextCreated, nextSkippedMonth: null,
@@ -72,5 +72,21 @@ describe('期限', () => {
     expect(dueLabel('2027-01-03', '2026-12-31')).toBe('あと3日')
     expect(dueLabel('2026-12-31', '2026-12-31')).toBe('今日まで')
     expect(dueLabel('2026-12-30', '2026-12-31')).toBe('1日過ぎています')
+  })
+})
+
+describe('会社管理者に聞くこと', () => {
+  const i = (patch: Partial<Invoice>) => ({ ...inv(1, '2026-12'), entry: null, paidEntry: null, sendApproved: false, sent: false, ...patch }) as Invoice
+  const entry = (deleted: boolean, receivable = 0) => ({ id: 1, deleted, receivable }) as Invoice['entry']
+  it('答えも送付も入金もない請求書だけ聞く（記帳しただけなら聞く）', () => {
+    const list = [i({ id: 1 }), i({ id: 2, sendApproved: true }), i({ id: 3, sent: true }), i({ id: 4, entry: entry(false) }), i({ id: 5, entry: entry(true) }), i({ id: 6, entry: entry(false, 1000) }), i({ id: 7, entry: entry(false, 1000), paidEntry: entry(false) })]
+    expect(invoicesToAnswer(list).map((x) => x.id)).toEqual([1, 5, 6])
+    expect(invoicesToSend(list).map((x) => x.id)).toEqual([2])
+  })
+  it('OK がいる方法を選んで、まだ答えのないものだけ聞く', () => {
+    const c = (id: number, patch: Partial<Chore>) => ({
+      id, body: '', chosen: 0, approved: false, doneAt: null, proposals: [{ title: 'a', benefit: '', steps: [], needsApproval: true }, { title: 'b', benefit: '', steps: [], needsApproval: false }], ...patch,
+    }) as Chore
+    expect(choresToAnswer([c(1, {}), c(2, { chosen: null }), c(3, { chosen: 1 }), c(4, { approved: true }), c(5, { proposals: null, chosen: null })]).map((x) => x.id)).toEqual([1])
   })
 })
