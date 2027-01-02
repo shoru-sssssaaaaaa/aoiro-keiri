@@ -383,7 +383,7 @@ fun Route.apiRoutes(s: Services) {
     route("/invoices") {
         get { call.respond(call.company.services.invoices.list(deleted = call.request.queryParameters["deleted"] == "true")) }
         post { call.respond(HttpStatusCode.Created, call.company.services.invoices.create(call.receive())) }
-        get("/next-number") { call.respond(call.company.services.invoices.nextNumber()) }
+        get("/next-number") { call.respond(call.company.services.invoices.nextNumber(call.request.queryParameters["prefer"]?.ifBlank { null })) }
         // 保存せずに PDF を作って返す（画面での確認用）
         post("/preview") {
             val id = call.request.queryParameters["id"]?.toLongOrNull()

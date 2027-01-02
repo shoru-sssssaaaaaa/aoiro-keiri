@@ -211,6 +211,8 @@ class InvoiceRepository(
         if (taken) {
             update("update invoices set entry_id = null, paid_entry_id = null where id = ?", id)
             update("update receipts set entry_id = null where company_id = ? and invoice_id = ?", companyId, id)
+        } else if (inv.entry != null && inv.paidEntry?.deleted != false) {
+            paymentOnDeleted(inv.entry.id, id)?.let { update("update invoices set paid_entry_id = ? where id = ?", it, id) }
         }
         update(
             """update receipts set deleted_at = null, deleted_by = null
@@ -364,17 +366,18 @@ class InvoiceRepository(
         return load(inv.id)!!
     }
 
-    fun nextNumber(): NextInvoiceNumber = db.read {
+    /** 次の請求書番号。[prefer]（月を表す番号など）が空いていればそれ */
+    fun nextNumber(prefer: String? = null): NextInvoiceNumber = db.read {
         // 送ったあとで削除した請求書の番号は、取引先の手元にあるのですすめない。送っていなければ同じ番号で作り直せる
         val used = "company_id = ? and (deleted_at is null or sent_version is not null)"
         val last = query("select invoice_no from invoices where $used order by id desc limit 1", companyId) { it.getString(1) }.firstOrNull()
-        var candidate = InvoiceCalculator.nextNumber(last)
+        var candidate = prefer ?: InvoiceCalculator.nextNumber(last)
         // 進めた番号が使われていたら、空くまで進める
         repeat(100) {
             if (query("select 1 from invoices where $used and invoice_no = ?", companyId, candidate) { true }.isEmpty()) {
                 return@read NextInvoiceNumber(candidate)
             }
-            candidate = InvoiceCalculator.nextNumber(candidate)
+            candidate = InvoiceCalculator.nextNumber(if (candidate == prefer) last else candidate)
         }
         NextInvoiceNumber(candidate)
     }
@@ -420,11 +423,23 @@ class InvoiceRepository(
     }
 
     /** 入金の仕訳が残っているうちは、売上の仕訳を付け替えない（入金を二重に記録しないため） */
-    private fun requireNoPayment(inv: Invoice) {
+    private fun Connection.requireNoPayment(inv: Invoice) {
         if (inv.paidEntry != null && !inv.paidEntry.deleted) {
+            // 削除した請求書から引き継いだ入金なら、外しても、次にひも付けた請求書がまた引き継ぐ
+            if (inv.entry != null && paymentOnDeleted(inv.entry.id, inv.id) == inv.paidEntry.id) return
             throw ConflictException("入金を記録済みです。付け替えるときは、先に入金の仕訳を削除してください")
         }
     }
+
+    /**
+     * 同じ売上にひも付いていた、削除済みのほかの請求書で記録した入金の仕訳。
+     * 「請求書だけ削除」して作り直したり元に戻したりしたときに引き継ぐ（入金を二重に記録しないため）
+     */
+    private fun Connection.paymentOnDeleted(entryId: Long, exceptId: Long): Long? = query(
+        """select v.paid_entry_id from invoices v join journal_entries j on j.id = v.paid_entry_id and j.deleted_at is null
+           where v.company_id = ? and v.entry_id = ? and v.id <> ? and v.deleted_at is not null order by v.deleted_at desc limit 1""",
+        companyId, entryId, exceptId,
+    ) { it.getLong(1) }.firstOrNull()
 
     private fun Connection.linkIn(id: Long, entryId: Long) {
         val inv = load(id)!!
@@ -434,12 +449,7 @@ class InvoiceRepository(
         if (previous != null) {
             update("update receipts set entry_id = null where company_id = ? and invoice_id = ? and entry_id = ?", companyId, id, previous)
         }
-        // 同じ売上の請求書を「請求書だけ削除」して作り直したときは、記録済みの入金も引き継ぐ（入金を二重に記録しないため）
-        val paid = query(
-            """select v.paid_entry_id from invoices v join journal_entries j on j.id = v.paid_entry_id and j.deleted_at is null
-               where v.company_id = ? and v.entry_id = ? and v.deleted_at is not null order by v.deleted_at desc limit 1""",
-            companyId, entryId,
-        ) { it.getLong(1) }.firstOrNull()
+        val paid = paymentOnDeleted(entryId, id)
         update("update invoices set entry_id = ?, paid_entry_id = ?, updated_at = now() where id = ? and company_id = ?", entryId, paid, id, companyId)
         // 作った PDF をすべてその仕訳の証憑にする
         update("update receipts set entry_id = ? where company_id = ? and invoice_id = ?", entryId, companyId, id)

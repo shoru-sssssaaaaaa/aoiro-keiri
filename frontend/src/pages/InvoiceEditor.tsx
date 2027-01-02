@@ -86,11 +86,12 @@ export default function InvoiceEditor() {
     const from = params.get('from')
     // 「今週のしごと」から: その月の分まで進め、もとの請求書の「次の月」として作る
     const month = params.get('month')?.match(/^\d{4}-(0[1-9]|1[0-2])$/)?.[0]
-    Promise.all([api.nextInvoiceNumber(), api.invoiceIssuer(), from ? api.invoice(Number(from)) : Promise.resolve(undefined)])
-      .then(([{ invoiceNo }, settings, source]) => {
+    Promise.all([api.invoiceIssuer(), from ? api.invoice(Number(from)) : Promise.resolve(undefined)])
+      .then(async ([settings, source]) => {
+        const { invoiceNo } = await api.nextInvoiceNumber(month && source ? monthlyNumber(source.input, month) : null)
         setCompanyIssuer(settings)
         const issuer = settings.saved ? settings.issuer : EMPTY_ISSUER
-        const input = source ? { ...(month ? shiftToMonth(source.input, month) : shiftMonth(source.input)), invoiceNo: (month && monthlyNumber(source.input, month)) || invoiceNo, issuer } : blankInvoice(invoiceNo, issuer)
+        const input = source ? { ...(month ? shiftToMonth(source.input, month) : shiftMonth(source.input)), invoiceNo, issuer } : blankInvoice(invoiceNo, issuer)
         setInvoice(undefined)
         setForm(input)
         setItems(input.items.map((i) => ({ name: i.name, amount: i.amount ? String(i.amount) : '' })))

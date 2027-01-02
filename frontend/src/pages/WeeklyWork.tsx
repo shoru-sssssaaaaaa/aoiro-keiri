@@ -67,8 +67,7 @@ export default function WeeklyWork() {
   const deadlines = splitDeadlines(errands ?? [], now)
 
   const createDraft = async (d: InvoiceDraft) => {
-    const monthly = monthlyNumber(d.source.input, d.month)
-    const invoiceNo = monthly && !invoices?.some((i) => i.input.invoiceNo === monthly) ? monthly : (await api.nextInvoiceNumber()).invoiceNo
+    const { invoiceNo } = await api.nextInvoiceNumber(monthlyNumber(d.source.input, d.month))
     return api.createNextInvoice(d.source.id, { ...d.input, invoiceNo })
   }
   const tasks: Task[] = [

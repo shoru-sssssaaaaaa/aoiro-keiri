@@ -1002,7 +1002,8 @@ export const api = {
 
   invoices: (deleted = false) => cr<Invoice[]>(`/invoices${deleted ? '?deleted=true' : ''}`),
   invoice: (id: number) => cr<Invoice>(`/invoices/${id}`),
-  nextInvoiceNumber: () => cr<{ invoiceNo: string }>('/invoices/next-number'),
+  /** prefer が空いていればそれ、なければ続きの番号。送ったあとで削除した請求書の番号も、使われているとみなす */
+  nextInvoiceNumber: (prefer?: string | null) => cr<{ invoiceNo: string }>(`/invoices/next-number${prefer ? `?prefer=${encodeURIComponent(prefer)}` : ''}`),
   /** 請求書の発行元（会社の設定）。すべての請求書にこれが入る */
   invoiceIssuer: () => cr<InvoiceIssuerSettings>('/invoice-issuer'),
   /** 会社管理者だけが変更できる */

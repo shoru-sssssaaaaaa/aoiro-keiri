@@ -1213,6 +1213,9 @@ class ApiIntegrationTest {
         val relinked = send(HttpMethod.Put, "$c/invoices/$remade/entry", """{"entryId":${entries[0]}}""", HttpStatusCode.OK)!!.obj
         assertEquals(entries[1], relinked.getValue("paidEntry").long("id"))
         send(HttpMethod.Post, "$c/invoices/$remade/payment", """{"entryDate":"2027-01-20"}""", HttpStatusCode.Conflict)
+        // 引き継いだ入金は、ひも付けを外しても、元の請求書を戻しても残る
+        assertEquals(JsonNull, send(HttpMethod.Delete, "$c/invoices/$remade/entry", "", HttpStatusCode.OK)!!.obj["paidEntry"])
+        send(HttpMethod.Put, "$c/invoices/$remade/entry", """{"entryId":${entries[0]}}""", HttpStatusCode.OK)
         delete("invoices/$remade?withEntries=true&entryIds=${entries.joinToString(",")}")
         assertEquals(listOf(true, true), entries.map { deleted(entry(it)) })
         assertEquals(false, deleted(entry(sale)))
@@ -1223,6 +1226,20 @@ class ApiIntegrationTest {
         send(HttpMethod.Put, "$c/invoices/${sent.long("id")}/sent", """{"version":1}""", HttpStatusCode.OK)
         delete("invoices/${sent.long("id")}")
         assertEquals("0006", get("$c/invoices/next-number").obj.getValue("invoiceNo").jsonPrimitive.content)
+
+        assertEquals("0006", get("$c/invoices/next-number?prefer=0005").obj.getValue("invoiceNo").jsonPrimitive.content)
+        assertEquals("2026-12", get("$c/invoices/next-number?prefer=2026-12").obj.getValue("invoiceNo").jsonPrimitive.content)
+
+        // 作り直した請求書で記録した入金は、それを消して元の請求書を戻したときに引き継ぐ
+        val first1 = send(HttpMethod.Post, "$c/invoices", body("A-1"), HttpStatusCode.Created)!!.long("id")
+        val sale1 = send(HttpMethod.Post, "$c/invoices/$first1/book", """{"entryDate":"2026-12-31"}""", HttpStatusCode.OK)!!.obj.getValue("entry").long("id")
+        delete("invoices/$first1?entryIds=$sale1")
+        val again = send(HttpMethod.Post, "$c/invoices", body("A-2"), HttpStatusCode.Created)!!.long("id")
+        send(HttpMethod.Put, "$c/invoices/$again/entry", """{"entryId":$sale1}""", HttpStatusCode.OK)
+        val payment = send(HttpMethod.Post, "$c/invoices/$again/payment", """{"entryDate":"2027-01-20"}""", HttpStatusCode.OK)!!.obj.getValue("paidEntry").long("id")
+        send(HttpMethod.Delete, "$c/invoices/$again/entry", "", HttpStatusCode.Conflict) // 自分で記録した入金は、先に消す
+        delete("invoices/$again?entryIds=$sale1,$payment")
+        assertEquals(payment, restore("invoices/$first1", HttpStatusCode.OK)!!.obj.getValue("paidEntry").long("id"))
 
         // ほかの会社からは消せない
         val other = send(HttpMethod.Post, "/api/admin/companies", """{"name":"別の会社"}""", HttpStatusCode.Created)!!.long("id")
