@@ -1230,6 +1230,11 @@ class ApiIntegrationTest {
         assertEquals("0006", get("$c/invoices/next-number?prefer=0005").obj.getValue("invoiceNo").jsonPrimitive.content)
         assertEquals("2026-12", get("$c/invoices/next-number?prefer=2026-12").obj.getValue("invoiceNo").jsonPrimitive.content)
 
+        // すすめたい番号が、続きの番号としても使われているときは、その次へ進む
+        val numbers = listOf("2026-12", "2026-11").map { send(HttpMethod.Post, "$c/invoices", body(it), HttpStatusCode.Created)!!.long("id") }
+        assertEquals("2026-13", get("$c/invoices/next-number?prefer=2026-12").obj.getValue("invoiceNo").jsonPrimitive.content)
+        numbers.forEach { delete("invoices/$it") }
+
         // 作り直した請求書で記録した入金は、それを消して元の請求書を戻したときに引き継ぐ
         val first1 = send(HttpMethod.Post, "$c/invoices", body("A-1"), HttpStatusCode.Created)!!.long("id")
         val sale1 = send(HttpMethod.Post, "$c/invoices/$first1/book", """{"entryDate":"2026-12-31"}""", HttpStatusCode.OK)!!.obj.getValue("entry").long("id")

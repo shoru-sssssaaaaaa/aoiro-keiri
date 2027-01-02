@@ -373,11 +373,11 @@ class InvoiceRepository(
         val last = query("select invoice_no from invoices where $used order by id desc limit 1", companyId) { it.getString(1) }.firstOrNull()
         var candidate = prefer ?: InvoiceCalculator.nextNumber(last)
         // 進めた番号が使われていたら、空くまで進める
-        repeat(100) {
+        repeat(100) { i ->
             if (query("select 1 from invoices where $used and invoice_no = ?", companyId, candidate) { true }.isEmpty()) {
                 return@read NextInvoiceNumber(candidate)
             }
-            candidate = InvoiceCalculator.nextNumber(if (candidate == prefer) last else candidate)
+            candidate = InvoiceCalculator.nextNumber(if (i == 0 && prefer != null) last else candidate)
         }
         NextInvoiceNumber(candidate)
     }
@@ -426,7 +426,7 @@ class InvoiceRepository(
     private fun Connection.requireNoPayment(inv: Invoice) {
         if (inv.paidEntry != null && !inv.paidEntry.deleted) {
             // 削除した請求書から引き継いだ入金なら、外しても、次にひも付けた請求書がまた引き継ぐ
-            if (inv.entry != null && paymentOnDeleted(inv.entry.id, inv.id) == inv.paidEntry.id) return
+            if (inv.entry != null && !inv.entry.deleted && paymentOnDeleted(inv.entry.id, inv.id) == inv.paidEntry.id) return
             throw ConflictException("入金を記録済みです。付け替えるときは、先に入金の仕訳を削除してください")
         }
     }
