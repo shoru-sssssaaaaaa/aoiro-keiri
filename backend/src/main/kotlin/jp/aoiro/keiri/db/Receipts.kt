@@ -59,6 +59,11 @@ data class Receipt(
     val uploadedAt: String,
     /** 取引にひも付けられる（未ひも付け、またはひも付け先の仕訳が削除済みで、「経費にしない」にしていない） */
     val linkable: Boolean = false,
+    /** 請求書から作った PDF なら、その請求書 */
+    val invoiceId: Long? = null,
+    /** 削除した日時と人。削除していなければ null */
+    val deletedAt: String? = null,
+    val deletedBy: String? = null,
 )
 
 data class ReceiptSearch(
@@ -69,12 +74,14 @@ data class ReceiptSearch(
     val partner: String? = null,
     /** 取引にまだひも付いていないものだけ（ひも付け先の仕訳が削除されたものも含む。「経費にしない」にしたものは除く） */
     val unlinked: Boolean = false,
+    /** 削除したものだけ（ふだんは削除していないものだけを返す） */
+    val deleted: Boolean = false,
 )
 
 /**
  * 証憑。電子帳簿保存法の電子取引データ保存要件のうち
- * 「取引年月日・金額・取引先で検索できること」「削除・改変しないこと」を満たす作り。
- * 削除 API は用意しない。
+ * 「取引年月日・金額・取引先で検索できること」「訂正・削除の事実と内容を確認できること」を満たす作り。
+ * 削除は論理削除だけで、行もファイルも残る（「削除済み」で検索・閲覧でき、元に戻せる）。
  */
 class ReceiptRepository(private val db: Database, private val storage: FileStorage, private val companyId: Int) {
     private val allowedTypes = setOf("image/jpeg", "image/png", "image/heic", "image/heif", "image/webp", "application/pdf")
@@ -144,7 +151,7 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
         ) { Triple(it.getDate(1), it.getString(2), it.getLong(3)) }.singleOrNull() ?: throw NotFoundException("ひも付ける仕訳がありません")
         val current = query(
             """select entry_id, exists (select 1 from journal_entries j where j.id = receipts.entry_id and j.deleted_at is null) as live
-               from receipts where id = ? and company_id = ? for update""",
+               from receipts where id = ? and company_id = ? and deleted_at is null for update""",
             id, companyId,
         ) { it.getLongOrNull("entry_id") to it.getBoolean("live") }.singleOrNull() ?: throw NotFoundException("証憑がありません")
         val (currentEntry, live) = current
@@ -181,7 +188,7 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
      */
     fun detach(id: Long, entryId: Long) = db.tx {
         val (current, invoiceId) = query(
-            "select entry_id, invoice_id from receipts where id = ? and company_id = ? for update", id, companyId,
+            "select entry_id, invoice_id from receipts where id = ? and company_id = ? and deleted_at is null for update", id, companyId,
         ) { it.getLongOrNull("entry_id") to it.getLongOrNull("invoice_id") }.singleOrNull() ?: throw NotFoundException("証憑がありません")
         if (current != entryId) throw ConflictException("この証憑のひも付けは変更されています。画面を読み込み直してください")
         if (invoiceId != null) throw ConflictException("請求書の証憑です。「請求書」の画面でひも付けを外してください")
@@ -199,6 +206,39 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
         )
     }
 
+    /**
+     * 論理削除。ひも付け先は残しておき、元に戻したときに同じ取引へ戻す（取引そのものは消さない）。
+     * 請求書の最新の PDF だけは、請求書と食い違わないよう請求書ごと削除する。
+     */
+    fun delete(id: Long, userId: Int) = db.tx {
+        val invoiceId = lockInvoiceOf(id)
+        query("select 1 from receipts where id = ? and company_id = ? and deleted_at is null for update", id, companyId) { true }
+            .ifEmpty { throw NotFoundException("証憑がありません") }
+        if (invoiceId != null) {
+            val latest = query("select max(id) from receipts where invoice_id = ? and deleted_at is null", invoiceId) { it.getLong(1) }.single()
+            if (latest == id) throw ConflictException("請求書の PDF です。「請求書」の画面で、請求書ごと削除してください")
+        }
+        update("update receipts set deleted_at = now(), deleted_by = ? where id = ?", userId, id)
+    }
+
+    /** 請求書の PDF なら、請求書の削除・復元と行き違わないよう、先に請求書をロックする */
+    private fun Connection.lockInvoiceOf(id: Long): Long? =
+        query(
+            "select v.id from invoices v join receipts r on r.invoice_id = v.id where r.id = ? and r.company_id = ? for no key update of v",
+            id, companyId,
+        ) { it.getLong(1) }.singleOrNull()
+
+    fun restore(id: Long) = db.tx {
+        lockInvoiceOf(id)
+        val invoiceDeleted = query(
+            """select exists (select 1 from invoices v where v.id = receipts.invoice_id and v.deleted_at is not null)
+               from receipts where id = ? and company_id = ? and deleted_at is not null for update""",
+            id, companyId,
+        ) { it.getBoolean(1) }.singleOrNull() ?: throw NotFoundException("削除した証憑がありません")
+        if (invoiceDeleted) throw ConflictException("削除した請求書の PDF です。「請求書」の画面の「削除済み」から、請求書を元に戻してください")
+        update("update receipts set deleted_at = null, deleted_by = null where id = ?", id)
+    }
+
     fun get(id: Long): Receipt? = db.read { query("$SELECT where id = ? and company_id = ?", id, companyId, map = ::map).singleOrNull() }
 
     fun file(id: Long): Pair<Receipt, ByteArray>? {
@@ -211,6 +251,7 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
     fun search(s: ReceiptSearch): List<Receipt> = db.read {
         val where = mutableListOf("company_id = ?")
         val params = mutableListOf<Any?>(companyId)
+        where += if (s.deleted) "deleted_at is not null" else "deleted_at is null"
         s.dateFrom?.let { where += "transaction_date >= ?"; params += Date.valueOf(it) }
         s.dateTo?.let { where += "transaction_date <= ?"; params += Date.valueOf(it) }
         s.amountMin?.let { where += "amount >= ?"; params += it }
@@ -218,7 +259,11 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
         s.partner?.takeIf { it.isNotBlank() }?.let { where += "partner ilike ? escape '\\'"; params += "%${escapeLike(it)}%" }
         if (s.unlinked) where += LINKABLE
         // ひも付け待ちは、新しく撮ったものから
-        val order = if (s.unlinked) "id desc" else "transaction_date desc nulls last, id desc"
+        val order = when {
+            s.deleted -> "deleted_at desc, id desc"
+            s.unlinked -> "id desc"
+            else -> "transaction_date desc nulls last, id desc"
+        }
         val sql = "$SELECT where " + where.joinToString(" and ") + " order by $order limit 500"
         query(sql, *params.toTypedArray(), map = ::map)
     }
@@ -237,12 +282,16 @@ class ReceiptRepository(private val db: Database, private val storage: FileStora
         partner = rs.getString("partner"),
         uploadedAt = rs.getTimestamp("uploaded_at").toInstant().toString(),
         linkable = rs.getBoolean("linkable"),
+        invoiceId = rs.getLongOrNull("invoice_id"),
+        deletedAt = rs.getTimestamp("deleted_at")?.toInstant()?.toString(),
+        deletedBy = rs.getString("deleted_by_name"),
     )
 
     private companion object {
         /** ひも付けられる証憑の条件（画面の「ひも付け待ち」と同じ） */
-        const val LINKABLE = """((entry_id is null or exists (select 1 from journal_entries j where j.id = receipts.entry_id and j.deleted_at is not null))
+        const val LINKABLE = """(receipts.deleted_at is null and (entry_id is null or exists (select 1 from journal_entries j where j.id = receipts.entry_id and j.deleted_at is not null))
             and not exists (select 1 from receipt_inbox i where i.receipt_id = receipts.id and i.status = 'DISMISSED'))"""
-        const val SELECT = "select receipts.*, $LINKABLE as linkable from receipts"
+        const val SELECT = """select receipts.*, $LINKABLE as linkable,
+            (select u.display_name from users u where u.id = receipts.deleted_by) as deleted_by_name from receipts"""
     }
 }

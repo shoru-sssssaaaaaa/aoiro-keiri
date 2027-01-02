@@ -1020,8 +1020,6 @@ class ApiIntegrationTest {
         assertEquals("テスト株式会社_請求書_2026年11月分.pdf", receipt["originalFilename"]!!.jsonPrimitive.content)
         assertEquals(330_000, receipt["amount"]!!.jsonPrimitive.long)
         assertEquals("application/pdf", http.get("/api/companies/1/receipts/$receiptId/file").contentType()?.withoutParameters().toString())
-        // PDF を作った請求書は削除できない
-        assertEquals(HttpStatusCode.Conflict, http.delete("$base/$id").status)
         // 発行元を変えても、PDF を作った請求書は作ったときの発行元のまま。新しい請求書には反映される
         send(HttpMethod.Put, "/api/companies/1/invoice-issuer", """{"name":"青色太郎","phone":"03-0000-0000","registrationNo":"T1234567890123","bankName":"サンプル銀行"}""", HttpStatusCode.OK)
         val kept = send(HttpMethod.Post, "$base/$id/issue", "", HttpStatusCode.OK)!!
@@ -1111,6 +1109,148 @@ class ApiIntegrationTest {
         send(HttpMethod.Post, "/api/admin/companies", """{"name":"別の事業"}""", HttpStatusCode.Created)
         assertTrue(get("/api/companies/2/invoices").jsonArray.isEmpty())
         assertEquals(HttpStatusCode.NotFound, status("/api/companies/2/invoices/$id"))
+    }
+
+    /** 証憑と請求書の削除: 一覧から消え、「削除済み」で見られ、元に戻せる */
+    @Test
+    fun deleteAndRestore() = app {
+        val c = "/api/companies/1"
+        suspend fun ids(path: String) = get("$c/$path").jsonArray.map { it.long("id") }
+        suspend fun entry(id: Long) = get("$c/journal-entries/$id").obj
+        suspend fun receiptsOf(id: Long) = entry(id).getValue("receiptIds").jsonArray.map { it.jsonPrimitive.long }
+        suspend fun delete(path: String, expected: HttpStatusCode = HttpStatusCode.NoContent) = send(HttpMethod.Delete, "$c/$path", "", expected)
+        suspend fun restore(path: String, expected: HttpStatusCode) = send(HttpMethod.Post, "$c/$path/restore", "", expected)
+        fun deleted(e: JsonObject) = e.getValue("deleted").jsonPrimitive.boolean
+
+        // 受信箱のレシート: 受信箱からも消え、戻すと受信箱にも戻る
+        suspend fun inbox(name: String) = http.post("$c/inbox") {
+            setBody(io.ktor.client.request.forms.MultiPartFormDataContent(io.ktor.client.request.forms.formData {
+                append("file", byteArrayOf(1, 2, 3), Headers.build {
+                    append(HttpHeaders.ContentType, "image/png")
+                    append(HttpHeaders.ContentDisposition, "filename=\"$name\"")
+                })
+            }))
+        }.let { assertEquals(HttpStatusCode.Created, it.status); Json.parseToJsonElement(it.bodyAsText()) }
+        val item = inbox("a.png")
+        val r = item.long("receiptId")
+        delete("receipts/$r")
+        delete("receipts/$r", HttpStatusCode.NotFound)
+        assertEquals(emptyList(), ids("receipts"))
+        assertEquals(emptyList(), ids("receipts?unlinked=true"))
+        assertEquals(emptyList(), ids("inbox"))
+        assertEquals(0, get("$c/weekly-report").obj.getValue("receiptsWaiting").jsonPrimitive.int)
+        send(HttpMethod.Post, "$c/inbox/${item.long("id")}/dismiss", "", HttpStatusCode.NotFound)
+        val trashed = get("$c/receipts?deleted=true").jsonArray.single().obj
+        assertEquals(r, trashed.getValue("id").jsonPrimitive.long)
+        assertTrue(trashed.getValue("deletedAt") != JsonNull && trashed.getValue("deletedBy") != JsonNull)
+        assertEquals(false, trashed.getValue("linkable").jsonPrimitive.boolean)
+        assertEquals(HttpStatusCode.OK, status("$c/receipts/$r/file"))
+        restore("receipts/$r", HttpStatusCode.NoContent)
+        restore("receipts/$r", HttpStatusCode.NotFound)
+        assertEquals(listOf(r), ids("receipts"))
+        assertEquals(listOf(item.long("id")), ids("inbox"))
+
+        // 取引にひも付いた証憑: 取引は残り、戻すと同じ取引に付く
+        val accounts = get("$c/accounts").jsonArray.associate { it.obj["code"]!!.jsonPrimitive.content to it.long("id") }
+        val sale = send(HttpMethod.Post, "$c/journal-entries", """
+            {"entryDate":"2026-12-10","description":"売上","lines":[{"side":"D","accountId":${accounts["102"]},"amount":1100},
+             {"side":"C","accountId":${accounts["401"]},"amount":1100,"taxCode":"SALES10"}]}""", HttpStatusCode.Created)!!.long("id")
+        send(HttpMethod.Put, "$c/receipts/$r/entry", """{"entryId":$sale}""", HttpStatusCode.NoContent)
+        delete("receipts/$r")
+        assertEquals(false, deleted(entry(sale)))
+        assertEquals(emptyList(), receiptsOf(sale))
+        send(HttpMethod.Put, "$c/receipts/$r/entry", """{"entryId":$sale}""", HttpStatusCode.NotFound)
+        send(HttpMethod.Delete, "$c/receipts/$r/entry?entryId=$sale", "", HttpStatusCode.NotFound)
+        restore("receipts/$r", HttpStatusCode.NoContent)
+        assertEquals(listOf(r), receiptsOf(sale))
+        delete("receipts/$r")
+
+        // 請求書: PDF も一緒に消え、番号を使い直せる
+        fun body(no: String, version: Int? = null) =
+            """{"version":$version,"invoice":{"invoiceNo":"$no","issueDate":"2026-12-31","clientName":"A社","items":[{"name":"開発","amount":1000}]}}"""
+        send(HttpMethod.Put, "$c/invoice-issuer", """{"name":"テスト事業"}""", HttpStatusCode.OK)
+        val a = send(HttpMethod.Post, "$c/invoices", body("0001"), HttpStatusCode.Created)!!.long("id")
+        send(HttpMethod.Put, "$c/invoices/$a/entry", """{"entryId":$sale}""", HttpStatusCode.OK)
+        val first = send(HttpMethod.Post, "$c/invoices/$a/issue", "", HttpStatusCode.OK)!!
+        val old = first.long("receiptId")
+        delete("receipts/$old", HttpStatusCode.Conflict) // 最新の PDF は請求書ごと
+        send(HttpMethod.Put, "$c/invoices/$a", body("0001", first.long("version").toInt()), HttpStatusCode.OK)
+        val pdf = send(HttpMethod.Post, "$c/invoices/$a/issue", "", HttpStatusCode.OK)!!.long("receiptId")
+        delete("receipts/$old") // 古い PDF は1つだけ消せる
+        delete("invoices/$a", HttpStatusCode.Conflict) // 画面が知らない売上の記帳があれば消さない
+        delete("invoices/$a?entryIds=$sale")
+        delete("invoices/$a?entryIds=$sale", HttpStatusCode.NotFound)
+        assertEquals(false, deleted(entry(sale)))
+        assertEquals(emptyList(), receiptsOf(sale))
+        assertEquals(emptyList(), ids("invoices"))
+        val gone = get("$c/invoices?deleted=true").jsonArray.single()
+        assertEquals(pdf, gone.long("receiptId"))
+        restore("receipts/$pdf", HttpStatusCode.Conflict)
+        restore("receipts/$old", HttpStatusCode.Conflict)
+        send(HttpMethod.Post, "$c/invoices/$a/issue", "", HttpStatusCode.NotFound)
+        send(HttpMethod.Put, "$c/invoices/$a", body("0001", gone.long("version").toInt()), HttpStatusCode.NotFound)
+        assertEquals("0001", get("$c/invoices/next-number").obj.getValue("invoiceNo").jsonPrimitive.content)
+
+        // 同じ番号・同じ売上で作り直したあとは、番号が重なるので戻せない。番号が空けば、売上のひも付けなしで戻る
+        val b = send(HttpMethod.Post, "$c/invoices", body("0001"), HttpStatusCode.Created)!!
+        send(HttpMethod.Put, "$c/invoices/${b.long("id")}/entry", """{"entryId":$sale}""", HttpStatusCode.OK)
+        restore("invoices/$a", HttpStatusCode.Conflict)
+        send(HttpMethod.Put, "$c/invoices/${b.long("id")}", body("0002", 1), HttpStatusCode.OK)
+        val back = restore("invoices/$a", HttpStatusCode.OK)!!.obj
+        assertEquals(JsonNull, back["entry"])
+        assertEquals(JsonNull, back["deletedAt"])
+        assertEquals(pdf, back.getValue("receiptId").jsonPrimitive.long)
+        assertEquals(1, back.getValue("receiptCount").jsonPrimitive.int) // 先に1つだけ消した PDF は戻らない
+        assertEquals(listOf(pdf), ids("receipts"))
+
+        // 売上と入金の仕訳も一緒に削除する
+        val booked = send(HttpMethod.Post, "$c/invoices/$a/book", """{"entryDate":"2026-12-31","payment":"PERSONAL","paidOn":"2027-01-20"}""", HttpStatusCode.OK)!!.obj
+        val entries = listOf("entry", "paidEntry").map { booked.getValue(it).long("id") }
+        delete("invoices/$a?withEntries=true&entryIds=${entries[0]}", HttpStatusCode.Conflict)
+        // 請求書だけ消して同じ売上にひも付け直すと、記録済みの入金も引き継ぐ
+        delete("invoices/$a?entryIds=${entries.joinToString(",")}")
+        val remade = send(HttpMethod.Post, "$c/invoices", body("0001"), HttpStatusCode.Created)!!.long("id")
+        val relinked = send(HttpMethod.Put, "$c/invoices/$remade/entry", """{"entryId":${entries[0]}}""", HttpStatusCode.OK)!!.obj
+        assertEquals(entries[1], relinked.getValue("paidEntry").long("id"))
+        send(HttpMethod.Post, "$c/invoices/$remade/payment", """{"entryDate":"2027-01-20"}""", HttpStatusCode.Conflict)
+        // 引き継いだ入金は、ひも付けを外しても、元の請求書を戻しても残る
+        assertEquals(JsonNull, send(HttpMethod.Delete, "$c/invoices/$remade/entry", "", HttpStatusCode.OK)!!.obj["paidEntry"])
+        send(HttpMethod.Put, "$c/invoices/$remade/entry", """{"entryId":${entries[0]}}""", HttpStatusCode.OK)
+        delete("invoices/$remade?withEntries=true&entryIds=${entries.joinToString(",")}")
+        assertEquals(listOf(true, true), entries.map { deleted(entry(it)) })
+        assertEquals(false, deleted(entry(sale)))
+        // 送った請求書の番号は、削除しても次の番号としてすすめない
+        delete("invoices/${b.long("id")}?entryIds=$sale")
+        assertEquals("0001", get("$c/invoices/next-number").obj.getValue("invoiceNo").jsonPrimitive.content)
+        val sent = send(HttpMethod.Post, "$c/invoices", body("0005"), HttpStatusCode.Created)!!
+        send(HttpMethod.Put, "$c/invoices/${sent.long("id")}/sent", """{"version":1}""", HttpStatusCode.OK)
+        delete("invoices/${sent.long("id")}")
+        assertEquals("0006", get("$c/invoices/next-number").obj.getValue("invoiceNo").jsonPrimitive.content)
+
+        assertEquals("0006", get("$c/invoices/next-number?prefer=0005").obj.getValue("invoiceNo").jsonPrimitive.content)
+        assertEquals("2026-12", get("$c/invoices/next-number?prefer=2026-12").obj.getValue("invoiceNo").jsonPrimitive.content)
+
+        // すすめたい番号が、続きの番号としても使われているときは、その次へ進む
+        val numbers = listOf("2026-12", "2026-11").map { send(HttpMethod.Post, "$c/invoices", body(it), HttpStatusCode.Created)!!.long("id") }
+        assertEquals("2026-13", get("$c/invoices/next-number?prefer=2026-12").obj.getValue("invoiceNo").jsonPrimitive.content)
+        numbers.forEach { delete("invoices/$it") }
+
+        // 作り直した請求書で記録した入金は、それを消して元の請求書を戻したときに引き継ぐ
+        val first1 = send(HttpMethod.Post, "$c/invoices", body("A-1"), HttpStatusCode.Created)!!.long("id")
+        val sale1 = send(HttpMethod.Post, "$c/invoices/$first1/book", """{"entryDate":"2026-12-31"}""", HttpStatusCode.OK)!!.obj.getValue("entry").long("id")
+        delete("invoices/$first1?entryIds=$sale1")
+        val again = send(HttpMethod.Post, "$c/invoices", body("A-2"), HttpStatusCode.Created)!!.long("id")
+        send(HttpMethod.Put, "$c/invoices/$again/entry", """{"entryId":$sale1}""", HttpStatusCode.OK)
+        val payment = send(HttpMethod.Post, "$c/invoices/$again/payment", """{"entryDate":"2027-01-20"}""", HttpStatusCode.OK)!!.obj.getValue("paidEntry").long("id")
+        send(HttpMethod.Delete, "$c/invoices/$again/entry", "", HttpStatusCode.Conflict) // 自分で記録した入金は、先に消す
+        delete("invoices/$again?entryIds=$sale1,$payment")
+        assertEquals(payment, restore("invoices/$first1", HttpStatusCode.OK)!!.obj.getValue("paidEntry").long("id"))
+
+        // ほかの会社からは消せない
+        val other = send(HttpMethod.Post, "/api/admin/companies", """{"name":"別の会社"}""", HttpStatusCode.Created)!!.long("id")
+        send(HttpMethod.Delete, "/api/companies/$other/receipts/$r", "", HttpStatusCode.NotFound)
+        send(HttpMethod.Post, "/api/companies/$other/receipts/$r/restore", "", HttpStatusCode.NotFound)
+        send(HttpMethod.Post, "/api/companies/$other/invoices/$a/restore", "", HttpStatusCode.NotFound)
     }
 
     /** 今週のしごと: 買う物・期限のある用事 */

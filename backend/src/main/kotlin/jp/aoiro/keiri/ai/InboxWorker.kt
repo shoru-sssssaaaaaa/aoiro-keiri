@@ -76,7 +76,8 @@ class InboxWorker(
         query(
             """update receipt_inbox i set status = 'ANALYZING', attempts = attempts + 1, updated_at = now()
                from receipts r
-               where i.id = (select id from receipt_inbox where status = 'PENDING' order by id limit 1 for update skip locked)
+               where i.id = (select p.id from receipt_inbox p join receipts pr on pr.id = p.receipt_id
+                             where p.status = 'PENDING' and pr.deleted_at is null order by p.id limit 1 for update of p skip locked)
                  and r.id = i.receipt_id
                returning i.id, r.storage_key, r.content_type, i.ai_image, i.ai_image_type""",
         ) { Job(it.getLong(1), it.getString(2), it.getString(3), it.getBytes(4), it.getString(5)) }.singleOrNull()

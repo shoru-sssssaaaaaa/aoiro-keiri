@@ -151,7 +151,7 @@ class JournalRepository(private val db: Database, private val equipment: Equipme
                 memo = rs.getString("memo"),
             )
         }
-        val receiptIds = query("select id from receipts where entry_id = ? order by id", id) { it.getLong(1) }
+        val receiptIds = query("select id from receipts where entry_id = ? and deleted_at is null order by id", id) { it.getLong(1) }
         return query("select * from journal_entries where id = ?", id) { rs ->
             JournalEntry(
                 id = rs.getLong("id"),

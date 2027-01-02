@@ -670,7 +670,7 @@ label.button { flex-direction: row; display: inline-flex; font-size: 0.95rem; fo
   .inbox-fields { grid-template-columns: 1fr 1fr; }
   .inbox-actions button { flex: 1 1 auto; }
   /* いちばん使う「OK」は全幅でいちばん上に */
-  .inbox-actions button:not(.secondary) { flex-basis: 100%; order: -1; }
+  .inbox-actions button:not(.secondary):not(.link) { flex-basis: 100%; order: -1; }
 }
 .camera-view .camera-flash { position: absolute; inset: 0; background: #fff; opacity: 0.75; pointer-events: none; }
 .camera-view .camera-count { position: absolute; top: 0.6rem; right: 0.6rem; padding: 0.2rem 0.7rem; border-radius: 999px; background: rgb(0 0 0 / 0.6); color: #fff; font-weight: 700; font-size: 0.85rem; }
@@ -786,3 +786,10 @@ label.button.disabled { opacity: 0.5; pointer-events: none; }
 /* 下のナビとカメラのボタンに重ならない高さで止める */
 .weekly-submit { position: sticky; bottom: calc(104px + env(safe-area-inset-bottom)); z-index: 6; margin-bottom: 1rem; }
 @media (min-width: 900px) { .weekly-submit { bottom: 1.5rem; } }
+
+/* ===== 削除 ===== */
+button.receipt-delete { display: inline-flex; align-items: center; gap: 0.25rem; }
+.receipt .receipt-delete { padding-left: 0; }
+/* スマホでは「OK」のすぐ上に出さない（押しまちがい防止） */
+@media (max-width: 640px) { .inbox-actions .receipt-delete { order: 1; justify-content: center; } }
+.delete-actions { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 1rem; }

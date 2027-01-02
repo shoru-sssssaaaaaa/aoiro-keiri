@@ -317,6 +317,7 @@ fun Route.apiRoutes(s: Services) {
                         amountMax = q["amountMax"]?.toLong(),
                         partner = q["partner"],
                         unlinked = q["unlinked"] == "true",
+                        deleted = q["deleted"] == "true",
                     ),
                 ),
             )
@@ -360,6 +361,16 @@ fun Route.apiRoutes(s: Services) {
             call.company.services.receipts.attach(call.longParam("id"), call.receive<AttachRequest>().entryId)
             call.respond(HttpStatusCode.NoContent)
         }
+        delete("/{id}") {
+            call.company.services.receipts.delete(call.longParam("id"), call.user.id)
+            call.respond(HttpStatusCode.NoContent)
+        }
+        post("/{id}/restore") {
+            call.company.services.receipts.restore(call.longParam("id"))
+            // 読み取り待ちのまま削除していたものは、続きを読み取る
+            s.inboxWorker?.wake()
+            call.respond(HttpStatusCode.NoContent)
+        }
         delete("/{id}/entry") {
             call.company.services.receipts.detach(
                 call.longParam("id"),
@@ -370,9 +381,9 @@ fun Route.apiRoutes(s: Services) {
     }
 
     route("/invoices") {
-        get { call.respond(call.company.services.invoices.list()) }
+        get { call.respond(call.company.services.invoices.list(deleted = call.request.queryParameters["deleted"] == "true")) }
         post { call.respond(HttpStatusCode.Created, call.company.services.invoices.create(call.receive())) }
-        get("/next-number") { call.respond(call.company.services.invoices.nextNumber()) }
+        get("/next-number") { call.respond(call.company.services.invoices.nextNumber(call.request.queryParameters["prefer"]?.ifBlank { null })) }
         // 保存せずに PDF を作って返す（画面での確認用）
         post("/preview") {
             val id = call.request.queryParameters["id"]?.toLongOrNull()
@@ -383,9 +394,15 @@ fun Route.apiRoutes(s: Services) {
         get("/{id}") { call.respond(call.company.services.invoices.get(call.longParam("id")) ?: throw NotFoundException("請求書がありません")) }
         put("/{id}") { call.respond(call.company.services.invoices.update(call.longParam("id"), call.receive())) }
         delete("/{id}") {
-            call.company.services.invoices.delete(call.longParam("id"))
+            val q = call.request.queryParameters
+            call.company.services.invoices.delete(
+                call.longParam("id"), call.user.id,
+                withEntries = q["withEntries"] == "true",
+                seenEntryIds = q["entryIds"].orEmpty().split(',').filter { it.isNotEmpty() }.map { it.toLong() }.toSet(),
+            )
             call.respond(HttpStatusCode.NoContent)
         }
+        post("/{id}/restore") { call.respond(call.company.services.invoices.restore(call.longParam("id"))) }
         // PDF を作って証憑として保存する
         post("/{id}/issue") {
             val id = call.longParam("id")

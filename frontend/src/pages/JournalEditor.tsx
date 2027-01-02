@@ -132,6 +132,11 @@ export default function JournalEditor() {
     void changeReceipts(target, 'ひも付けを外しました（証憑の「ひも付け待ち」に戻りました）', () => api.detachReceipt(r.id, target.id))
   }
 
+  const removeReceipt = (target: JournalEntry, r: { id: number }) => {
+    if (!window.confirm('この証憑を削除しますか？\nこの仕訳は残ります。証憑は「証憑」の画面の「削除済み」から元に戻せます。')) return
+    void changeReceipts(target, '証憑を削除しました（「証憑」の「削除済み」から元に戻せます）', () => api.deleteReceipt(r.id))
+  }
+
   // 番号を付けるのは物を買った仕訳だけ（売上や口座間の振替には出さない）
   const isPurchase = (target: JournalEntry) => target.lines.some((l) => {
     const a = accounts.find((x) => x.id === l.accountId)
@@ -253,7 +258,7 @@ export default function JournalEditor() {
                 <a href={api.receiptFileUrl(r.id)} target="_blank" rel="noreferrer" aria-label={`${r.info?.originalFilename ?? '証憑'} を開く`}>
                   {r.info ? <ReceiptThumb receipt={r.info} /> : <div className="pdf"><Icon name="doc" size={28} /><small>証憑を開く</small></div>}
                 </a>
-                {!entry.deleted && <div className="meta"><button type="button" className="link" disabled={attaching} onClick={() => detach(entry, r)}>ひも付けを外す</button></div>}
+                {!entry.deleted && <div className="meta"><button type="button" className="link" disabled={attaching} onClick={() => detach(entry, r)}>ひも付けを外す</button><button type="button" className="link receipt-delete" disabled={attaching} onClick={() => removeReceipt(entry, r)}><Icon name="trash" size={14} />削除</button></div>}
               </div>
             ))}
           </div>

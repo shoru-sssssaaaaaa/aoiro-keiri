@@ -23,7 +23,8 @@ class WeeklyReportRepository(private val db: Database, private val errands: Erra
             query(
                 """select count(*) filter (where status = 'DONE' and updated_at > now() - interval '7 days'),
                           count(*) filter (where status in ('PENDING', 'ANALYZING', 'READY', 'FAILED'))
-                   from receipt_inbox where company_id = ?""",
+                   from receipt_inbox i where company_id = ?
+                     and not exists (select 1 from receipts r where r.id = i.receipt_id and r.deleted_at is not null)""",
                 companyId,
             ) { it.getInt(1) to it.getInt(2) }.single()
         }
