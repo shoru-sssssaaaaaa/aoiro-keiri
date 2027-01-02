@@ -43,6 +43,9 @@ data class Invoice(
     val sent: Boolean,
     val createdAt: String,
     val updatedAt: String,
+    /** 削除した日時と人。削除していなければ null */
+    val deletedAt: String? = null,
+    val deletedBy: String? = null,
 )
 
 /** 会社の設定の「請求書の発行元」。saved が false なら未保存で、issuer は申告者情報から作った下書き */
@@ -86,8 +89,10 @@ class InvoiceRepository(
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    fun list(): List<Invoice> = db.read {
-        query("select * from invoices where company_id = ? order by issue_date desc, id desc", companyId) { it.getLong("id") }
+    /** deleted なら削除したものだけ、そうでなければ削除していないものだけ */
+    fun list(deleted: Boolean = false): List<Invoice> = db.read {
+        val (filter, order) = if (deleted) "is not null" to "deleted_at desc, id desc" else "is null" to "issue_date desc, id desc"
+        query("select id from invoices where company_id = ? and deleted_at $filter order by $order", companyId) { it.getLong("id") }
             .map { load(it)!! }
     }
 
@@ -160,11 +165,12 @@ class InvoiceRepository(
             val n = update(
                 """update invoices set invoice_no = ?, issue_date = ?, client_name = ?, data = ?::jsonb, total = ?, billed = ?,
                    version = version + 1, updated_at = now()
-                   where id = ? and company_id = ? and version = ?""",
+                   where id = ? and company_id = ? and version = ? and deleted_at is null""",
                 input.invoiceNo, Date.valueOf(input.issueDate), input.clientName,
                 json.encodeToString(InvoiceInput.serializer(), input), totals.total, totals.billed, id, companyId, version,
             )
             if (n == 0) {
+                if (load(id)?.deletedAt != null) throw NotFoundException("削除した請求書です")
                 if (load(id) == null) throw NotFoundException("請求書がありません")
                 throw ConflictException("ほかの画面で更新されています。読み込み直してください")
             }
@@ -172,11 +178,47 @@ class InvoiceRepository(
         }
     }
 
-    /** PDF を作ったことのない請求書だけ削除できる（作った PDF は証憑として残すため） */
-    fun delete(id: Long) = db.tx {
+    /**
+     * 論理削除。作った PDF（証憑）も一緒に削除済みにする。
+     * withEntries なら、ひも付いた売上と入金の仕訳も削除する（仕訳の削除の履歴は残る）。
+     * [seenEntryIds] は画面で見ていた、残っている売上と入金の仕訳。その後に記帳や付け替えがあれば削除しない。
+     */
+    fun delete(id: Long, userId: Int, withEntries: Boolean, seenEntryIds: Set<Long>) = db.tx {
         val inv = lock(id)
-        if (inv.receiptCount > 0) throw ConflictException("PDF を作った請求書は削除できません（証憑として保存しています）。内容を直して作り直してください")
-        update("delete from invoices where id = ? and company_id = ?", id, companyId)
+        val entries = listOfNotNull(inv.paidEntry, inv.entry).filter { !it.deleted }
+        if (entries.map { it.id }.toSet() != seenEntryIds) throw ConflictException("売上や入金の記帳が変わっています。画面を読み込み直してください")
+        if (withEntries) {
+            for (ref in entries) {
+                val version = query("select version from journal_entries where id = ? and company_id = ?", ref.id, companyId) { it.getInt(1) }.single()
+                journals.deleteIn(this, ref.id, version)
+            }
+        }
+        // 同じトランザクションの now() は同じ値。元に戻すとき、一緒に消した PDF をこの日時で見分ける
+        update("update receipts set deleted_at = now(), deleted_by = ? where company_id = ? and invoice_id = ? and deleted_at is null", userId, companyId, id)
+        update("update invoices set deleted_at = now(), deleted_by = ? where id = ? and company_id = ?", userId, id, companyId)
+    }
+
+    /** 削除した請求書を、一緒に消えた PDF ごと元に戻す。一緒に消した仕訳は戻さない（記帳し直す） */
+    fun restore(id: Long): Invoice = db.tx {
+        query("select id from invoices where id = ? and company_id = ? and deleted_at is not null for no key update", id, companyId) { true }
+            .ifEmpty { throw NotFoundException("削除した請求書がありません") }
+        val inv = load(id)!!
+        requireUniqueNumber(inv.input.invoiceNo, id)
+        // 削除している間に、売上の仕訳がほかの請求書にひも付いていたら、そちらを優先する
+        val taken = inv.entry != null && query(
+            "select 1 from invoices where company_id = ? and entry_id = ? and id <> ? and deleted_at is null", companyId, inv.entry.id, id,
+        ) { true }.isNotEmpty()
+        if (taken) {
+            update("update invoices set entry_id = null, paid_entry_id = null where id = ?", id)
+            update("update receipts set entry_id = null where company_id = ? and invoice_id = ?", companyId, id)
+        }
+        update(
+            """update receipts set deleted_at = null, deleted_by = null
+               where company_id = ? and invoice_id = ? and deleted_at = (select deleted_at from invoices where id = ?)""",
+            companyId, id, id,
+        )
+        update("update invoices set deleted_at = null, deleted_by = null where id = ?", id)
+        load(id)!!
     }
 
     /** 画面で確認するための PDF。保存はしない */
@@ -277,7 +319,7 @@ class InvoiceRepository(
             entryId, companyId,
         ) { it.getLong(1) }.single()
         if (revenue == 0L) throw IllegalArgumentException("売上（収益の科目）の仕訳を選んでください")
-        val other = query("select invoice_no from invoices where company_id = ? and entry_id = ? and id <> ?", companyId, entryId, id) { it.getString(1) }
+        val other = query("select invoice_no from invoices where company_id = ? and entry_id = ? and id <> ? and deleted_at is null", companyId, entryId, id) { it.getString(1) }
         if (other.isNotEmpty()) throw ConflictException("この仕訳は請求書 ${other.first()} にひも付いています")
         linkIn(id, entryId)
         load(id)!!
@@ -323,11 +365,13 @@ class InvoiceRepository(
     }
 
     fun nextNumber(): NextInvoiceNumber = db.read {
-        val last = query("select invoice_no from invoices where company_id = ? order by id desc limit 1", companyId) { it.getString(1) }.firstOrNull()
+        // 送ったあとで削除した請求書の番号は、取引先の手元にあるのですすめない。送っていなければ同じ番号で作り直せる
+        val used = "company_id = ? and (deleted_at is null or sent_version is not null)"
+        val last = query("select invoice_no from invoices where $used order by id desc limit 1", companyId) { it.getString(1) }.firstOrNull()
         var candidate = InvoiceCalculator.nextNumber(last)
         // 進めた番号が使われていたら、空くまで進める
         repeat(100) {
-            if (query("select 1 from invoices where company_id = ? and invoice_no = ?", companyId, candidate) { true }.isEmpty()) {
+            if (query("select 1 from invoices where $used and invoice_no = ?", companyId, candidate) { true }.isEmpty()) {
                 return@read NextInvoiceNumber(candidate)
             }
             candidate = InvoiceCalculator.nextNumber(candidate)
@@ -390,18 +434,24 @@ class InvoiceRepository(
         if (previous != null) {
             update("update receipts set entry_id = null where company_id = ? and invoice_id = ? and entry_id = ?", companyId, id, previous)
         }
-        update("update invoices set entry_id = ?, paid_entry_id = null, updated_at = now() where id = ? and company_id = ?", entryId, id, companyId)
+        // 同じ売上の請求書を「請求書だけ削除」して作り直したときは、記録済みの入金も引き継ぐ（入金を二重に記録しないため）
+        val paid = query(
+            """select v.paid_entry_id from invoices v join journal_entries j on j.id = v.paid_entry_id and j.deleted_at is null
+               where v.company_id = ? and v.entry_id = ? and v.deleted_at is not null order by v.deleted_at desc limit 1""",
+            companyId, entryId,
+        ) { it.getLong(1) }.firstOrNull()
+        update("update invoices set entry_id = ?, paid_entry_id = ?, updated_at = now() where id = ? and company_id = ?", entryId, paid, id, companyId)
         // 作った PDF をすべてその仕訳の証憑にする
         update("update receipts set entry_id = ? where company_id = ? and invoice_id = ?", entryId, companyId, id)
     }
 
     private fun Connection.requireUniqueNumber(no: String, exceptId: Long?) {
-        val used = query("select id from invoices where company_id = ? and invoice_no = ?", companyId, no) { it.getLong(1) }
+        val used = query("select id from invoices where company_id = ? and invoice_no = ? and deleted_at is null", companyId, no) { it.getLong(1) }
         if (used.any { it != exceptId }) throw ConflictException("請求書番号 $no は使われています")
     }
 
     private fun Connection.lock(id: Long): Invoice {
-        query("select id from invoices where id = ? and company_id = ? for no key update", id, companyId) { it.getLong(1) }.singleOrNull()
+        query("select id from invoices where id = ? and company_id = ? and deleted_at is null for no key update", id, companyId) { it.getLong(1) }.singleOrNull()
             ?: throw NotFoundException("請求書がありません")
         return load(id)!!
     }
@@ -427,8 +477,17 @@ class InvoiceRepository(
     }
 
     private fun Connection.load(id: Long): Invoice? {
-        val row = query("select * from invoices where id = ? and company_id = ?", id, companyId) { it.toRow() }.singleOrNull() ?: return null
-        val receiptIds = query("select id from receipts where company_id = ? and invoice_id = ? order by id", companyId, id) { it.getLong(1) }
+        val row = query(
+            """select v.*, (select u.display_name from users u where u.id = v.deleted_by) as deleted_by_name,
+                      exists (select 1 from invoices n where n.id = v.next_invoice_id and n.deleted_at is null) as next_created
+               from invoices v where v.id = ? and v.company_id = ?""",
+            id, companyId,
+        ) { it.toRow() }.singleOrNull() ?: return null
+        val receiptIds = query(
+            """select r.id from receipts r join invoices v on v.id = r.invoice_id
+               where r.company_id = ? and r.invoice_id = ? and (r.deleted_at is null or r.deleted_at = v.deleted_at) order by r.id""",
+            companyId, id,
+        ) { it.getLong(1) }
         val input = json.decodeFromString(InvoiceInput.serializer(), row.data)
         return Invoice(
             id = id,
@@ -446,10 +505,12 @@ class InvoiceRepository(
             sent = row.sentVersion == row.version,
             createdAt = row.createdAt,
             updatedAt = row.updatedAt,
+            deletedAt = row.deletedAt,
+            deletedBy = row.deletedBy,
         )
     }
 
-    private class Row(val data: String, val version: Int, val issuedVersion: Int?, val entryId: Long?, val paidEntryId: Long?, val nextCreated: Boolean, val nextSkippedMonth: String?, val sendApprovedVersion: Int?, val sentVersion: Int?, val createdAt: String, val updatedAt: String)
+    private class Row(val data: String, val version: Int, val issuedVersion: Int?, val entryId: Long?, val paidEntryId: Long?, val nextCreated: Boolean, val nextSkippedMonth: String?, val sendApprovedVersion: Int?, val sentVersion: Int?, val createdAt: String, val updatedAt: String, val deletedAt: String?, val deletedBy: String?)
 
     private fun ResultSet.toRow() = Row(
         data = getString("data"),
@@ -457,12 +518,14 @@ class InvoiceRepository(
         issuedVersion = getInt("issued_version").let { if (wasNull()) null else it },
         entryId = getLongOrNull("entry_id"),
         paidEntryId = getLongOrNull("paid_entry_id"),
-        nextCreated = getLongOrNull("next_invoice_id") != null,
+        nextCreated = getBoolean("next_created"),
         nextSkippedMonth = getDate("next_skipped_month")?.toString()?.take(7),
         sendApprovedVersion = getInt("send_approved_version").let { if (wasNull()) null else it },
         sentVersion = getInt("sent_version").let { if (wasNull()) null else it },
         createdAt = getTimestamp("created_at").toInstant().toString(),
         updatedAt = getTimestamp("updated_at").toInstant().toString(),
+        deletedAt = getTimestamp("deleted_at")?.toInstant()?.toString(),
+        deletedBy = getString("deleted_by_name"),
     )
 
     companion object {

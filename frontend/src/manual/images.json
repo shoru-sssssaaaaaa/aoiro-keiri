@@ -61,7 +61,7 @@
   },
   "invoice-list.webp": {
     "width": 888,
-    "height": 280
+    "height": 360
   },
   "import-file.webp": {
     "width": 888,
@@ -129,7 +129,7 @@
   },
   "m-inbox-card.webp": {
     "width": 390,
-    "height": 906
+    "height": 950
   },
   "receipts.webp": {
     "width": 888,
@@ -137,7 +137,7 @@
   },
   "receipt-link.webp": {
     "width": 215,
-    "height": 373
+    "height": 407
   },
   "home.webp": {
     "width": 1180,

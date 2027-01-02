@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, ApiError, today, yen, type Account, type Invoice, type InvoiceInput, type InvoiceIssuer, type InvoiceIssuerSettings, type JournalEntry } from '../api'
 import AmountInput from '../components/AmountInput'
 import Icon from '../components/Icon'
+import InvoiceDeleteDialog from '../components/InvoiceDeleteDialog'
 import { useToast } from '../components/Toast'
 import { Term, Tip } from '../components/Term'
 import { endOfNextMonth, invoiceTotals, monthRange, shiftMonth } from '../invoice'
@@ -60,6 +61,7 @@ export default function InvoiceEditor() {
   const [withholdingText, setWithholdingText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [deleting, setDeleting] = useState(false)
   // 会社の設定の発行元。PDF をまだ作っていない請求書にはこれが入る
   const [companyIssuer, setCompanyIssuer] = useState<InvoiceIssuerSettings>()
 
@@ -162,15 +164,18 @@ export default function InvoiceEditor() {
     }
   }
 
-  const remove = async () => {
-    if (!invoice || !window.confirm(`請求書 ${invoice.input.invoiceNo} を削除しますか？`)) return
-    try {
-      await api.deleteInvoice(invoice.id)
-      toast('info', '請求書を削除しました')
-      navigate('/invoices')
-    } catch (err) {
-      setError(errorText(err))
-    }
+  if (invoice?.deletedAt) {
+    const restore = () => api.restoreInvoice(invoice.id).then((inv) => { load(inv); toast('success', '請求書を元に戻しました') }, (err) => toast('error', errorText(err)))
+    return (
+      <section>
+        <div className="page-head"><h2>請求書 {invoice.input.invoiceNo}</h2><Link className="button secondary" to="/invoices">一覧へ</Link></div>
+        <div className="notice warn">この請求書は削除済みです。直すときは、先に元に戻してください。</div>
+        <div className="row">
+          <button type="button" onClick={() => void restore()}>元に戻す</button>
+          {invoice.receiptId && <a className="button secondary" href={api.receiptFileUrl(invoice.receiptId)} target="_blank" rel="noreferrer"><Icon name="doc" size={18} />PDF を開く</a>}
+        </div>
+      </section>
+    )
   }
 
   return (
@@ -292,8 +297,13 @@ export default function InvoiceEditor() {
           <Icon name="doc" size={18} />{busy ? '作成中…' : dirty || !invoice?.issued ? '保存して PDF を作る' : 'PDF は最新です'}
         </button>
         <button type="button" className="secondary" onClick={preview} disabled={busy}>プレビュー</button>
-        {invoice && invoice.receiptCount === 0 && <button type="button" className="link" onClick={remove}>この請求書を削除</button>}
+        {invoice && <button type="button" className="link receipt-delete" onClick={() => setDeleting(true)}><Icon name="trash" size={14} />この請求書を削除</button>}
       </div>
+      {deleting && invoice && <InvoiceDeleteDialog invoice={invoice} onChange={(deleted) => {
+        if (deleted) navigate('/invoices')
+        // 「元に戻す」を押すまでにほかの画面へ移っていたら、入力の途中かもしれないので動かさない
+        else if (window.location.pathname === '/invoices') navigate(`/invoices/${invoice.id}`)
+      }} onClose={() => setDeleting(false)} />}
     </form>
   )
 }

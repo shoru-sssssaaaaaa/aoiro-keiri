@@ -88,6 +88,11 @@ export interface Receipt {
   uploadedAt: string
   /** 取引にひも付けられる（未ひも付け、またはひも付け先が削除済み。「経費にしない」は除く） */
   linkable: boolean
+  /** 請求書から作った PDF なら、その請求書 */
+  invoiceId: number | null
+  /** 削除した日時と人。削除していなければ null */
+  deletedAt: string | null
+  deletedBy: string | null
 }
 
 /** 撮るだけ受信箱。PENDING/ANALYZING は AI が読み取り中、READY は確認待ち、FAILED は読み取り失敗（手で入力できる） */
@@ -432,6 +437,9 @@ export interface Invoice {
   sent: boolean
   createdAt: string
   updatedAt: string
+  /** 削除した日時と人。削除していなければ null */
+  deletedAt: string | null
+  deletedBy: string | null
 }
 
 export class ApiError extends Error {
@@ -892,6 +900,9 @@ export const api = {
   /** 取引にまだひも付いていない証憑（スマホから写真だけ送ったものなど） */
   unlinkedReceipts: () => cr<Receipt[]>('/receipts?unlinked=true'),
   getReceipt: (id: number) => cr<Receipt>(`/receipts/${id}`),
+  /** 削除（「削除済み」に移る）と、元に戻す */
+  deleteReceipt: (id: number) => cr<void>(`/receipts/${id}`, { method: 'DELETE' }),
+  restoreReceipt: (id: number) => cr<void>(`/receipts/${id}/restore`, { method: 'POST' }),
   attachReceipt: (id: number, entryId: number) => cr<void>(`/receipts/${id}/entry`, json('PUT', { entryId })),
   /** 間違えたひも付けを外して「ひも付け待ち」に戻す */
   detachReceipt: (id: number, entryId: number) => cr<void>(`/receipts/${id}/entry?entryId=${entryId}`, { method: 'DELETE' }),
@@ -989,7 +1000,7 @@ export const api = {
   consumptionTaxXtx: (year: number, myNumber: string) =>
     download(companyPath(`/consumption-tax-return/${year}/xtx`), json('POST', { myNumber: myNumber || null })),
 
-  invoices: () => cr<Invoice[]>('/invoices'),
+  invoices: (deleted = false) => cr<Invoice[]>(`/invoices${deleted ? '?deleted=true' : ''}`),
   invoice: (id: number) => cr<Invoice>(`/invoices/${id}`),
   nextInvoiceNumber: () => cr<{ invoiceNo: string }>('/invoices/next-number'),
   /** 請求書の発行元（会社の設定）。すべての請求書にこれが入る */
@@ -1003,7 +1014,10 @@ export const api = {
   createNextInvoice: (sourceId: number, invoice: InvoiceInput) => cr<Invoice>(`/invoices/${sourceId}/next`, json('POST', { invoice })),
   /** month（yyyy-MM）までは作らないと決める。null で取り消す */
   skipNextInvoice: (sourceId: number, month: string | null) => cr<Invoice>(`/invoices/${sourceId}/next-skip`, json('PUT', { month })),
-  deleteInvoice: (id: number) => cr<void>(`/invoices/${id}`, { method: 'DELETE' }),
+  /** 削除（「削除済み」に移る）。entryIds は画面で見ている売上と入金の仕訳で、withEntries ならそれも削除する */
+  deleteInvoice: (id: number, entryIds: number[], withEntries: boolean) =>
+    cr<void>(`/invoices/${id}?entryIds=${entryIds.join(',')}&withEntries=${withEntries}`, { method: 'DELETE' }),
+  restoreInvoice: (id: number) => cr<Invoice>(`/invoices/${id}/restore`, { method: 'POST' }),
   /** 保存せずに PDF を作る（確認用） */
   previewInvoice: (invoice: InvoiceInput, id?: number) =>
     download(companyPath(`/invoices/preview${id ? `?id=${id}` : ''}`), json('POST', invoice)),

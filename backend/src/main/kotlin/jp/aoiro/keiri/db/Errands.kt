@@ -87,7 +87,7 @@ class ErrandRepository(private val db: Database, private val companyId: Int) {
         if (current.doneAt != null) throw ConflictException("「${current.title}」はもう終わっています")
         if (receiptId != null) {
             require(current.kind == "BUY") { "レシートを付けられるのは買う物だけです" }
-            if (query("select 1 from receipts where id = ? and company_id = ?", receiptId, companyId) { true }.isEmpty()) {
+            if (query("select 1 from receipts where id = ? and company_id = ? and deleted_at is null", receiptId, companyId) { true }.isEmpty()) {
                 throw NotFoundException("レシートがありません")
             }
         }

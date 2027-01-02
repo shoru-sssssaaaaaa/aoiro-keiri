@@ -36,7 +36,7 @@ data class UndoRequest(val version: Int)
 class AiImage(val bytes: ByteArray, val contentType: String)
 
 /**
- * 撮るだけ受信箱。レシートは届いた時点で証憑として保存し（消せない）、
+ * 撮るだけ受信箱。レシートは届いた時点で証憑として保存し、
  * AI の読み取り結果を利用者が確かめて「OK」したときに仕訳にする。
  */
 class InboxRepository(
@@ -65,7 +65,7 @@ class InboxRepository(
     /** まだ仕訳にしていないもの（読み取り中・確認待ち・失敗）。古い順 */
     fun open(): List<InboxItem> = db.read {
         query(
-            "$SELECT where i.company_id = ? and i.status in ('PENDING', 'ANALYZING', 'READY', 'FAILED') order by i.id",
+            "$SELECT where i.company_id = ? and i.status in ('PENDING', 'ANALYZING', 'READY', 'FAILED') and r.deleted_at is null order by i.id",
             companyId, map = ::map,
         )
     }
@@ -81,7 +81,7 @@ class InboxRepository(
         val amount = input.lines.filter { it.side == Side.D }.sumOf { it.amount }
         val receiptId = query(
             """update receipts set entry_id = ?, transaction_date = ?, amount = ?, partner = ?
-               where id = (select receipt_id from receipt_inbox where id = ?) and company_id = ?
+               where id = (select receipt_id from receipt_inbox where id = ?) and company_id = ? and deleted_at is null
                  and (entry_id is null or exists (select 1 from journal_entries j where j.id = receipts.entry_id and j.deleted_at is not null))
                returning id""",
             entry.id, Date.valueOf(parseDate(input.entryDate)), amount, input.partner?.ifBlank { null }, id, companyId,
@@ -106,7 +106,7 @@ class InboxRepository(
         getIn(this, id)!!
     }
 
-    /** 経費にしない（私用の買い物など）。証憑は電子帳簿保存法のため消さずに残る */
+    /** 経費にしない（私用の買い物など）。証憑の画面には残る */
     fun dismiss(id: Long): InboxItem = db.tx {
         val status = lockStatus(id)
         if (status == "DONE") throw ConflictException("登録済みのレシートです。仕訳帳から削除してください")
@@ -122,7 +122,8 @@ class InboxRepository(
     }
 
     private fun java.sql.Connection.lockStatus(id: Long): String =
-        query("select status from receipt_inbox where id = ? and company_id = ? for update", id, companyId) { it.getString(1) }
+        query("""select i.status from receipt_inbox i join receipts r on r.id = i.receipt_id
+               where i.id = ? and i.company_id = ? and r.deleted_at is null for update of i""", id, companyId) { it.getString(1) }
             .singleOrNull() ?: throw NotFoundException("受信箱にありません")
 
     private fun getIn(conn: java.sql.Connection, id: Long): InboxItem? =

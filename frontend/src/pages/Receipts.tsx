@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { api, yen, type InboxItem, type Receipt } from '../api'
+import { api, yen, type InboxItem, type Invoice, type Receipt } from '../api'
 import AmountInput from '../components/AmountInput'
 import EmptyState from '../components/EmptyState'
 import Icon from '../components/Icon'
@@ -8,9 +8,10 @@ import { useToast } from '../components/Toast'
 import { Term } from '../components/Term'
 import { ReceiptThumb } from '../components/ReceiptPicker'
 import EntryPicker from '../components/EntryPicker'
+import InvoiceDeleteDialog from '../components/InvoiceDeleteDialog'
 import { RECEIPT_ACCEPT, sendToInbox } from '../receiptUpload'
 
-const EMPTY = { dateFrom: '', dateTo: '', amountMin: '', amountMax: '', partner: '', unlinked: '' }
+const EMPTY = { dateFrom: '', dateTo: '', amountMin: '', amountMax: '', partner: '', unlinked: '', deleted: '' }
 
 /** 電子帳簿保存法の検索要件（取引年月日・金額・取引先）に沿った証憑検索 */
 export default function Receipts() {
@@ -20,10 +21,15 @@ export default function Receipts() {
 
   const [uploading, setUploading] = useState<{ done: number; total: number }>()
   const [linking, setLinking] = useState<{ receipt: Receipt; inbox?: InboxItem }>()
+  const [deletingInvoice, setDeletingInvoice] = useState<Invoice>()
 
+  // いま一覧に出している条件。通知の「元に戻す」をあとから押しても、この条件で読み直す
+  const shown = useRef(EMPTY)
   const search = useCallback((cond: typeof EMPTY) => {
-    api.searchReceipts(cond).then(setItems).catch((err) => toast('error', err.message))
+    shown.current = cond
+    api.searchReceipts(cond).then((list) => { if (shown.current === cond) setItems(list) }).catch((err) => toast('error', err.message))
   }, [toast])
+  const reload = () => search({ ...shown.current })
 
   useEffect(() => search(EMPTY), [search])
 
@@ -72,6 +78,27 @@ export default function Receipts() {
       .catch((err) => toast('error', err.message))
   }
 
+  const restore = (r: Receipt) => {
+    api.restoreReceipt(r.id).then(() => { toast('success', '証憑を元に戻しました'); reload() }, (err) => toast('error', err.message))
+  }
+
+  // ひも付け待ちはすぐ消す（すぐ元に戻せる）。取引の証憑は、証憑なしの取引になるので確かめる
+  const remove = async (r: Receipt) => {
+    try {
+      if (r.invoiceId != null) {
+        // 最新の PDF は請求書と食い違わないよう、請求書ごと削除する。作り直す前の古い PDF は1つだけ消せる
+        const invoice = await api.invoice(r.invoiceId)
+        if (invoice.receiptId === r.id) { setDeletingInvoice(invoice); return }
+      }
+      if (!r.linkable && r.entryId != null && !window.confirm('この証憑は取引にひも付いています。削除しますか？\n取引は帳簿に残ります。正しい証憑があれば、取引に付け直してください。')) return
+      await api.deleteReceipt(r.id)
+      toast('success', '証憑を削除しました', { label: '元に戻す', run: () => restore(r) })
+      reload()
+    } catch (err) {
+      toast('error', err instanceof Error ? err.message : String(err))
+    }
+  }
+
   const set = (k: keyof typeof q) => (v: string) => setQ({ ...q, [k]: v })
   const filtering = Object.values(q).some((v) => v !== '')
 
@@ -80,7 +107,7 @@ export default function Receipts() {
       <div className="page-head">
         <div>
           <h2>証憑</h2>
-          <p>保存したレシート・請求書（<Term name="証憑" />）を、取引日・金額・取引先で探せます。登録後は変更・削除できません（<Term name="電子帳簿保存法" />のため）</p>
+          <p>保存したレシート・請求書（<Term name="証憑" />）を、取引日・金額・取引先で探せます。まちがえて送ったものは削除でき、「削除済み」から元に戻せます（<Term name="電子帳簿保存法" />のため、記録は残ります）</p>
         </div>
         <div className="row">
           <Link className="button" to="/new"><Icon name="camera" size={18} />レシートを撮影</Link>
@@ -101,8 +128,11 @@ export default function Receipts() {
         </div>
         <div className="row" style={{ marginTop: '0.75rem' }}>
           <button type="submit"><Icon name="search" size={18} />検索</button>
-          <button type="button" className={`chip ${q.unlinked ? 'active' : ''}`} aria-pressed={!!q.unlinked} onClick={() => { const next = { ...q, unlinked: q.unlinked ? '' : 'true' }; setQ(next); search(next) }}>
+          <button type="button" className={`chip ${q.unlinked ? 'active' : ''}`} aria-pressed={!!q.unlinked} onClick={() => { const next = { ...q, unlinked: q.unlinked ? '' : 'true', deleted: '' }; setQ(next); search(next) }}>
             ひも付け待ちだけ
+          </button>
+          <button type="button" className={`chip ${q.deleted ? 'active' : ''}`} aria-pressed={!!q.deleted} onClick={() => { const next = { ...q, deleted: q.deleted ? '' : 'true', unlinked: '' }; setQ(next); search(next) }}>
+            削除済み
           </button>
           {filtering && <button type="button" className="secondary" onClick={() => { setQ(EMPTY); search(EMPTY) }}>クリア</button>}
           {items && <span className="hint" style={{ margin: 0 }}>{items.length} 件{items.length === 500 ? '（最大500件まで表示）' : ''}</span>}
@@ -111,7 +141,7 @@ export default function Receipts() {
 
       {items && items.length === 0 ? (
         <div className="card">
-          <EmptyState icon="receipt" title={filtering ? '条件に合う証憑はありません' : 'まだ証憑がありません'}>
+          <EmptyState icon="receipt" title={q.deleted ? '削除した証憑はありません' : filtering ? '条件に合う証憑はありません' : 'まだ証憑がありません'}>
             {q.unlinked && !Object.entries(q).some(([k, v]) => k !== 'unlinked' && v !== '') ? 'すべての証憑が取引にひも付いています。'
               : filtering ? '条件を変えて検索してください。' : 'レシートを撮影するか、PDF などのファイルをアップロードすると、ここに保存されます。'}
           </EmptyState>
@@ -126,6 +156,13 @@ export default function Receipts() {
               <div className="meta">
                 <strong>{r.amount != null ? yen(r.amount) : '金額なし'}</strong>
                 <span>{r.transactionDate?.replaceAll('-', '/') ?? '日付なし'}{r.partner ? ` ・ ${r.partner}` : ''}</span>
+                {r.deletedAt && (
+                  <>
+                    <span className="badge">{new Date(r.deletedAt).toLocaleDateString('ja-JP')} に削除{r.deletedBy && `（${r.deletedBy}）`}</span>
+                    {/* 請求書ごと消した PDF は、請求書の画面で元に戻す */}
+                    <div className="receipt-actions"><button type="button" className="secondary small" onClick={() => restore(r)}>元に戻す</button></div>
+                  </>
+                )}
                 {r.linkable && (
                   <>
                     <span className="badge warn">ひも付け待ち</span>
@@ -135,12 +172,14 @@ export default function Receipts() {
                     </div>
                   </>
                 )}
-                {!r.linkable && r.entryId != null && <div><Link to={`/journal/${r.entryId}`}>取引を見る</Link></div>}
+                {!r.deletedAt && !r.linkable && r.entryId != null && <div><Link to={`/journal/${r.entryId}`}>取引を見る</Link></div>}
+                {!r.deletedAt && <button type="button" className="link receipt-delete" onClick={() => void remove(r)}><Icon name="trash" size={14} />削除</button>}
               </div>
             </div>
           ))}
         </div>
       )}
+      {deletingInvoice && <InvoiceDeleteDialog invoice={deletingInvoice} onChange={reload} onClose={() => setDeletingInvoice(undefined)} />}
       {linking && (
         <EntryPicker
           hint={{

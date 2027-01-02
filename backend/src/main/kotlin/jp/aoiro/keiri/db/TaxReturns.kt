@@ -652,7 +652,7 @@ class TaxReturnRepository(
                      and e.entry_date between ? and ?
                      and exists (select 1 from journal_lines l join accounts a on a.id = l.account_id
                                  where l.entry_id = e.id and a.category = 'EXPENSE' and l.side = 'D')
-                     and not exists (select 1 from receipts r where r.entry_id = e.id)""",
+                     and not exists (select 1 from receipts r where r.entry_id = e.id and r.deleted_at is null)""",
                 companyId, Date.valueOf(LocalDate.of(year, 1, 1)), Date.valueOf(LocalDate.of(year, 12, 31)),
             ) { it.getInt(1) }.single()
         }

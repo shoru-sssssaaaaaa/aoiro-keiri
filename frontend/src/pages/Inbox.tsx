@@ -164,7 +164,23 @@ export default function Inbox() {
     try {
       await api.inboxDismiss(item.id)
       remove(item.id)
-      toast('info', '経費にしないことにしました（写真は電子帳簿保存法のため証憑に残ります）')
+      toast('info', '経費にしないことにしました（写真は「証憑」に残ります）')
+    } catch (err) {
+      toast('error', errorText(err))
+    } finally {
+      mark(item.id, false)
+    }
+  }
+
+  const deleteItem = async (item: InboxItem) => {
+    mark(item.id, true)
+    try {
+      await api.deleteReceipt(item.receiptId)
+      remove(item.id)
+      toast('success', 'レシートを削除しました', {
+        label: '元に戻す',
+        run: () => api.restoreReceipt(item.receiptId).then(() => { toast('info', '受信箱に戻しました'); return load() }).catch((err) => toast('error', errorText(err))),
+      })
     } catch (err) {
       toast('error', errorText(err))
     } finally {
@@ -254,7 +270,7 @@ export default function Inbox() {
       <PageGuide id="inbox" title="撮るだけ受信箱のつかい方">
         <p>①レシートを撮る（何枚でも続けて撮れます）→ ②AIが品名・金額・日付・<Term name="勘定科目">科目</Term>を読み取る → ③内容を確かめて「OK」。読み取りはサーバーで進むので、撮ったら画面を閉じても大丈夫です。</p>
         <p>撮るだけ撮って、登録はあとでも大丈夫です。<Link to="/new">取引登録</Link>の「アップロード済みの証憑から選ぶ」や、仕訳の画面からひも付けられます。</p>
-        <p>写真は届いた時点で<Term name="証憑" />として保存されます。私用の買い物などは「経費にしない」を押してください（写真は<Term name="電子帳簿保存法" />のため残ります）。</p>
+        <p>写真は届いた時点で<Term name="証憑" />として保存されます。私用の買い物などは「経費にしない」を押してください（写真は「証憑」に残ります）。まちがえて送ったものは「削除」で消せます。</p>
       </PageGuide>
 
       <div className="card inbox-capture">
@@ -343,6 +359,7 @@ export default function Inbox() {
               onChange={(patch) => setDraft(item, patch)}
               onPost={() => void post(item)}
               onDismiss={() => void dismiss(item)}
+              onDelete={() => void deleteItem(item)}
               onLink={() => setLinking(item)}
               onRetry={() => void retry(item)}
             />
@@ -353,7 +370,7 @@ export default function Inbox() {
   )
 }
 
-function InboxCard({ item, draft, accounts, taxes, busy, aiEnabled, onChange, onPost, onDismiss, onLink, onRetry }: {
+function InboxCard({ item, draft, accounts, taxes, busy, aiEnabled, onChange, onPost, onDismiss, onDelete, onLink, onRetry }: {
   item: InboxItem
   draft?: Draft
   accounts: Account[]
@@ -363,6 +380,7 @@ function InboxCard({ item, draft, accounts, taxes, busy, aiEnabled, onChange, on
   onChange: (patch: Partial<Draft>) => void
   onPost: () => void
   onDismiss: () => void
+  onDelete: () => void
   onLink: () => void
   onRetry: () => void
 }) {
@@ -382,7 +400,7 @@ function InboxCard({ item, draft, accounts, taxes, busy, aiEnabled, onChange, on
         <div className="inbox-body">
           <div className="ai-banner loading" role="status"><span className="spinner" aria-hidden="true" />AIが読み取っています…（画面を閉じても続きます）</div>
           <div className="inbox-actions">
-            <button type="button" className="secondary" disabled={busy} onClick={onDismiss}>経費にしない</button>
+            <button type="button" className="link receipt-delete" disabled={busy} onClick={onDelete}><Icon name="trash" size={14} />削除</button><button type="button" className="secondary" disabled={busy} onClick={onDismiss}>経費にしない</button>
           </div>
         </div>
       </div>
@@ -466,7 +484,7 @@ function InboxCard({ item, draft, accounts, taxes, busy, aiEnabled, onChange, on
         </div>
 
         <div className="inbox-actions">
-          <button type="button" className="secondary" disabled={busy} onClick={onDismiss}>経費にしない</button>
+          <button type="button" className="link receipt-delete" disabled={busy} onClick={onDelete}><Icon name="trash" size={14} />削除</button><button type="button" className="secondary" disabled={busy} onClick={onDismiss}>経費にしない</button>
           <button type="button" className="secondary" disabled={busy} onClick={onLink}><Icon name="clip" size={18} />登録済みの取引にひも付け</button>
           <button type="button" disabled={busy || !!problem} title={problem ?? undefined} onClick={onPost}>
             <Icon name="check" size={18} />{busy ? '登録中…' : amount > 0 ? `OK ${yen(amount)} を登録` : 'OK で登録'}
